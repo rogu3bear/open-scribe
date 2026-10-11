@@ -1,14 +1,14 @@
 use crate::package_import::import_portable_package;
 use crate::session_export::{SessionExportError, write_portable_package};
-use crate::transcribe_track;
 use crate::transcription::tests::{BurstRecognizer, imported, write_burst_caf};
+use crate::{TranscriptionOutcome, transcribe_track};
 use open_scribe_asr::{DecodeOptions, Language};
 use open_scribe_evidence::{EvidenceRef, ResolutionState};
 use open_scribe_store::{
     DigestedSegment, PackageRestoreRequest, RestoredMarker, RestoredSegment, RestoredTrack,
     SessionOrigin, SessionStore, StoreError, transcription_input_digest,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{SessionId, TranscriptSource};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -18,7 +18,7 @@ use tempfile::TempDir;
 
 const SECOND: i64 = 1_000_000_000;
 
-fn transcribe(store: &mut SessionStore, session: &SessionId, track: &str) {
+fn transcribe(store: &mut SessionStore, session: &SessionId, track: &str) -> TranscriptionOutcome {
     transcribe_track(
         store,
         &mut BurstRecognizer::new("model"),
@@ -28,7 +28,7 @@ fn transcribe(store: &mut SessionStore, session: &SessionId, track: &str) {
         &AtomicBool::new(false),
         &mut |_| {},
     )
-    .unwrap();
+    .unwrap()
 }
 
 /// Corrects the first segment and names the first track's speaker.
@@ -235,8 +235,10 @@ pub(crate) fn captured(temp: &TempDir) -> (SessionStore, SessionId, String) {
 fn a_captured_conversation_survives_a_round_trip_and_transcribes_after_restore() {
     let temp = TempDir::new().unwrap();
     let (mut store, session, microphone) = captured(&temp);
-    // A restored capture is ordinary local media: it transcribes in place.
-    transcribe(&mut store, &session, &microphone);
+    // A restored capture is ordinary local media: it transcribes in place,
+    // and the run reports the bound track's capture source.
+    let outcome = transcribe(&mut store, &session, &microphone);
+    assert_eq!(outcome.source, Some(TranscriptSource::Microphone));
     review(&mut store, &session);
     let (first, second, restored) = round_trip(&store, &session, temp.path());
     assert_eq!(first["origin"], "capture");

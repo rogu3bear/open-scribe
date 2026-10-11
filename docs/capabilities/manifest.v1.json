@@ -47,12 +47,12 @@
     },
     {
       "id": "local-transcription",
-      "maturity": "Unavailable",
+      "maturity": "Fixture",
       "platform": "macOS 13 arm64",
       "permissions": [],
       "network": "not required after an authorized model installation",
       "inputs": ["sealed or imported audio", "verified installed model"],
-      "outputs": ["timestamped provisional and final transcript"],
+      "outputs": ["timestamped final transcript with per-source speaker labels"],
       "terminology": "Transcript",
       "proof_receipt": "M2_COMPLETE_GREEN"
     },

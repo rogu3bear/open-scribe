@@ -12,7 +12,7 @@ use open_scribe_store::{
     SessionSpeaker, SessionStore, SpeakerLabelOrigin, StoreError, TranscriptDocumentSegment,
     TranscriptExportContext,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{SessionId, TranscriptSource};
 use serde_json::{Value, json};
 use std::fmt::{self, Write as _};
 use std::fs::{self, File, OpenOptions};
@@ -575,10 +575,7 @@ fn transcript_schema_id() -> &'static str {
 }
 
 fn source_kind_is_declared(source_kind: &str) -> bool {
-    matches!(
-        source_kind,
-        "microphone" | "application_audio" | "system_audio"
-    )
+    TranscriptSource::parse(source_kind).is_some()
 }
 
 fn single_line(text: &str) -> String {

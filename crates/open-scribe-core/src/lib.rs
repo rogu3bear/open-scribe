@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(ids.len(), capabilities.len());
         assert_eq!(manifest["schema"], "open-scribe.capabilities/v1");
         assert!(capabilities.iter().any(|capability| {
-            capability["id"] == "local-transcription" && capability["maturity"] == "Unavailable"
+            capability["id"] == "local-transcription" && capability["maturity"] == "Fixture"
         }));
         assert!(capabilities.iter().any(|capability| {
             capability["id"] == "optional-intelligence" && capability["maturity"] == "Unavailable"
