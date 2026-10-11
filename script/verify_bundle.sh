@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
-repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 signing_policy="$repo_root/docs/release/signing-policy.v1.json"
 
 usage() {

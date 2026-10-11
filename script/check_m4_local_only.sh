@@ -12,8 +12,8 @@ set -euo pipefail
 # and OPEN_SCRIBE_LOCAL_PROOF_SPEECH_CAF (a 48 kHz spoken CAF whose words
 # include "recording safe").
 
-script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
-repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 app="$repo_root/apps/macos/.build/xcode/Build/Products/Debug/OpenScribeApp.app/Contents/MacOS/OpenScribeApp"
 profile='(version 1)(allow default)(deny network-outbound (remote ip))(deny network-inbound (local ip))(deny network-bind (local ip))'
 sentinels=(

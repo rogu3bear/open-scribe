@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 verifier="$script_dir/verify_release_evidence.sh"
 [[ -x "$verifier" && ! -L "$verifier" ]] || {
 	printf '%s\n' 'RELEASE_EVIDENCE_CHECK_RED: canonical verifier is unavailable' >&2

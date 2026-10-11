@@ -8,7 +8,7 @@ set -euo pipefail
 # its scheduled deadline, and measures cross-track drift in Rust. It never
 # records past the deadline, and it never overwrites a receipt.
 
-script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 cd "$repo_root"
 # shellcheck source=script/candidate.sh

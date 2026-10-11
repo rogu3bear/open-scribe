@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Exercise admission failures using inert files in a disposable Git repository.
 # No compiler, application, capture device, or pre-existing candidate is touched.
-script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 fixture="$(mktemp -d "${TMPDIR:-/tmp}/open-scribe-candidate-test.XXXXXX")"
 fixture="$(CDPATH='' cd -- "$fixture" && pwd -P)"
 trap 'rm -rf "$fixture"' EXIT

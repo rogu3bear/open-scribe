@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
-repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 output_path="$repo_root/docs/supply-chain/components.v1.json"
 temporary_path="$(mktemp "${TMPDIR:-/tmp}/open-scribe-components.XXXXXX")"
 trap 'rm -f "$temporary_path"' EXIT
