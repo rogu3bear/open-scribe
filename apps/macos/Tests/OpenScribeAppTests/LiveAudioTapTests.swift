@@ -121,6 +121,82 @@ final class LiveAudioTapTests: XCTestCase {
     XCTAssertEqual(Array(UnsafeBufferPointer(start: chunk.buffer.floatChannelData![0], count: 8)), expected)
   }
 
+  // MARK: - A consumer holding the lock never stalls the producer
+
+  func testOfferRefusedWhileConsumerHoldsLockIsCountedWithoutWaiting() throws {
+    let ring = LiveAudioTapRing(
+      source: .microphone, capacityFrames: 1_000, capacityChunks: 4, enabled: true)
+    // A chunk is the tap's own Sendable box for a buffer crossing to a queue.
+    let boxed = LiveAudioTapChunk(
+      source: .microphone, hostTime: 0, buffer: try Self.buffer(frames: 100, seed: 1))
+    let producer = DispatchQueue(label: "live-tap-producer")
+    let offered = DispatchSemaphore(value: 0)
+    ring.holdingLock {
+      // The writer queue offers while a read holds the lock: it must return
+      // at once, before the lock is released, with nothing copied.
+      producer.async {
+        ring.offer(boxed.buffer, hostTime: 1)
+        offered.signal()
+      }
+      XCTAssertEqual(offered.wait(timeout: .now() + 5), .success, "offer waited on the lock")
+    }
+    XCTAssertEqual(ring.pendingFrameCount, 0, "a refused chunk is not copied")
+    XCTAssertEqual(ring.droppedFrameCount, 100, "the refusal is visible without a later offer")
+    XCTAssertEqual(ring.droppedFrameCount, 100, "reading the count is not dropping")
+    XCTAssertTrue(ring.readPending().isEmpty)
+
+    ring.holdingLock {
+      producer.sync { ring.offer(boxed.buffer, hostTime: 2) }
+    }
+    ring.offer(boxed.buffer, hostTime: 3)
+    XCTAssertEqual(ring.readPending().map(\.hostTime), [3], "a later offer lands normally")
+    XCTAssertEqual(ring.droppedFrameCount, 200, "both refusals are counted exactly once")
+  }
+
+  func testOfferRefusedWhileDisabledIsNotADrop() throws {
+    let ring = LiveAudioTapRing(source: .microphone, capacityFrames: 1_000, capacityChunks: 4)
+    let boxed = LiveAudioTapChunk(
+      source: .microphone, hostTime: 0, buffer: try Self.buffer(frames: 100, seed: 1))
+    let producer = DispatchQueue(label: "live-tap-producer")
+    ring.holdingLock { producer.sync { ring.offer(boxed.buffer, hostTime: 1) } }
+    XCTAssertEqual(ring.droppedFrameCount, 0, "an off ring would have copied nothing")
+    ring.setEnabled(true)
+    XCTAssertEqual(ring.droppedFrameCount, 0)
+    XCTAssertTrue(ring.readPending().isEmpty)
+  }
+
+  func testDisablingClearsPendingChunksButKeepsTheCumulativeDroppedCount() throws {
+    let ring = LiveAudioTapRing(
+      source: .systemAudio, capacityFrames: 300, capacityChunks: 8, enabled: true)
+    for hostTime in UInt64(1)...5 {
+      ring.offer(try Self.buffer(frames: 100, seed: Int(hostTime)), hostTime: hostTime)
+    }
+    XCTAssertEqual(ring.pendingFrameCount, 300)
+    XCTAssertEqual(ring.droppedFrameCount, 200)
+    let producer = DispatchQueue(label: "live-tap-producer")
+    let boxed = LiveAudioTapChunk(
+      source: .systemAudio, hostTime: 0, buffer: try Self.buffer(frames: 100, seed: 9))
+    ring.holdingLock { producer.sync { ring.offer(boxed.buffer, hostTime: 6) } }
+
+    ring.setEnabled(false)
+
+    XCTAssertFalse(ring.isEnabled)
+    XCTAssertEqual(ring.pendingFrameCount, 0, "pending chunks are discarded")
+    XCTAssertTrue(ring.readPending().isEmpty)
+    XCTAssertEqual(
+      ring.droppedFrameCount, 300,
+      "evictions and the refusal while enabled survive disabling; discards are not drops")
+    ring.offer(boxed.buffer, hostTime: 7)
+    XCTAssertEqual(ring.droppedFrameCount, 300, "an off ring drops nothing")
+
+    ring.setEnabled(true)
+    for hostTime in UInt64(8)...11 {
+      ring.offer(try Self.buffer(frames: 100, seed: Int(hostTime)), hostTime: hostTime)
+    }
+    XCTAssertEqual(ring.droppedFrameCount, 400, "the count keeps accumulating after re-enable")
+    XCTAssertEqual(ring.readPending().map(\.hostTime), [9, 10, 11])
+  }
+
   // MARK: - Writer bytes are untouched by a stalled consumer
 
   func testStalledConsumerLeavesMicrophoneSegmentBytesIdentical() throws {

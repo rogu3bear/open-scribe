@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import os
 
 /// Which capture source produced a tapped buffer.
 enum LiveAudioTapSource: String, Equatable, Hashable, Sendable, CaseIterable {
@@ -22,9 +23,10 @@ struct LiveAudioTapChunk: @unchecked Sendable {
 /// Fixed-capacity ring of copied, already-written audio for one capture source.
 ///
 /// Producer side: `offer` runs on that source's serial writer queue after each
-/// successful media write. It never waits on the lock, never touches the media
-/// writer, and allocates at most one bounded copy per call. When the ring is
-/// full it evicts the oldest chunks and counts their frames as dropped.
+/// successful media write. It never waits on the ring lock, never touches the
+/// media writer, and allocates at most one bounded copy per call. When the ring
+/// is full it evicts the oldest chunks and counts their frames as dropped; a
+/// chunk refused because a consumer held the lock is counted the same way.
 /// Consumer side: `readPending`, `droppedFrameCount`, and `pendingFrameCount`
 /// may run on any thread. A consumer that never reads only costs the ring its
 /// bounded capacity; media writing is unaffected.
@@ -46,10 +48,11 @@ final class LiveAudioTapRing: @unchecked Sendable {
   private var pendingFrames: UInt64 = 0
   private var droppedFrames: UInt64 = 0
   private var enabled: Bool
-  /// Frames refused while the consumer held the lock. Touched only on the
-  /// producer's serial queue and folded into `droppedFrames` at the next
-  /// successful acquisition, so the producer never waits to count a drop.
-  private var deferredDrops: UInt64 = 0
+  /// Frames refused because a consumer held `lock` at offer time. The producer
+  /// records the refusal here instead of waiting; the only other holder is the
+  /// constant-time fold under `lock`, which never waits either, so a refused
+  /// chunk is visible in `droppedFrameCount` without a later offer.
+  private let deferredDrops = OSAllocatedUnfairLock<UInt64>(initialState: 0)
 
   init(
     source: LiveAudioTapSource,
@@ -68,34 +71,46 @@ final class LiveAudioTapRing: @unchecked Sendable {
   /// Off by default: a ring nobody subscribed to copies nothing.
   var isEnabled: Bool { lock.withLock { enabled } }
 
-  /// Disabling discards pending chunks without counting them as dropped.
+  /// Disabling discards pending chunks without counting them as dropped. The
+  /// dropped count is cumulative for the ring's life: it survives the ring
+  /// being switched off and on again.
   func setEnabled(_ newValue: Bool) {
     lock.withLock {
+      foldDeferredDropsLocked()
       enabled = newValue
       if !newValue { clearLocked() }
     }
   }
 
-  /// Total frames evicted or refused since the ring was created.
-  var droppedFrameCount: UInt64 { lock.withLock { droppedFrames } }
+  /// Total frames evicted or refused since the ring was created, including
+  /// refusals the producer could only note while a consumer held the lock.
+  var droppedFrameCount: UInt64 {
+    lock.withLock {
+      foldDeferredDropsLocked()
+      return droppedFrames
+    }
+  }
 
   var pendingFrameCount: UInt64 { lock.withLock { pendingFrames } }
+
+  /// Test support: runs `body` while holding the ring lock, exactly as a
+  /// consumer read does, so a concurrent `offer` is refused rather than waited
+  /// for. `body` must not touch the ring.
+  func holdingLock<T>(_ body: () throws -> T) rethrows -> T {
+    try lock.withLock(body)
+  }
 
   /// Producer entry point. Call only after the media writer accepted `buffer`.
   func offer(_ buffer: AVAudioPCMBuffer, hostTime: UInt64) {
     let frames = UInt64(buffer.frameLength)
     guard frames > 0 else { return }
     guard lock.try() else {
-      deferredDrops &+= frames
+      deferredDrops.withLock { $0 &+= frames }
       return
     }
     defer { lock.unlock() }
-    guard enabled else {
-      deferredDrops = 0
-      return
-    }
-    droppedFrames &+= deferredDrops
-    deferredDrops = 0
+    foldDeferredDropsLocked()
+    guard enabled else { return }
     guard frames <= capacityFrames, let copy = Self.copy(buffer) else {
       droppedFrames &+= frames
       return
@@ -112,6 +127,7 @@ final class LiveAudioTapRing: @unchecked Sendable {
   /// Returns every pending chunk, oldest first, and empties the ring.
   func readPending() -> [LiveAudioTapChunk] {
     lock.withLock {
+      foldDeferredDropsLocked()
       var chunks: [LiveAudioTapChunk] = []
       chunks.reserveCapacity(count)
       for index in 0..<count {
@@ -120,6 +136,20 @@ final class LiveAudioTapRing: @unchecked Sendable {
       clearLocked()
       return chunks
     }
+  }
+
+  /// Moves refused frames into the dropped count. A refusal while the ring was
+  /// off would have copied nothing, so it is forgotten rather than counted. If
+  /// the producer is mid-refusal the fold is skipped, never waited for; the
+  /// frames stay deferred for the next fold.
+  private func foldDeferredDropsLocked() {
+    let refused = deferredDrops.withLockIfAvailable { state -> UInt64 in
+      let refused = state
+      state = 0
+      return refused
+    }
+    guard let refused, enabled else { return }
+    droppedFrames &+= refused
   }
 
   private func evictOldestLocked() {

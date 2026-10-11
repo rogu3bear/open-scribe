@@ -80,6 +80,16 @@ enum AppTelemetry {
     note("CaptureProof", record.privacySafeMessage)
   }
 
+  /// The recorder's stop origin, on both proof categories, so a capture or a
+  /// recovery proof can quote why a session sealed when it did.
+  static func stopRequested(origin: String, phase: String, sessionId: String, journalDurable: Bool) {
+    let detail =
+      "origin=\(origin) phase=\(phase) journal=\(journalDurable ? "durable" : "failed") session=\(sessionId)"
+    capture.info("stage=stop-requested detail=\(detail, privacy: .public)")
+    recovery.info("stage=stop-requested detail=\(detail, privacy: .public)")
+    note("CaptureProof", "stage=stop-requested detail=\(detail)")
+  }
+
   static func recoveryProof(stage: String, detail: String) {
     recovery.info("stage=\(stage, privacy: .public) detail=\(detail, privacy: .public)")
     note("RecoveryProof", "stage=\(stage) detail=\(detail)")
