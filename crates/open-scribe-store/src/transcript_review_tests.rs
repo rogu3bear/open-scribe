@@ -206,6 +206,7 @@ fn speakers_default_from_source_topology_and_renames_are_append_only() {
         [SessionSpeaker {
             track_id: track.clone(),
             source_kind: "imported_audio".into(),
+            source: None,
             label: "Unknown speaker".into(),
             origin: SpeakerLabelOrigin::SourceDefault,
         }]
@@ -254,12 +255,9 @@ fn speakers_default_from_source_topology_and_renames_are_append_only() {
             .is_err()
     );
 
-    assert_eq!(default_speaker_label("microphone"), "Local user");
-    assert_eq!(
-        default_speaker_label("application_audio"),
-        "Remote participants"
-    );
-    assert_eq!(default_speaker_label("system_audio"), "System audio");
+    assert_eq!(default_speaker_label("microphone"), "You");
+    assert_eq!(default_speaker_label("application_audio"), "Others");
+    assert_eq!(default_speaker_label("system_audio"), "Others");
     assert_eq!(default_speaker_label("imported_audio"), "Unknown speaker");
 }
 

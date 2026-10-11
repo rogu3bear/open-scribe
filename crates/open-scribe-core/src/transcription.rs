@@ -15,7 +15,7 @@ use open_scribe_store::{
     PlannedTranscriptChunk, RevisionSegmentInput, SessionStore, StoreError, TranscriptChunkState,
     TranscriptionFailure, TranscriptionInput, TranscriptionRunIdentity,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{SessionId, TranscriptSource};
 use std::fmt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,6 +46,9 @@ pub struct TranscriptionOutcome {
     pub transcribed_chunks: u32,
     pub segment_count: u32,
     pub rejections: Rejections,
+    /// Capture source every segment of the revision came from, derived from
+    /// the bound track's source kind; `None` for imported or unknown media.
+    pub source: Option<TranscriptSource>,
 }
 
 #[derive(Debug)]
@@ -255,6 +258,7 @@ pub fn transcribe_request(
         transcribed_chunks,
         segment_count,
         rejections,
+        source: input.source,
     })
 }
 

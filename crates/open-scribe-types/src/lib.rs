@@ -29,6 +29,57 @@ pub enum SourceKind {
     SystemAudio,
 }
 
+/// Which capture source a transcript's words came from. Known capture
+/// topology names the speaker before any diarization (PRD 11.3): the
+/// microphone is the local user and every other authorized audio source is
+/// other participants. Application-scoped audio is system audio narrowed to
+/// one application, so it carries the same tag. Variant order is the stable
+/// tie-break when segments from several tracks share a start time.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum TranscriptSource {
+    Microphone,
+    SystemAudio,
+}
+
+impl TranscriptSource {
+    /// Default speaker label shown beside a segment from this source.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Microphone => "You",
+            Self::SystemAudio => "Others",
+        }
+    }
+
+    /// Stable key for records and exports; never a display string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Microphone => "microphone",
+            Self::SystemAudio => "system_audio",
+        }
+    }
+
+    #[must_use]
+    pub const fn from_source_kind(kind: SourceKind) -> Self {
+        match kind {
+            SourceKind::Microphone => Self::Microphone,
+            SourceKind::ApplicationAudio | SourceKind::SystemAudio => Self::SystemAudio,
+        }
+    }
+
+    /// Parses a durable source kind; imported or unknown kinds have no
+    /// source tag and keep an anonymous speaker.
+    #[must_use]
+    pub fn parse(kind: &str) -> Option<Self> {
+        match kind {
+            "microphone" => Some(Self::Microphone),
+            "application_audio" | "system_audio" => Some(Self::SystemAudio),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SourceActivity {
     Selected,

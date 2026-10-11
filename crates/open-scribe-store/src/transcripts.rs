@@ -10,7 +10,7 @@
 
 use super::transcript_review::reindex_session_search;
 use super::{SessionStore, StoreError, wall_time_milliseconds};
-use open_scribe_types::SessionId;
+use open_scribe_types::{SessionId, TranscriptSource};
 use rusqlite::{OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -20,6 +20,20 @@ type RunningTranscriptionOrphanClasses = (Vec<String>, Vec<(String, String)>);
 
 pub const TRANSCRIPT_SCHEMA_VERSION: i64 = 1;
 pub(super) const TRANSCRIPT_MIGRATION_VERSION: i64 = 5;
+
+/// Joins a revision's track to its capture source. A track without a
+/// source row reads as anonymous rather than failing the whole transcript.
+pub(super) const SOURCE_JOIN: &str = "LEFT JOIN tracks ON tracks.id = revisions.track_id
+             LEFT JOIN sources ON sources.id = tracks.source_id";
+
+/// Stable tie-break for segments that share a session-timeline start:
+/// microphone, then other authorized audio, then anonymous sources. It
+/// mirrors `TranscriptSource` order; the track id and sequence follow it.
+pub(super) const SOURCE_ORDER: &str = "CASE sources.kind
+                WHEN 'microphone' THEN 0
+                WHEN 'application_audio' THEN 1
+                WHEN 'system_audio' THEN 2
+                ELSE 3 END";
 
 pub(super) fn apply_transcript_schema(transaction: &Transaction<'_>) -> Result<(), StoreError> {
     transaction.execute_batch(
@@ -284,6 +298,9 @@ pub struct TranscriptSegmentView {
     pub start_nanoseconds: i64,
     pub end_nanoseconds: i64,
     pub text: String,
+    /// Capture source the track recorded; `None` for imported or unknown
+    /// media.
+    pub source: Option<TranscriptSource>,
 }
 
 impl SessionStore {
@@ -780,19 +797,24 @@ impl SessionStore {
         Ok(revisions)
     }
 
-    /// Selected Final text across tracks, ordered on the session timeline.
+    /// Selected Final text across tracks, merged on the session timeline:
+    /// by start, then source, then track, then sequence.
     pub fn selected_transcript(
         &self,
         session: &SessionId,
     ) -> Result<Vec<TranscriptSegmentView>, StoreError> {
         self.segment_views(
-            "SELECT segments.revision_id, revisions.track_id, segments.sequence, segments.start_ns,
-                    segments.end_ns, segments.text
-             FROM transcript_selections AS selections
-             JOIN transcript_revisions AS revisions ON revisions.id = selections.revision_id
-             JOIN transcript_segments AS segments ON segments.revision_id = revisions.id
-             WHERE selections.session_id = ?1
-             ORDER BY segments.start_ns, revisions.track_id, segments.sequence",
+            &format!(
+                "SELECT segments.revision_id, revisions.track_id, segments.sequence,
+                        segments.start_ns, segments.end_ns, segments.text, sources.kind
+                 FROM transcript_selections AS selections
+                 JOIN transcript_revisions AS revisions ON revisions.id = selections.revision_id
+                 JOIN transcript_segments AS segments ON segments.revision_id = revisions.id
+                 {SOURCE_JOIN}
+                 WHERE selections.session_id = ?1
+                 ORDER BY segments.start_ns, {SOURCE_ORDER}, revisions.track_id,
+                          segments.sequence"
+            ),
             &session.0,
         )
     }
@@ -802,11 +824,14 @@ impl SessionStore {
         revision_id: &str,
     ) -> Result<Vec<TranscriptSegmentView>, StoreError> {
         self.segment_views(
-            "SELECT segments.revision_id, revisions.track_id, segments.sequence, segments.start_ns,
-                    segments.end_ns, segments.text
-             FROM transcript_revisions AS revisions
-             JOIN transcript_segments AS segments ON segments.revision_id = revisions.id
-             WHERE revisions.id = ?1 ORDER BY segments.sequence",
+            &format!(
+                "SELECT segments.revision_id, revisions.track_id, segments.sequence,
+                        segments.start_ns, segments.end_ns, segments.text, sources.kind
+                 FROM transcript_revisions AS revisions
+                 JOIN transcript_segments AS segments ON segments.revision_id = revisions.id
+                 {SOURCE_JOIN}
+                 WHERE revisions.id = ?1 ORDER BY segments.sequence"
+            ),
             revision_id,
         )
     }
@@ -819,6 +844,7 @@ impl SessionStore {
         let mut statement = self.connection.prepare(sql)?;
         let segments = statement
             .query_map([key], |row| {
+                let source_kind: Option<String> = row.get(6)?;
                 Ok(TranscriptSegmentView {
                     revision_id: row.get(0)?,
                     track_id: row.get(1)?,
@@ -826,6 +852,7 @@ impl SessionStore {
                     start_nanoseconds: row.get(3)?,
                     end_nanoseconds: row.get(4)?,
                     text: row.get(5)?,
+                    source: source_kind.as_deref().and_then(TranscriptSource::parse),
                 })
             })?
             .collect::<Result<_, _>>()?;
