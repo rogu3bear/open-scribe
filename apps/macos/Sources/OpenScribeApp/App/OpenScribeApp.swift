@@ -90,6 +90,10 @@ private struct WindowChromeReader: NSViewRepresentable {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+  /// The live recorder, registered by the app so a quit with a capture open
+  /// seals it with an `app_terminate` origin instead of leaving an
+  /// unexplained interruption.
+  @MainActor static weak var liveRecording: LiveMicrophoneRecordingController?
   private var instanceGuard: SingleInstanceGuard?
   private var launchAdmitted = false
 
@@ -117,6 +121,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let microphone = AVFoundationMicrophonePermissionAuthority().currentState.rawValue
     let screenCapture = CGPreflightScreenCaptureAccess() ? "authorized" : "not_authorized"
     AppTelemetry.launchAdmitted(microphone: microphone, screenCapture: screenCapture)
+  }
+
+  /// A quit while capturing stops through the sealed path first. A forced kill
+  /// never reaches this; that is what launch recovery is for.
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let recorder = Self.liveRecording, recorder.canStop else { return .terminateNow }
+    Task { @MainActor in
+      await recorder.stop(origin: .appTerminate)
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -195,6 +210,7 @@ struct OpenScribeApp: App {
     let controller = injectedProof?.controller
       ?? managedRoot.map(LiveMicrophoneRecordingController.init(managedRoot:))
       ?? LiveMicrophoneRecordingController(managedRoot: nil)
+    AppDelegate.liveRecording = controller
     let runtime = RuntimeLibraryStore(managedRoot: managedRoot)
     let recovery = RecoveredSessionController(managedRoot: managedRoot)
     let importAuthority = ImportedMediaAuthorityAdapter(
@@ -341,7 +357,7 @@ struct OpenScribeApp: App {
     }
     AppTelemetry.captureProof(stage: "capturing", detail: "first-sample-durable")
     try? await Task.sleep(nanoseconds: 2_000_000_000)
-    await controller.stop()
+    await controller.stop(origin: .proof)
     let result = controller.phase == .saved ? "saved" : "failed"
     AppTelemetry.captureProof(stage: result, detail: controller.phase.rawValue)
     try? await Task.sleep(nanoseconds: 500_000_000)

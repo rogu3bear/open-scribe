@@ -15,7 +15,7 @@ struct RecorderControls: View {
   var body: some View {
     if recorder.canPause {
       Button("Pause", systemImage: "pause.fill") {
-        Task { await recorder.stop(pausing: true); store.refresh() }
+        Task { await recorder.stop(pausing: true, origin: .user); store.refresh() }
       }.keyboardShortcut("p", modifiers: [.command, .shift])
     }
     if recorder.canResume {
@@ -133,6 +133,7 @@ struct RecorderEventList: View {
     case "source_failed": "\(event.label) stopped"
     case "system_sleep_observed": "Mac went to sleep"
     case "system_wake_observed": "Mac woke"
+    case "stop_requested": "Stop requested: \(event.label.replacingOccurrences(of: "_", with: " "))"
     default: event.kind
     }
   }

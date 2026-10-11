@@ -25,6 +25,9 @@ private final class RecordingPreparationFake: NativeRecordingPreparation, @unche
   private(set) var interruptionReasons: [NativeSessionInterruptionReason] = []
   private(set) var failedSources: [NativeMediaSourceKind] = []
   private(set) var sourceFailureReasons: [NativeSourceFailureReason] = []
+  /// Stop origins in the order they were journaled, each tagged with whether
+  /// a segment had already been sealed when it arrived.
+  private(set) var stopRequests: [(origin: String, afterSeal: Bool)] = []
   private var authorizedSourceCount = 0
   var authorizeError: Error?
   var firstSampleDurable = true
@@ -176,6 +179,15 @@ private final class RecordingPreparationFake: NativeRecordingPreparation, @unche
       storageLevel: "unchecked",
       events: []
     )
+  }
+
+  override func recorderAction(sessionId: String, action: NativeRecorderAction) throws
+    -> NativeRecorderDetail
+  {
+    if case .requestStop(_, let origin) = action {
+      stopRequests.append((origin: origin, afterSeal: sealed))
+    }
+    return try recorderDetail(sessionId: sessionId)
   }
 
   override func recordSourceFailure(
@@ -451,7 +463,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     let controller = makeController(capture: capture)
     await controller.start()
     let oldFailure = try XCTUnwrap(capture.failureHandlers.first)
-    await controller.stop()
+    await controller.stop(origin: .user)
     XCTAssertEqual(controller.phase, .failed)
     await controller.start()
     XCTAssertEqual(controller.phase, .starting)
@@ -479,7 +491,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     )
     let starting = Task { await controller.start() }
     await fulfillment(of: [gate.entered], timeout: 2)
-    await controller.stop()
+    await controller.stop(origin: .user)
     await gate.release()
     await starting.value
     XCTAssertEqual(microphone.startCount, 0)
@@ -515,6 +527,8 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(controller.phase, .saved)
     XCTAssertEqual(preparation.sealedSegmentCount, 2)
     XCTAssertTrue(preparation.failedSources.isEmpty)
+    XCTAssertEqual(preparation.stopRequests.map(\.origin), ["source_stopped"])
+    XCTAssertEqual(preparation.stopRequests.map(\.afterSeal), [false])
     XCTAssertEqual(microphone.stopCount, 1)
     XCTAssertEqual(system.stopCount, 1)
   }
@@ -561,7 +575,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(controller.phase, .capturing)
     XCTAssertEqual(preparation.recordingConfirmCount, 1)
 
-    await controller.stop()
+    await controller.stop(origin: .user)
 
     XCTAssertEqual(controller.phase, .saved)
     XCTAssertEqual(preparation.sealedSegmentCount, 2)
@@ -629,7 +643,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(microphone.stopCount, 0)
     XCTAssertEqual(systemAudio.stopCount, 1)
 
-    await controller.stop()
+    await controller.stop(origin: .user)
 
     XCTAssertEqual(controller.phase, .saved)
     XCTAssertEqual(preparation.sealedSegmentCount, 2)
@@ -683,7 +697,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
     let stopTask: Task<Void, Never>?
     if requestStop {
-      stopTask = Task { @MainActor in await controller.stop() }
+      stopTask = Task { @MainActor in await controller.stop(origin: .user) }
     } else {
       stopTask = nil
       microphone.emitFailure(.writerFailed)
@@ -817,7 +831,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     )
 
     await controller.start()
-    await controller.stop()
+    await controller.stop(origin: .user)
 
     XCTAssertEqual(controller.phase, .failed)
     XCTAssertEqual(controller.failureCode, "no-durable-sample")
@@ -858,7 +872,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     }
     XCTAssertEqual(controller.phase, .capturing)
 
-    await controller.stop()
+    await controller.stop(origin: .user)
 
     XCTAssertEqual(controller.phase, .failed)
     XCTAssertEqual(controller.failureCode, "system-audio-stop")
@@ -897,7 +911,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(controller.phase, .capturing)
     XCTAssertTrue(preparation.acceptedFirstSample)
 
-    await controller.stop()
+    await controller.stop(origin: .user)
     XCTAssertEqual(controller.phase, .saved)
     XCTAssertTrue(preparation.sealed)
   }
@@ -997,7 +1011,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(microphone.stopCount, 1)
     XCTAssertEqual(systemAudio.stopCount, 0)
 
-    await controller.stop()
+    await controller.stop(origin: .user)
     XCTAssertEqual(controller.phase, .saved)
     XCTAssertEqual(preparation.sealedSegmentCount, 2)
     XCTAssertEqual(systemAudio.stopCount, 1)
@@ -1104,7 +1118,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertNil(controller.microphoneSourceHealth)
     XCTAssertTrue(telemetry.snapshot().isEmpty)
 
-    await controller.stop()
+    await controller.stop(origin: .user)
     capture.emitObservation(
       MicrophoneSourceHealthObservation(
         identity: MicrophoneCaptureIdentity(authorization: authorization),
@@ -1186,7 +1200,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     for _ in 0..<10 where !controller.isCapturing { await Task.yield() }
     XCTAssertEqual(controller.phase, .capturing)
     XCTAssertEqual(controller.statusText, "Recording microphone")
-    await controller.stop()
+    await controller.stop(origin: .user)
     XCTAssertEqual(controller.phase, .saved)
   }
 
@@ -1313,7 +1327,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     await controller.start()
     XCTAssertEqual(controller.phase, .starting)
 
-    await controller.stop()
+    await controller.stop(origin: .user)
 
     XCTAssertEqual(controller.phase, .failed)
     XCTAssertFalse(preparation.sealed)
@@ -1370,10 +1384,44 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
       await Task.yield()
     }
 
-    await controller.stop()
+    await controller.stop(origin: .user)
 
     XCTAssertEqual(controller.phase, .failed)
     XCTAssertEqual(preparation.interruptionReasons, [.segmentSealFailed])
+  }
+
+  /// Every session-ending stop names who asked, in the journal, before the
+  /// first seal; a pause names nothing because `pause_requested` already does.
+  func testStopJournalsItsOriginBeforeAnySeal() async throws {
+    let preparation = RecordingPreparationFake()
+    let microphone = MicrophoneCaptureFake()
+    let writers = SegmentWriterMap()
+    let controller = LiveMicrophoneRecordingController(
+      permission: AuthorizedMicrophonePermission(), preparationFactory: { preparation },
+      writerFactory: {
+        let writer = SegmentWriterFake(authorization: $0)
+        writers.store(writer)
+        return writer
+      }, captureFactory: { _ in microphone }
+    )
+    await controller.start()
+    microphone.emitFirstSample(
+      try XCTUnwrap(writers.writer(for: .microphone))
+        .firstSampleReceipt(hostTime: 42_000, frameCount: 480))
+    for _ in 0..<100 where controller.phase != .capturing { await Task.yield() }
+    XCTAssertEqual(controller.phase, .capturing)
+    XCTAssertTrue(preparation.stopRequests.isEmpty)
+
+    await controller.stop(origin: .appTerminate)
+
+    XCTAssertEqual(controller.phase, .saved)
+    XCTAssertEqual(preparation.sealedSegmentCount, 1)
+    XCTAssertEqual(preparation.stopRequests.map(\.origin), ["app_terminate"])
+    XCTAssertEqual(
+      preparation.stopRequests.map(\.afterSeal), [false], "the origin precedes the seal")
+    XCTAssertEqual(CaptureStopOrigin.appTerminate.rawValue, "app_terminate")
+    XCTAssertEqual(CaptureStopOrigin.sourceStopped.rawValue, "source_stopped")
+    XCTAssertEqual(CaptureStopOrigin.systemSleep.rawValue, "system_sleep")
   }
 
   private func makeController(

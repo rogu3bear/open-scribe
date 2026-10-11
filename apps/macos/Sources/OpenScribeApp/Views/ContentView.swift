@@ -305,7 +305,7 @@ struct ContentView: View {
       if liveRecording.canStop {
         Button("Stop and Save", systemImage: "stop.fill") {
           Task {
-            await liveRecording.stop()
+            await liveRecording.stop(origin: .user)
             store.refresh()
           }
         }

@@ -45,7 +45,7 @@ final class RecorderPauseResumeTests: XCTestCase {
       microphone.pendingDrain = (harness.clock.now + AVAudioTime.hostTime(forSeconds: 1), 12288)
       system.pendingDrain = (harness.clock.now + AVAudioTime.hostTime(forSeconds: 1), 20480)
       harness.clock.advance(seconds: 1.01)
-      await harness.controller.stop(pausing: true)
+      await harness.controller.stop(pausing: true, origin: .user)
 
       XCTAssertEqual(harness.controller.phase, .paused)
       XCTAssertFalse(harness.controller.canPause)
@@ -68,7 +68,7 @@ final class RecorderPauseResumeTests: XCTestCase {
       if cycle == 0 { await harness.controller.start(resuming: true) }
     }
 
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved)
     XCTAssertTrue(harness.controller.canStart)
     XCTAssertEqual(harness.captures.microphones.count, 2)
@@ -121,7 +121,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     harness.clock.advance(seconds: 600)
     await harness.controller.start(resuming: true)
     try await harness.capture()
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved)
     _ = try harness.preparation.recoverPlayableSessions()
     XCTAssertEqual(try harness.preparation.playbackTimeline(sessionId: sessionId).count, 4)
@@ -152,7 +152,7 @@ final class RecorderPauseResumeTests: XCTestCase {
       try XCTUnwrap(kinds.firstIndex(of: "capture_paused")))
     XCTAssertEqual(harness.controller.recorderDetail?.events.last?.kind, "system_wake_observed")
 
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved)
   }
 
@@ -169,9 +169,9 @@ final class RecorderPauseResumeTests: XCTestCase {
     for _ in 0..<30 { await Task.yield() }
     XCTAssertEqual(harness.controller.phase, .capturing)
     harness.clock.advance(seconds: 30.005)
-    await harness.controller.stop(pausing: true)
+    await harness.controller.stop(pausing: true, origin: .user)
     XCTAssertEqual(harness.controller.phase, .paused)
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved)
     let sessionId = microphone.writer.authorization.sessionId
     _ = try harness.preparation.recoverPlayableSessions()
@@ -190,7 +190,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     let system = try XCTUnwrap(harness.captures.systems.last)
     let sessionId = system.writer.authorization.sessionId
     system.failStop = true
-    await harness.controller.stop(pausing: true)
+    await harness.controller.stop(pausing: true, origin: .user)
     XCTAssertEqual(harness.controller.phase, .failed)
     XCTAssertFalse(harness.controller.canResume)
     XCTAssertEqual(
@@ -255,7 +255,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(system.stopCount, 0)
     XCTAssertEqual(try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "recording")
 
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved)
     XCTAssertEqual(
       try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "ready_for_review")
@@ -282,7 +282,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(harness.controller.statusText, "Recording continues with remaining audio")
     XCTAssertEqual(system.stopCount, 1)
 
-    await harness.controller.stop(pausing: true)
+    await harness.controller.stop(pausing: true, origin: .user)
     XCTAssertEqual(harness.controller.phase, .paused)
     XCTAssertEqual(microphone.stopCount, 1)
     harness.clock.advance(seconds: 600)
@@ -298,7 +298,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(harness.controller.statusText, "Recording continues with remaining audio")
     harness.clock.advance(seconds: 1)
 
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved)
     XCTAssertEqual(
       try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "ready_for_review")
@@ -327,7 +327,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     await settle()
     XCTAssertEqual(harness.controller.phase, .capturing, harness.controller.errorMessage ?? "")
     harness.clock.advance(seconds: 3)
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved)
     XCTAssertEqual(
       try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "ready_for_review")
@@ -371,7 +371,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     harness.storage.set(nil)
     await harness.controller.start(resuming: true)
     try await harness.capture()
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved)
     XCTAssertEqual(
       try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "ready_for_review")
@@ -411,7 +411,7 @@ final class RecorderPauseResumeTests: XCTestCase {
         try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "recording", "\(step)")
 
       harness.clock.advance(seconds: 1)
-      await harness.controller.stop()
+      await harness.controller.stop(origin: .user)
 
       XCTAssertEqual(harness.controller.phase, .saved, "\(step)")
       // The degrade left an informational note; the recording still saved and
@@ -466,7 +466,7 @@ final class RecorderPauseResumeTests: XCTestCase {
       try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "recording")
 
     harness.clock.advance(seconds: 1)
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved, harness.controller.errorMessage ?? "")
     XCTAssertEqual(
       try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "ready_for_review")
@@ -489,7 +489,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     system.fail(.streamStopped)
     await settle()
     XCTAssertEqual(harness.controller.phase, .capturing)
-    await harness.controller.stop(pausing: true)
+    await harness.controller.stop(pausing: true, origin: .user)
     XCTAssertEqual(harness.controller.phase, .paused)
     XCTAssertEqual(harness.controller.sourceSelectionPresentation.summary, "Microphone only")
     XCTAssertTrue(
@@ -514,7 +514,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(harness.controller.statusText, "Recording microphone + system audio")
     harness.clock.advance(seconds: 1)
 
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved, harness.controller.errorMessage ?? "")
     XCTAssertEqual(
       try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "ready_for_review")
@@ -538,7 +538,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     await settle()
     XCTAssertEqual(harness.controller.phase, .capturing)
     XCTAssertTrue(harness.controller.isMicrophoneRetired)
-    await harness.controller.stop(pausing: true)
+    await harness.controller.stop(pausing: true, origin: .user)
     XCTAssertEqual(harness.controller.phase, .paused)
     XCTAssertEqual(harness.controller.sourceSelectionPresentation.summary, "Mac system audio")
     XCTAssertTrue(
@@ -569,7 +569,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     await settle()
     XCTAssertEqual(harness.controller.phase, .capturing, harness.controller.errorMessage ?? "")
     harness.clock.advance(seconds: 1)
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved, harness.controller.errorMessage ?? "")
     XCTAssertEqual(
       try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "ready_for_review")
@@ -605,7 +605,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     defer { harness.removeFiles() }
     await harness.controller.start()
     try await harness.capture()
-    await harness.controller.stop()
+    await harness.controller.stop(origin: .user)
     XCTAssertEqual(harness.controller.phase, .saved)
     let sessionId = try XCTUnwrap(harness.captures.microphones.first).writer.authorization.sessionId
     let sourcePlan = try harness.preparation.playbackTimeline(sessionId: sessionId)
@@ -898,7 +898,7 @@ private final class PauseHarness {
   func captureAndPause() async throws {
     await controller.start()
     try await capture()
-    await controller.stop(pausing: true)
+    await controller.stop(pausing: true, origin: .user)
     XCTAssertEqual(controller.phase, .paused)
   }
   func removeFiles() { try? FileManager.default.removeItem(at: root) }

@@ -55,7 +55,7 @@ enum DriftRunProof {
     let interrupted = controller.phase != .capturing
     outcome.recordedSeconds = uptime() - started
     if !interrupted {
-      await controller.stop()
+      await controller.stop(origin: .proof)
     }
     outcome.sessionId = controller.lastSavedSessionId
     outcome.result = !interrupted && controller.phase == .saved ? "saved" : "failed"

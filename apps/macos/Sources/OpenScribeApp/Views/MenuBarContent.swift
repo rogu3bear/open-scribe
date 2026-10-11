@@ -72,7 +72,7 @@ struct MenuBarContent: View {
     if liveRecording.canStop {
       Button("Stop and Save") {
         Task {
-          await liveRecording.stop()
+          await liveRecording.stop(origin: .user)
           store.refresh()
         }
       }

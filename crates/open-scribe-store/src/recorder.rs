@@ -31,6 +31,14 @@ pub enum RecorderAction {
         host_time: u64,
         asleep: bool,
     },
+    /// The native recorder is about to seal and finish the session. The
+    /// origin names who asked (`user`, `app_terminate`, `storage`, ...), so
+    /// a sealed session can never read as an unexplained early stop. It is
+    /// journaled before any final seal and never moves the lifecycle.
+    RequestStop {
+        host_time: u64,
+        origin: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -53,6 +61,16 @@ pub struct RecorderDetail {
 // never spent opening another source segment under critical pressure.
 pub(super) const RESERVE_BYTES: u64 = 512 * 1024 * 1024;
 const WARNING_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// A stop origin is a bounded `snake_case` token so it can be quoted verbatim
+/// by proofs and shown unescaped in the activity log.
+fn is_stop_origin(origin: &str) -> bool {
+    !origin.is_empty()
+        && origin.len() <= 64
+        && origin
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
 
 impl SessionStore {
     pub fn recorder_action(
@@ -275,6 +293,31 @@ impl SessionStore {
                     json!({"host_time": host_time, "session_nanoseconds": position.max(0)}),
                 )
             }
+            RecorderAction::RequestStop { host_time, origin } => {
+                if !matches!(phase, "preparing" | "recording" | "paused") {
+                    return Err(StoreError::InvalidState(
+                        "a stop is requested only for an open session",
+                    ));
+                }
+                if !is_stop_origin(&origin) {
+                    return Err(StoreError::InvalidRequest(
+                        "stop origin must be a short lowercase token",
+                    ));
+                }
+                // Like a power observation, the record must not depend on the
+                // clock: an unmappable host time falls back to the last sealed
+                // position.
+                let position = if phase == "recording" {
+                    self.map_capture_time(&session.0, host_time)
+                        .unwrap_or(state.captured_nanoseconds)
+                } else {
+                    state.captured_nanoseconds
+                };
+                (
+                    "stop_requested",
+                    json!({"origin": origin, "host_time": host_time, "session_nanoseconds": position.max(0)}),
+                )
+            }
         };
         let appended = self.append_session_journal(&session.0, kind, None, payload);
         if release_reserve_after_journal {
@@ -345,7 +388,7 @@ impl SessionStore {
         )?;
         let captured_nanoseconds: i64 = self.connection.query_row(
             "SELECT COALESCE(MAX(mapped_start_ns + sample_count * 1000000000 / 48000), 0) FROM segments WHERE session_id = ?1 AND lifecycle = 'sealed'", [&session.0], |r| r.get(0))?;
-        let mut statement = self.connection.prepare("SELECT id, event_kind, session_nanoseconds, payload_json FROM session_events WHERE session_id = ?1 AND event_kind IN ('marker_added', 'capture_paused', 'capture_resumed', 'source_scope_selected', 'storage_observed', 'source_failed', 'system_sleep_observed', 'system_wake_observed') ORDER BY sequence")?;
+        let mut statement = self.connection.prepare("SELECT id, event_kind, session_nanoseconds, payload_json FROM session_events WHERE session_id = ?1 AND event_kind IN ('marker_added', 'capture_paused', 'capture_resumed', 'source_scope_selected', 'storage_observed', 'source_failed', 'system_sleep_observed', 'system_wake_observed', 'stop_requested') ORDER BY sequence")?;
         let events = statement
             .query_map([&session.0], |r| {
                 Ok((
@@ -364,6 +407,7 @@ impl SessionStore {
                 let label = payload
                     .get("label")
                     .or_else(|| payload.get("level"))
+                    .or_else(|| payload.get("origin"))
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();
@@ -533,6 +577,7 @@ impl SessionStore {
                     | "storage_observed"
                     | "system_sleep_observed"
                     | "system_wake_observed"
+                    | "stop_requested"
             )
         }) {
             // Replay projects the event without moving the lifecycle: the row
