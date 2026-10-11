@@ -159,6 +159,11 @@ impl SessionStore {
         journal.sync_all()?;
         sync_directory(&session_directory)?;
         interrupt_if(failure, FailurePoint::JournalSync)?;
+        if request.origin == SessionOrigin::Capture && restoration.is_none() {
+            // Real blocks beside the journal so one critical record can still
+            // commit when no replacement file can be created at ENOSPC.
+            super::journal_slack::prepare(&session_directory)?;
+        }
 
         let directory_payload = json!({ "relative_path": "." });
         let directory_digest = event_digest(
