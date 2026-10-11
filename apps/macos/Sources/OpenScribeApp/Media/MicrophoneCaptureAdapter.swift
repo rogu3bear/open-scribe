@@ -241,6 +241,8 @@ final class MicrophoneCaptureAdapter: @unchecked Sendable {
 
   private let backend: MicrophoneCaptureBackend
   private let writer: CapturedAudioWriting
+  /// Bounded live-STT ring fed only after a successful write; nil means no tap.
+  private let liveTap: LiveAudioTapRing?
   private let identity: MicrophoneCaptureIdentity
   private let observationCadenceNanoseconds: UInt64
   private let monotonicClock: @Sendable () -> UInt64
@@ -275,6 +277,7 @@ final class MicrophoneCaptureAdapter: @unchecked Sendable {
     backend: MicrophoneCaptureBackend,
     writer: CapturedAudioWriting,
     identity: MicrophoneCaptureIdentity = .unbound,
+    liveTap: LiveAudioTapRing? = nil,
     observationCadenceNanoseconds: UInt64 = 1_000_000_000,
     monotonicClock: @escaping @Sendable () -> UInt64 = {
       DispatchTime.now().uptimeNanoseconds
@@ -282,6 +285,7 @@ final class MicrophoneCaptureAdapter: @unchecked Sendable {
   ) {
     self.backend = backend
     self.writer = writer
+    self.liveTap = liveTap
     self.identity = identity
     self.observationCadenceNanoseconds = observationCadenceNanoseconds
     self.monotonicClock = monotonicClock
@@ -400,6 +404,9 @@ final class MicrophoneCaptureAdapter: @unchecked Sendable {
           let writtenFrames = try self.writer.writeCapturedBuffer(copy, hostTime: hostTime)
           guard writtenFrames > 0 else { return }
           self.recordWrittenProgress(UInt64(writtenFrames))
+          // The media write is complete; the tap copies from the pooled buffer
+          // before it is recycled and can only drop its own oldest frames.
+          self.liveTap?.offer(copy, hostTime: hostTime)
           self.stateLock.lock()
           self.lastWrittenSampleHostTime = hostTime
           let shouldReport = self.started && self.acceptingCallbacks && !self.firstSampleReported

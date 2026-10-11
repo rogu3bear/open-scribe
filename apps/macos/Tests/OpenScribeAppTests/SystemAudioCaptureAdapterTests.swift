@@ -5,7 +5,7 @@ import XCTest
 
 @testable import OpenScribeApp
 
-private final class SystemStreamFake: SystemAudioStreamControlling, @unchecked Sendable {
+final class SystemStreamFake: SystemAudioStreamControlling, @unchecked Sendable {
   var synchronizationClock: CMClock? = CMClockGetHostTimeClock()
   var startError: Error?
   var stopError: Error?
@@ -63,12 +63,12 @@ private final class SystemStreamFake: SystemAudioStreamControlling, @unchecked S
   }
 }
 
-private struct SampleBox: @unchecked Sendable {
+struct SampleBox: @unchecked Sendable {
   let value: CMSampleBuffer
   init(_ value: CMSampleBuffer) { self.value = value }
 }
 
-private actor StreamStartGate {
+actor StreamStartGate {
   let entered = XCTestExpectation(description: "Platform start pending")
   private var continuation: CheckedContinuation<Void, Never>?
 

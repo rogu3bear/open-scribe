@@ -9,7 +9,7 @@ private enum FakeBackendError: Error {
   case startFailed
 }
 
-private final class FakeMicrophoneBackend: MicrophoneCaptureBackend, @unchecked Sendable {
+final class FakeMicrophoneBackend: MicrophoneCaptureBackend, @unchecked Sendable {
   let inputFormat: AVAudioFormat
   let startEntered: DispatchSemaphore?
   let allowStart: DispatchSemaphore?
