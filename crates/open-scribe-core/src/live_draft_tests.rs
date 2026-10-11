@@ -1,5 +1,6 @@
 use super::*;
 use crate::transcription::tests::{BurstRecognizer, imported};
+use open_scribe_asr::{Hypothesis, HypothesisSegment, RecognizerIdentity};
 use open_scribe_store::SessionStore;
 
 const SECOND: i64 = NANOSECONDS_PER_SECOND;
@@ -46,6 +47,178 @@ fn drain(session: &LiveDraftSession) -> LiveDraftSnapshot {
 
 fn fixture_session() -> LiveDraftSession {
     LiveDraftSession::new(Box::new(BurstRecognizer::new("live")), Language::English)
+}
+
+/// Test-only recognizer that answers each window with a scripted hypothesis,
+/// so a test can state exactly what two windows said across a forced cut.
+struct ScriptedRecognizer {
+    identity: RecognizerIdentity,
+    windows: VecDeque<Vec<(f64, f64, &'static str)>>,
+}
+
+impl ScriptedRecognizer {
+    fn new(windows: Vec<Vec<(f64, f64, &'static str)>>) -> Self {
+        Self {
+            identity: RecognizerIdentity {
+                engine: "scripted-fixture".into(),
+                engine_version: "1".into(),
+                model_id: "scripted-model".into(),
+                model_sha256: "live".into(),
+            },
+            windows: windows.into_iter().collect(),
+        }
+    }
+}
+
+impl SpeechRecognizer for ScriptedRecognizer {
+    fn identity(&self) -> &RecognizerIdentity {
+        &self.identity
+    }
+
+    fn transcribe(
+        &mut self,
+        _audio: &[f32],
+        _options: &DecodeOptions,
+        _cancel: &AtomicBool,
+    ) -> Result<Hypothesis, RecognizerError> {
+        let segments = self
+            .windows
+            .pop_front()
+            .expect("a scripted hypothesis for every window")
+            .into_iter()
+            .map(|(start, end, text)| HypothesisSegment {
+                start_ms: (start * 1_000.0) as u32,
+                end_ms: (end * 1_000.0) as u32,
+                text: text.into(),
+                mean_probability: Some(0.9),
+                no_speech_probability: Some(0.0),
+            })
+            .collect();
+        Ok(Hypothesis {
+            language: "en".into(),
+            segments,
+        })
+    }
+}
+
+/// Ten seconds of sustained signal: a forced cut at six seconds, then the
+/// rest closes at end of input as a window that starts two seconds earlier.
+fn two_windows_across_a_forced_cut(
+    windows: Vec<Vec<(f64, f64, &'static str)>>,
+) -> Vec<LiveDraftSegment> {
+    let session = LiveDraftSession::new(
+        Box::new(ScriptedRecognizer::new(windows)),
+        Language::English,
+    );
+    let audio = fixture_audio(48_000, 1, 10.0, (0.0, 10.0));
+    push_chunks(
+        &session,
+        TranscriptSource::Microphone,
+        48_000,
+        1,
+        &audio,
+        0,
+        0,
+    );
+    assert_eq!(
+        session.pending_windows(),
+        1,
+        "the first window cut at six seconds"
+    );
+    session.finish_input();
+    assert_eq!(session.pending_windows(), 2);
+    drain(&session).segments
+}
+
+fn speech(segments: &[LiveDraftSegment]) -> Vec<(i64, i64, &str)> {
+    segments
+        .iter()
+        .filter(|segment| segment.kind == LiveDraftKind::Speech)
+        .map(|segment| {
+            (
+                segment.start_nanoseconds,
+                segment.end_nanoseconds,
+                segment.text.as_str(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_segment_straddling_the_forced_cut_loses_the_words_the_previous_window_reported() {
+    // The second window hears the carried 4-6 s again and renders it with one
+    // word changed and different punctuation; only the new words remain.
+    let segments = two_windows_across_a_forced_cut(vec![
+        vec![
+            (0.0, 2.5, "We are checking that"),
+            (2.5, 6.0, "the live draft labels \"My voice is you.\""),
+        ],
+        vec![
+            (
+                0.0,
+                5.8,
+                "draft labels my voice as you, keeps the timing honest, and never sends audio",
+            ),
+            (5.8, 6.0, "anywhere."),
+        ],
+    ]);
+    // Six of fourteen words were repeated; the remainder starts where the
+    // segment's proportional timing places its seventh word.
+    let remaining_start = 4 * SECOND + 58 * SECOND / 10 * 6 / 14;
+    assert_eq!(
+        speech(&segments),
+        [
+            (0, 5 * SECOND / 2, "We are checking that"),
+            (
+                5 * SECOND / 2,
+                6 * SECOND,
+                "the live draft labels \"My voice is you.\""
+            ),
+            (
+                remaining_start,
+                98 * SECOND / 10,
+                "keeps the timing honest, and never sends audio"
+            ),
+            (98 * SECOND / 10, 10 * SECOND, "anywhere."),
+        ]
+    );
+}
+
+#[test]
+fn a_segment_straddling_the_forced_cut_with_new_words_is_kept_whole() {
+    let segments = two_windows_across_a_forced_cut(vec![
+        vec![(0.0, 6.0, "The microphone side begins first.")],
+        vec![(0.0, 5.0, "Open Scribe records the meeting locally.")],
+    ]);
+    assert_eq!(
+        speech(&segments),
+        [
+            (0, 6 * SECOND, "The microphone side begins first."),
+            (
+                4 * SECOND,
+                9 * SECOND,
+                "Open Scribe records the meeting locally."
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_segment_that_only_repeats_the_previous_window_is_dropped() {
+    let segments = two_windows_across_a_forced_cut(vec![
+        vec![(0.0, 6.0, "the live draft labels my voice as you")],
+        vec![
+            (0.0, 2.5, "Labels my voice as you."),
+            (2.5, 6.0, "keeps the timing honest"),
+        ],
+    ]);
+    assert_eq!(
+        speech(&segments),
+        [
+            (0, 6 * SECOND, "the live draft labels my voice as you"),
+            (13 * SECOND / 2, 10 * SECOND, "keeps the timing honest"),
+        ]
+    );
 }
 
 #[test]
@@ -171,10 +344,10 @@ fn a_rise_in_the_dropped_frame_counter_marks_a_gap_between_heard_audio() {
 fn a_slow_consumer_keeps_two_windows_per_source_and_marks_the_discarded_one() {
     let session = fixture_session();
     let origin = 30 * SECOND;
-    // Forty seconds of sustained signal forces three windows (0-12 s,
-    // 10-24 s, 22-36 s with two seconds carried) before anyone recognizes;
+    // Twenty seconds of sustained signal forces three windows (0-6 s,
+    // 4-12 s, 10-18 s with two seconds carried) before anyone recognizes;
     // the queue keeps the newest two and marks the oldest as a gap.
-    let audio = fixture_audio(48_000, 1, 40.0, (0.0, 40.0));
+    let audio = fixture_audio(48_000, 1, 20.0, (0.0, 20.0));
     push_chunks(
         &session,
         TranscriptSource::Microphone,
@@ -193,17 +366,19 @@ fn a_slow_consumer_keeps_two_windows_per_source_and_marks_the_discarded_one() {
     assert_eq!(first.kind, LiveDraftKind::Gap);
     assert_eq!(first.text, FELL_BEHIND_TEXT);
     assert_eq!(first.start_nanoseconds, origin);
-    assert_eq!(first.end_nanoseconds, origin + 12 * SECOND);
-    let speech: Vec<_> = snapshot
-        .segments
-        .iter()
-        .filter(|segment| segment.kind == LiveDraftKind::Speech)
-        .collect();
-    assert_eq!(speech.len(), 2, "{:?}", snapshot.segments);
-    assert_eq!(speech[0].start_nanoseconds, origin + 10 * SECOND);
-    assert_eq!(speech[0].end_nanoseconds, origin + 24 * SECOND);
-    assert_eq!(speech[1].start_nanoseconds, origin + 22 * SECOND);
-    assert_eq!(speech[1].end_nanoseconds, origin + 36 * SECOND);
+    assert_eq!(first.end_nanoseconds, origin + 6 * SECOND);
+    // The fixture reports each window's sustained tone as one word; a single
+    // word spanning eight seconds cannot lie inside the two-second overlap,
+    // so both windows keep their line.
+    assert_eq!(
+        speech(&snapshot.segments),
+        [
+            (origin + 4 * SECOND, origin + 12 * SECOND, "burst"),
+            (origin + 10 * SECOND, origin + 18 * SECOND, "burst"),
+        ],
+        "{:?}",
+        snapshot.segments
+    );
     assert_eq!(snapshot.pending_windows, 0);
 }
 
