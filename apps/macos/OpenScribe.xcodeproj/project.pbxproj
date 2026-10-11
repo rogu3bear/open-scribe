@@ -29,6 +29,9 @@
 		AB61A3F920D148E6A9BCE301 /* SegmentedCAFWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE301 /* SegmentedCAFWriter.swift */; };
 		AB61A3F920D148E6A9BCE308 /* LiveAudioTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE308 /* LiveAudioTap.swift */; };
 		AB61A3F920D148E6A9BCE309 /* LiveAudioTapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE309 /* LiveAudioTapTests.swift */; };
+		AB61A3F920D148E6A9BCE30A /* LiveDraftTranscriptModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE30A /* LiveDraftTranscriptModel.swift */; };
+		AB61A3F920D148E6A9BCE30B /* LiveDraftPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE30B /* LiveDraftPane.swift */; };
+		AB61A3F920D148E6A9BCE30C /* LiveDraftTranscriptModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE30C /* LiveDraftTranscriptModelTests.swift */; };
 		AB61A3F920D148E6A9BCE302 /* TimelineAudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE302 /* TimelineAudioPlayer.swift */; };
 		AB61A3F920D148E6A9BCE303 /* TimelineRuntimeProof.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE303 /* TimelineRuntimeProof.swift */; };
 		AB61A3F920D148E6A9BCE305 /* ValidatedMixdownBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE305 /* ValidatedMixdownBuilder.swift */; };
@@ -112,6 +115,9 @@
 		AC61A3F920D148E6A9BCE301 /* SegmentedCAFWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentedCAFWriter.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE308 /* LiveAudioTap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAudioTap.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE309 /* LiveAudioTapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAudioTapTests.swift; sourceTree = "<group>"; };
+		AC61A3F920D148E6A9BCE30A /* LiveDraftTranscriptModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveDraftTranscriptModel.swift; sourceTree = "<group>"; };
+		AC61A3F920D148E6A9BCE30B /* LiveDraftPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveDraftPane.swift; sourceTree = "<group>"; };
+		AC61A3F920D148E6A9BCE30C /* LiveDraftTranscriptModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveDraftTranscriptModelTests.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE302 /* TimelineAudioPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineAudioPlayer.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE303 /* TimelineRuntimeProof.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineRuntimeProof.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE305 /* ValidatedMixdownBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ValidatedMixdownBuilder.swift; sourceTree = "<group>"; };
@@ -194,6 +200,7 @@
 			children = (
 				87CA610842D2D723210F765F /* FixtureSessionStore.swift */,
 				5E7C1A2B3D4F5061728394A6 /* SpeechTranscriptionModel.swift */,
+				AC61A3F920D148E6A9BCE30A /* LiveDraftTranscriptModel.swift */,
 				18C734C65CBC9FBD50993FB3 /* TranscriptLibraryModel.swift */,
 			);
 			path = Stores;
@@ -299,6 +306,7 @@
 				D162A3F920D148E6A9BCE201 /* MicrophoneCaptureAdapterTests.swift */,
 				DA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift */,
 				AC61A3F920D148E6A9BCE309 /* LiveAudioTapTests.swift */,
+				AC61A3F920D148E6A9BCE30C /* LiveDraftTranscriptModelTests.swift */,
 				AC61A3F920D148E6A9BCE304 /* TimelineWorkflowTests.swift */,
 				5E7C1A2B3D4F5061728394AA /* SpeechTranscriptionModelTests.swift */,
 				5E7C1A2B3D4F5061728394B2 /* ConversationExportTests.swift */,
@@ -317,6 +325,7 @@
 				FA0F0D94D6B878C1D7BCA3F7 /* CompactLiveView.swift */,
 				5E7C1A2B3D4F5061728394A8 /* SpeechModelSheet.swift */,
 				64EF021178BF820CF9D88970 /* TranscriptSection.swift */,
+				AC61A3F920D148E6A9BCE30B /* LiveDraftPane.swift */,
 				C62801D03FDD064235316905 /* ContentView.swift */,
 				B0198AA144C943FF87190011 /* ConversationWorkspaceView.swift */,
 				8957201D2FE0F213BBA3D310 /* MenuBarContent.swift */,
@@ -471,6 +480,7 @@
 				C162A3F920D148E6A9BCE201 /* MicrophoneCaptureAdapterTests.swift in Sources */,
 				CA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift in Sources */,
 				AB61A3F920D148E6A9BCE309 /* LiveAudioTapTests.swift in Sources */,
+				AB61A3F920D148E6A9BCE30C /* LiveDraftTranscriptModelTests.swift in Sources */,
 				AB61A3F920D148E6A9BCE304 /* TimelineWorkflowTests.swift in Sources */,
 				5E7C1A2B3D4F5061728394A9 /* SpeechTranscriptionModelTests.swift in Sources */,
 				5E7C1A2B3D4F5061C0020001 /* ContextTests.swift in Sources */,
@@ -530,6 +540,8 @@
 				EAEBE58915F50FC0724ED498 /* TranscriptLibraryModel.swift in Sources */,
 				89EE15AE6098BDF5C5DADDAD /* TranscriptSection.swift in Sources */,
 				5E7C1A2B3D4F5061728394A5 /* SpeechTranscriptionModel.swift in Sources */,
+				AB61A3F920D148E6A9BCE30A /* LiveDraftTranscriptModel.swift in Sources */,
+				AB61A3F920D148E6A9BCE30B /* LiveDraftPane.swift in Sources */,
 				5E7C1A2B3D4F5061728394A7 /* SpeechModelSheet.swift in Sources */,
 				5EF7FA04058A5A444EC69D6C /* MenuBarContent.swift in Sources */,
 				C061A3F920D148E6A9BCE201 /* MicrophoneCaptureAdapter.swift in Sources */,

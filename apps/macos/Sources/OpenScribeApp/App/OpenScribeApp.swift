@@ -146,6 +146,7 @@ struct OpenScribeApp: App {
   @StateObject private var recoveredSessions: RecoveredSessionController
   @StateObject private var transcripts: TranscriptLibraryModel
   @StateObject private var speech: SpeechTranscriptionModel
+  @StateObject private var liveDraft: LiveDraftTranscriptModel
   @StateObject private var context: ContextScopeModel
   @StateObject private var navigation = MainWorkspaceNavigation()
 
@@ -210,7 +211,11 @@ struct OpenScribeApp: App {
     _liveRecording = StateObject(wrappedValue: controller)
     _recoveredSessions = StateObject(wrappedValue: recovery)
     _transcripts = StateObject(wrappedValue: TranscriptLibraryModel(managedRoot: managedRoot))
-    _speech = StateObject(wrappedValue: SpeechTranscriptionModel(managedRoot: managedRoot))
+    let speechModel = SpeechTranscriptionModel(managedRoot: managedRoot)
+    _speech = StateObject(wrappedValue: speechModel)
+    let liveDraftModel = LiveDraftTranscriptModel(speech: speechModel, managedRoot: managedRoot)
+    liveDraftModel.follow(controller)
+    _liveDraft = StateObject(wrappedValue: liveDraftModel)
     _context = StateObject(wrappedValue: ContextScopeModel(recorder: controller))
     if let proof = injectedProof {
       Task { @MainActor in await proof.run(runtime: runtime) }
@@ -269,6 +274,7 @@ struct OpenScribeApp: App {
         recoveredSessions: recoveredSessions,
         transcripts: transcripts,
         speech: speech,
+        liveDraft: liveDraft,
         context: context,
         navigation: navigation
       )
