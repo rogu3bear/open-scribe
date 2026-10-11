@@ -9,6 +9,9 @@ struct TranscriptSection: View {
   let session: RuntimeSessionPresentation
   @ObservedObject var transcripts: TranscriptLibraryModel
   @ObservedObject var speech: SpeechTranscriptionModel
+  /// The capture's live draft, shown only until this session has a Final
+  /// transcript; it is never evidence and never searched.
+  var liveDraft: LiveDraftTranscriptModel? = nil
   /// Captured recordings play from any timeline position and imported audio
   /// from any media position; without playable audio nothing can seek.
   let canSeek: Bool
@@ -46,6 +49,11 @@ struct TranscriptSection: View {
             .font(.callout)
             .foregroundStyle(.secondary)
         }
+      }
+      if let liveDraft, liveDraft.sessionId == session.sessionId,
+        transcripts.availability != .final, !liveDraft.lines.isEmpty
+      {
+        LiveDraftPane(model: liveDraft, speakers: transcripts.speakers, showsToggle: false)
       }
       if session.transcriptionUnavailableReason == nil, !transcripts.segments.isEmpty {
         speakerList

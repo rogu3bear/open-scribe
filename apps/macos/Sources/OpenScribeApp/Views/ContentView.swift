@@ -7,6 +7,7 @@ struct ContentView: View {
   @ObservedObject var recoveredSessions: RecoveredSessionController
   @ObservedObject var transcripts: TranscriptLibraryModel
   @ObservedObject var speech: SpeechTranscriptionModel
+  @ObservedObject var liveDraft: LiveDraftTranscriptModel
   @ObservedObject var context: ContextScopeModel
   @ObservedObject var navigation: MainWorkspaceNavigation
   @State private var searchQuery = ""
@@ -234,13 +235,15 @@ struct ContentView: View {
         if selectedSession.sessionId == store.currentSession?.sessionId,
           selectedSession.lifecycle != "interrupted"
         {
-          CompactLiveView(store: store, liveRecording: liveRecording, context: context)
+          CompactLiveView(
+            store: store, liveRecording: liveRecording, context: context, liveDraft: liveDraft)
         } else {
           ConversationWorkspaceView(
             session: selectedSession,
             playbackController: recoveredSessions,
             transcripts: transcripts,
             speech: speech,
+            liveDraft: liveDraft,
             reference: conversationReferences[selectedSession.sessionId],
             audioReviewRequest: navigation.audioReviewRequest,
             canStartNewRecording: MainWorkspaceActions.canRecord(

@@ -5,6 +5,8 @@ struct ConversationWorkspaceView: View {
   @ObservedObject var playbackController: RecoveredSessionController
   @ObservedObject var transcripts: TranscriptLibraryModel
   @ObservedObject var speech: SpeechTranscriptionModel
+  /// Live draft lines for a just-saved capture, until its Final replaces them.
+  var liveDraft: LiveDraftTranscriptModel? = nil
   let reference: String?
   let audioReviewRequest: MainWorkspaceNavigation.AudioReviewRequest?
   let canStartNewRecording: Bool
@@ -54,6 +56,7 @@ struct ConversationWorkspaceView: View {
               session: session,
               transcripts: transcripts,
               speech: speech,
+              liveDraft: liveDraft,
               canSeek: session.hasCaptureTimeline || session.playableMedia?.isPlayable == true,
               onSeek: { position in
                 // Captures seek on the shared timeline; imports within their media.

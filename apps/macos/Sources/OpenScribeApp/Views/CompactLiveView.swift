@@ -4,16 +4,20 @@ struct CompactLiveView: View {
   @ObservedObject var store: RuntimeLibraryStore
   @ObservedObject var liveRecording: LiveMicrophoneRecordingController
   @ObservedObject var context: ContextScopeModel
+  /// Display-only live draft of this capture; `nil` renders no pane.
+  let liveDraft: LiveDraftTranscriptModel?
 
   @MainActor
   init(
     store: RuntimeLibraryStore,
     liveRecording: LiveMicrophoneRecordingController,
-    context: ContextScopeModel? = nil
+    context: ContextScopeModel? = nil,
+    liveDraft: LiveDraftTranscriptModel? = nil
   ) {
     self.store = store
     self.liveRecording = liveRecording
     self.context = context ?? ContextScopeModel(binding: { nil })
+    self.liveDraft = liveDraft
   }
 
   var body: some View {
@@ -63,6 +67,10 @@ struct CompactLiveView: View {
 
         if liveRecording.contextBinding != nil {
           ContextInspector(model: context)
+        }
+
+        if let liveDraft {
+          LiveDraftPane(model: liveDraft)
         }
 
         RecorderEventList(events: liveRecording.recorderDetail?.events ?? [])
