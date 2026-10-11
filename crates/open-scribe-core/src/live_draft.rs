@@ -1,8 +1,10 @@
 //! Bounded provisional transcript during capture (ADR 0009, "Bounded
 //! provisional transcript"). The platform tap hands over copies of audio the
 //! media writer has already accepted; this module resamples each source to
-//! 16 kHz mono, cuts windows of at most twelve seconds, keeps at most two
-//! windows per source, and runs the verified recognizer on them.
+//! 16 kHz mono, cuts windows of at most six seconds of new audio plus a
+//! two-second carried overlap, keeps at most two windows per source, and
+//! runs the verified recognizer on them. Text the carried overlap repeats
+//! from the previous window is removed before it reaches the draft.
 //!
 //! Everything here is display-only `Draft` state in process memory. It holds
 //! no store connection, writes no transcription run, chunk, or revision, and
@@ -20,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Part of every live decode's options digest; never shared with final runs.
 pub const LIVE_DRAFT_PLANNER_VERSION: &str = "live-draft-v1";
 /// Longest window handed to the recognizer, before overlap.
-pub const LIVE_DRAFT_WINDOW_SECONDS: u64 = 12;
+pub const LIVE_DRAFT_WINDOW_SECONDS: u64 = 6;
 /// Audio carried from a forced cut into the next window.
 pub const LIVE_DRAFT_OVERLAP_SECONDS: u64 = 2;
 /// Windows waiting per source before the oldest is discarded as a gap.
@@ -41,6 +43,9 @@ const SILENCE_RMS: f32 = 0.01;
 /// Pushed audio whose host time lands further than this from where the
 /// stream left off starts a new window.
 const CONTINUITY_TOLERANCE_NANOSECONDS: i64 = 100_000_000;
+/// Slack on recognizer word timing when deciding which words of a segment
+/// that straddles the carried overlap could lie inside it.
+const OVERLAP_TIMING_TOLERANCE_NANOSECONDS: i64 = NANOSECONDS_PER_SECOND;
 pub const DROPPED_AUDIO_TEXT: &str = "[audio dropped]";
 pub const FELL_BEHIND_TEXT: &str = "[live transcription fell behind]";
 
@@ -222,6 +227,70 @@ fn rms(samples: &[f32]) -> f32 {
     (samples.iter().map(|value| value * value).sum::<f32>() / samples.len() as f32).sqrt()
 }
 
+/// Lower-cased alphanumeric words, so recognizer casing and punctuation do
+/// not defeat a match.
+fn normalized_words(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .map(|token| {
+            token
+                .chars()
+                .filter(|character| character.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        })
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// Removes the words at the head of a segment that straddles the carried
+/// overlap which the previous window already reported. `previous` holds the
+/// normalized words that window emitted over the overlap. The removed run is
+/// the longest prefix that agrees with a suffix of `previous` in most
+/// positions and whose words, by proportional timing, could end inside the
+/// overlap. Returns the remaining text and its estimated start, or `None`
+/// when the whole segment repeats.
+fn remove_repeated_prefix(
+    text: &str,
+    start: i64,
+    end: i64,
+    overlap_end: i64,
+    previous: &[String],
+) -> Option<(String, i64)> {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let words: Vec<(usize, String)> = tokens
+        .iter()
+        .enumerate()
+        .filter_map(|(index, token)| normalized_words(token).pop().map(|word| (index, word)))
+        .collect();
+    let duration = (end - start).max(1);
+    let word_count = words.len();
+    if word_count == 0 || previous.is_empty() {
+        return Some((text.to_owned(), start));
+    }
+    let inside_overlap = overlap_end + OVERLAP_TIMING_TOLERANCE_NANOSECONDS - start;
+    let timing_bound = (word_count as i128 * i128::from(inside_overlap) / i128::from(duration))
+        .clamp(0, word_count as i128) as usize;
+    let longest = timing_bound.min(previous.len());
+    let repeated = (1..=longest).rev().find(|&length| {
+        let agreeing = previous[previous.len() - length..]
+            .iter()
+            .zip(&words[..length])
+            .filter(|(before, (_, word))| before == &word)
+            .count();
+        agreeing * 2 > length
+    });
+    match repeated {
+        None => Some((text.to_owned(), start)),
+        Some(length) if length >= word_count => None,
+        Some(length) => {
+            let first_kept = words[length].0;
+            let remaining = tokens[first_kept..].join(" ");
+            let shift = (i128::from(duration) * length as i128 / word_count as i128) as i64;
+            Some((remaining, start + shift))
+        }
+    }
+}
+
 struct Ingest {
     sources: [SourceIngest; 2],
     /// Gap markers produced while ingesting, drained into the draft.
@@ -265,6 +334,21 @@ struct Draft {
 }
 
 impl Draft {
+    /// Normalized words of one source's speech lines overlapping a host-time
+    /// range, in draft order.
+    fn words_heard(&self, source: TranscriptSource, from: i64, until: i64) -> Vec<String> {
+        self.segments
+            .iter()
+            .filter(|segment| {
+                segment.source == source
+                    && segment.kind == LiveDraftKind::Speech
+                    && segment.start_nanoseconds < until
+                    && segment.end_nanoseconds > from
+            })
+            .flat_map(|segment| normalized_words(&segment.text))
+            .collect()
+    }
+
     fn insert(&mut self, segment: LiveDraftSegment) {
         let position = self.segments.partition_point(|existing| {
             (existing.start_nanoseconds, existing.source)
@@ -443,30 +527,48 @@ impl LiveDraftSession {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             recognizer.transcribe(&window.audio, &self.options, &self.cancel)?
         };
-        let overlap_nanoseconds = window.overlap_samples as i64 * SAMPLE_NANOSECONDS;
+        let overlap_end =
+            window.start_nanoseconds + window.overlap_samples as i64 * SAMPLE_NANOSECONDS;
         let window_end = window.end_nanoseconds();
         let mut draft = self
             .draft
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous_words = if window.overlap_samples > 0 {
+            draft.words_heard(window.source, window.start_nanoseconds, overlap_end)
+        } else {
+            Vec::new()
+        };
         for segment in hypothesis.segments {
             let text = segment.text.trim();
             if text.is_empty() || segment.end_ms < segment.start_ms {
                 continue;
             }
-            let start = window.start_nanoseconds + i64::from(segment.start_ms) * 1_000_000;
+            let mut start = window.start_nanoseconds + i64::from(segment.start_ms) * 1_000_000;
             let end =
                 (window.start_nanoseconds + i64::from(segment.end_ms) * 1_000_000).min(window_end);
             // Text that ends inside the carried overlap was already reported.
-            if end <= window.start_nanoseconds + overlap_nanoseconds {
+            if end <= overlap_end {
                 continue;
+            }
+            let mut text = text.to_owned();
+            if start < overlap_end {
+                // The segment straddles the cut: drop the words the previous
+                // window already reported from the same audio.
+                match remove_repeated_prefix(&text, start, end, overlap_end, &previous_words) {
+                    Some((remaining, remaining_start)) => {
+                        text = remaining;
+                        start = remaining_start;
+                    }
+                    None => continue,
+                }
             }
             draft.insert(LiveDraftSegment {
                 source: window.source,
                 kind: LiveDraftKind::Speech,
                 start_nanoseconds: start,
                 end_nanoseconds: end.max(start),
-                text: text.to_owned(),
+                text,
             });
         }
         Ok(true)
