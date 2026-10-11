@@ -586,10 +586,10 @@ fn complete_fixture_chunks_with(
     handle.run_id
 }
 
-#[test]
-fn two_track_transcripts_merge_on_the_session_timeline_with_source_labels() {
-    let temp = TempDir::new().unwrap();
-    let (mut store, session, _) = crate::package_import_tests::captured(&temp);
+/// A captured two-track session with one finalized Final revision per track.
+/// Returns the store, the session, and the (microphone, system) track ids.
+fn two_track_final_document(temp: &TempDir) -> (SessionStore, SessionId, String, String) {
+    let (mut store, session, _) = crate::package_import_tests::captured(temp);
     let speakers = store.session_speakers(&session).unwrap();
     let track_of = |kind: &str| {
         speakers
@@ -646,6 +646,13 @@ fn two_track_transcripts_merge_on_the_session_timeline_with_source_labels() {
     );
     finalize_transcription_run(&mut store, &system_run).unwrap();
     finalize_transcription_run(&mut store, &microphone_run).unwrap();
+    (store, session, microphone, system)
+}
+
+#[test]
+fn two_track_transcripts_merge_on_the_session_timeline_with_source_labels() {
+    let temp = TempDir::new().unwrap();
+    let (store, session, microphone, _) = two_track_final_document(&temp);
 
     let expected = [
         (SECOND, "You", "mic one"),
@@ -693,6 +700,77 @@ fn two_track_transcripts_merge_on_the_session_timeline_with_source_labels() {
         );
     }
     assert!(TranscriptSource::Microphone < TranscriptSource::SystemAudio);
+}
+
+/// A user's rename of a speaker is the label on every segment of that track;
+/// the other track keeps its source default, and clearing the name restores it.
+#[test]
+fn renamed_speaker_labels_every_segment_of_that_track() {
+    let temp = TempDir::new().unwrap();
+    let (mut store, session, microphone, system) = two_track_final_document(&temp);
+    let labels = |store: &SessionStore| {
+        store
+            .transcript_document(&session)
+            .unwrap()
+            .into_iter()
+            .map(|segment| {
+                (
+                    segment.track_id,
+                    segment.speaker_label,
+                    segment.speaker_origin,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    // Every segment of `track` carries exactly `label` with `origin`.
+    let assert_track = |labels: &[(String, String, SpeakerLabelOrigin)],
+                        track: &str,
+                        label: &str,
+                        origin: SpeakerLabelOrigin| {
+        let own: Vec<_> = labels.iter().filter(|(id, _, _)| id == track).collect();
+        assert_eq!(own.len(), if track == microphone { 4 } else { 2 });
+        assert!(
+            own.iter()
+                .all(|(_, found, found_origin)| found == label && *found_origin == origin),
+            "{track}: {own:?}"
+        );
+    };
+    let default_labels = labels(&store);
+    assert_track(
+        &default_labels,
+        &microphone,
+        "You",
+        SpeakerLabelOrigin::SourceDefault,
+    );
+    assert_track(
+        &default_labels,
+        &system,
+        "Others",
+        SpeakerLabelOrigin::SourceDefault,
+    );
+
+    store
+        .rename_speaker(&session, &system, Some("Dana"))
+        .unwrap();
+    let renamed = labels(&store);
+    assert_track(&renamed, &system, "Dana", SpeakerLabelOrigin::Human);
+    assert_track(
+        &renamed,
+        &microphone,
+        "You",
+        SpeakerLabelOrigin::SourceDefault,
+    );
+    // Timeline order is untouched by the rename.
+    assert_eq!(
+        renamed.iter().map(|(id, _, _)| id).collect::<Vec<_>>(),
+        default_labels
+            .iter()
+            .map(|(id, _, _)| id)
+            .collect::<Vec<_>>()
+    );
+
+    store.rename_speaker(&session, &system, None).unwrap();
+    assert_eq!(labels(&store), default_labels);
 }
 
 #[test]

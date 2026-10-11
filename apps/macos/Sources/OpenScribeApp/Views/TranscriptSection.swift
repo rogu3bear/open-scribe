@@ -356,10 +356,12 @@ struct TranscriptSection: View {
     Task { await transcripts.export(.portablePackage, to: url) }
   }
 
-  /// "You" or "Others" from the capture source; a segment without a source
-  /// (imported or unknown media) keeps its stored speaker label.
+  /// The speaker's display name, as Rust resolved it for this segment: the
+  /// user's rename of the speaker when there is one, otherwise "You" or
+  /// "Others" from the capture source, or the stored label for imported or
+  /// unknown media.
   static func segmentLabel(_ segment: NativeTranscriptSegment) -> String {
-    segment.source.map(transcriptSourceLabel) ?? segment.speakerLabel
+    segment.speakerLabel
   }
 
   static func fileName(_ title: String, type: UTType) -> String {
