@@ -4,6 +4,7 @@
 //! and atomic installation, and it is reverified before every load. Nothing
 //! here touches the network.
 
+use crate::live_draft::LiveDraftSession;
 use crate::transcription::{
     TrackRequest, TranscriptionError, TranscriptionOutcome, TranscriptionProgress,
     transcribe_request,
@@ -153,6 +154,16 @@ impl SpeechModels {
         verify_staged(record, WHISPER_ENGINE, WHISPER_ENGINE_COMPATIBILITY, &path)
             .map_err(SpeechModelError::Verify)?;
         WhisperRecognizer::load(&path, &record.id, &record.sha256).map_err(SpeechModelError::Load)
+    }
+
+    /// Reverifies and loads the model for a live draft of one capture. The
+    /// session holds no store connection; its lines are display-only and
+    /// discarded when the final pass replaces them (ADR 0009).
+    pub fn open_live_draft(&self, model_id: &str) -> Result<LiveDraftSession, SpeechModelError> {
+        let record = self.record(model_id)?;
+        let language = decode_language(&record.languages);
+        let recognizer = self.load(model_id)?;
+        Ok(LiveDraftSession::new(Box::new(recognizer), language))
     }
 
     /// Whether the session is a compressed import that the platform must first

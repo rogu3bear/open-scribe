@@ -5,9 +5,10 @@
 
 use super::*;
 use open_scribe_core::{
-    SpeechError, SpeechModelError, SpeechModels, StoreError, TranscriptionError, TranscriptionStage,
+    LiveDraftKind, LiveDraftSession, RecognizerError, SpeechError, SpeechModelError, SpeechModels,
+    StoreError, TranscriptionError, TranscriptionStage,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{SessionId, TranscriptSource};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 
@@ -191,6 +192,18 @@ impl NativeSpeechModels {
             .map_err(map_model_error)
     }
 
+    /// Reverifies and loads the model for a live draft during capture. The
+    /// returned session is display-only and holds no store connection.
+    pub fn open_live_draft(
+        &self,
+        model_id: String,
+    ) -> Result<Arc<NativeLiveDraftSession>, NativeSpeechError> {
+        self.models
+            .open_live_draft(&model_id)
+            .map(NativeLiveDraftSession::from_session)
+            .map_err(map_model_error)
+    }
+
     /// Whether the app must first decode the session's compressed import to a
     /// 48 kHz 16-bit linear CAF companion and pass it to `transcribe_session`.
     pub fn needs_decoded_companion(&self, session_id: String) -> Result<bool, NativeSpeechError> {
@@ -239,6 +252,135 @@ impl NativeSpeechModels {
     }
 }
 
+/// Live draft lines are never final: they come from a bounded provisional
+/// pass over tapped audio and are replaced by the final transcript.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum NativeLiveDraftKind {
+    Speech,
+    Gap,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct NativeLiveDraftSegment {
+    pub source: NativeTranscriptSource,
+    pub kind: NativeLiveDraftKind,
+    /// Host-clock nanoseconds of the tapped audio.
+    pub start_nanoseconds: i64,
+    pub end_nanoseconds: i64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
+pub struct NativeLiveDraftSnapshot {
+    pub revision: u64,
+    pub pending_windows: u32,
+    pub segments: Vec<NativeLiveDraftSegment>,
+}
+
+/// One capture's display-only live draft (ADR 0009). The app pushes tapped
+/// audio at its poll rate, runs `recognize_pending` on a background thread,
+/// and renders `snapshot`. Nothing here opens the store or writes a
+/// transcription run, chunk, or revision.
+#[derive(uniffi::Object)]
+pub struct NativeLiveDraftSession {
+    session: LiveDraftSession,
+}
+
+impl NativeLiveDraftSession {
+    pub fn from_session(session: LiveDraftSession) -> Arc<Self> {
+        Arc::new(Self { session })
+    }
+}
+
+#[uniffi::export]
+impl NativeLiveDraftSession {
+    /// Accepts one source's tapped chunk in its native interleaved f32
+    /// format. Bounded work; never waits for a decode.
+    pub fn push_audio(
+        &self,
+        source: NativeTranscriptSource,
+        sample_rate_hz: u32,
+        channels: u32,
+        interleaved: Vec<f32>,
+        host_nanoseconds: i64,
+        dropped_frames_total: u64,
+    ) {
+        let Ok(channels) = u16::try_from(channels) else {
+            return;
+        };
+        self.session.push_audio(
+            map_native_source(source),
+            sample_rate_hz,
+            channels,
+            &interleaved,
+            host_nanoseconds,
+            dropped_frames_total,
+        );
+    }
+
+    /// Closes open windows at the end of capture.
+    pub fn finish_input(&self) {
+        self.session.finish_input();
+    }
+
+    pub fn pending_windows(&self) -> u32 {
+        self.session.pending_windows() as u32
+    }
+
+    /// Recognizes the earliest queued window; blocking. Returns whether one
+    /// ran, so a loop can sleep when nothing is pending.
+    pub fn recognize_pending(&self) -> Result<bool, NativeSpeechError> {
+        self.session
+            .recognize_pending()
+            .map_err(|error| match error {
+                RecognizerError::Cancelled => NativeSpeechError::Cancelled,
+                other => NativeSpeechError::TranscriptionFailed {
+                    reason: other.class().to_owned(),
+                },
+            })
+    }
+
+    pub fn snapshot(&self) -> NativeLiveDraftSnapshot {
+        let snapshot = self.session.snapshot();
+        NativeLiveDraftSnapshot {
+            revision: snapshot.revision,
+            pending_windows: snapshot.pending_windows,
+            segments: snapshot
+                .segments
+                .into_iter()
+                .map(|segment| NativeLiveDraftSegment {
+                    source: map_source(segment.source),
+                    kind: match segment.kind {
+                        LiveDraftKind::Speech => NativeLiveDraftKind::Speech,
+                        LiveDraftKind::Gap => NativeLiveDraftKind::Gap,
+                    },
+                    start_nanoseconds: segment.start_nanoseconds,
+                    end_nanoseconds: segment.end_nanoseconds,
+                    text: segment.text,
+                })
+                .collect(),
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.session.cancel();
+    }
+}
+
+const fn map_source(source: TranscriptSource) -> NativeTranscriptSource {
+    match source {
+        TranscriptSource::Microphone => NativeTranscriptSource::Microphone,
+        TranscriptSource::SystemAudio => NativeTranscriptSource::SystemAudio,
+    }
+}
+
+const fn map_native_source(source: NativeTranscriptSource) -> TranscriptSource {
+    match source {
+        NativeTranscriptSource::Microphone => TranscriptSource::Microphone,
+        NativeTranscriptSource::SystemAudio => TranscriptSource::SystemAudio,
+    }
+}
+
 fn map_model_error(error: SpeechModelError) -> NativeSpeechError {
     match error {
         SpeechModelError::NotInstalled | SpeechModelError::UnknownModel => {
@@ -263,5 +405,150 @@ fn map_transcription_error(error: TranscriptionError, cancelled: bool) -> Native
             NativeSpeechError::DecodedAudioRejected
         }
         TranscriptionError::Store(_) => NativeSpeechError::StorageFailure,
+    }
+}
+
+#[cfg(test)]
+mod live_draft_tests {
+    use super::*;
+    use open_scribe_core::{
+        DecodeOptions, Hypothesis, HypothesisSegment, Language, RecognizerIdentity,
+        SpeechRecognizer,
+    };
+
+    /// Reports one segment per window whenever the window carries signal;
+    /// never a product capability.
+    struct FixtureRecognizer(RecognizerIdentity);
+
+    impl SpeechRecognizer for FixtureRecognizer {
+        fn identity(&self) -> &RecognizerIdentity {
+            &self.0
+        }
+
+        fn transcribe(
+            &mut self,
+            audio: &[f32],
+            _options: &DecodeOptions,
+            _cancel: &AtomicBool,
+        ) -> Result<Hypothesis, RecognizerError> {
+            let loud = audio.iter().any(|sample| sample.abs() > 0.1);
+            Ok(Hypothesis {
+                language: "en".into(),
+                segments: if loud {
+                    vec![HypothesisSegment {
+                        start_ms: 0,
+                        end_ms: (audio.len() * 1_000 / 16_000) as u32,
+                        text: " fixture ".into(),
+                        mean_probability: Some(0.5),
+                        no_speech_probability: Some(0.0),
+                    }]
+                } else {
+                    Vec::new()
+                },
+            })
+        }
+    }
+
+    fn session() -> Arc<NativeLiveDraftSession> {
+        let recognizer = FixtureRecognizer(RecognizerIdentity {
+            engine: "fixture".into(),
+            engine_version: "1".into(),
+            model_id: "fixture".into(),
+            model_sha256: "0".into(),
+        });
+        NativeLiveDraftSession::from_session(LiveDraftSession::new(
+            Box::new(recognizer),
+            Language::English,
+        ))
+    }
+
+    /// Three seconds of native-rate audio with a tone over `burst`.
+    fn audio(rate: u32, channels: usize, burst: (f64, f64)) -> Vec<f32> {
+        (0..rate as usize * 3)
+            .flat_map(|frame| {
+                let time = frame as f64 / f64::from(rate);
+                let value = if time >= burst.0 && time < burst.1 {
+                    (2.0 * std::f64::consts::PI * 440.0 * time).sin() as f32 * 0.5
+                } else {
+                    0.0
+                };
+                std::iter::repeat_n(value, channels)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn native_live_draft_orders_source_tagged_lines_and_marks_dropped_audio() {
+        let session = session();
+        let second = 1_000_000_000_i64;
+        session.push_audio(
+            NativeTranscriptSource::SystemAudio,
+            48_000,
+            1,
+            audio(48_000, 1, (0.5, 1.5)),
+            20 * second,
+            0,
+        );
+        session.push_audio(
+            NativeTranscriptSource::Microphone,
+            44_100,
+            2,
+            audio(44_100, 2, (0.5, 1.5)),
+            10 * second,
+            0,
+        );
+        // The microphone tap evicted frames before this chunk.
+        session.push_audio(
+            NativeTranscriptSource::Microphone,
+            44_100,
+            2,
+            audio(44_100, 2, (0.5, 1.5)),
+            15 * second,
+            4_410,
+        );
+        session.finish_input();
+        assert_eq!(session.pending_windows(), 3);
+        while session.recognize_pending().unwrap() {}
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.pending_windows, 0);
+        let shape: Vec<_> = snapshot
+            .segments
+            .iter()
+            .map(|segment| (segment.source, segment.kind, segment.start_nanoseconds))
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (
+                    NativeTranscriptSource::Microphone,
+                    NativeLiveDraftKind::Speech,
+                    10 * second
+                ),
+                (
+                    NativeTranscriptSource::Microphone,
+                    NativeLiveDraftKind::Gap,
+                    13 * second
+                ),
+                (
+                    NativeTranscriptSource::Microphone,
+                    NativeLiveDraftKind::Speech,
+                    15 * second
+                ),
+                (
+                    NativeTranscriptSource::SystemAudio,
+                    NativeLiveDraftKind::Speech,
+                    20 * second
+                ),
+            ]
+        );
+        assert_eq!(snapshot.segments[0].text, "fixture", "text is trimmed");
+        assert_eq!(snapshot.segments[1].end_nanoseconds, 15 * second);
+        assert!(snapshot.revision >= 4);
+
+        session.cancel();
+        assert!(matches!(
+            session.recognize_pending(),
+            Err(NativeSpeechError::Cancelled)
+        ));
     }
 }
