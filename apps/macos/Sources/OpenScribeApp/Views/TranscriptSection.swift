@@ -151,8 +151,7 @@ struct TranscriptSection: View {
       .help(canSeek ? "Play from \(stamp)" : "This conversation has no playable audio")
       .accessibilityLabel(canSeek ? "Play from \(stamp)" : stamp)
       VStack(alignment: .leading, spacing: 4) {
-        Text(segment.speakerLabel)
-          .font(.subheadline.weight(.semibold))
+        Text(Self.segmentLabel(segment))
         Text(segment.effectiveText)
           .textSelection(.enabled)
           .fixedSize(horizontal: false, vertical: true)
@@ -170,7 +169,7 @@ struct TranscriptSection: View {
       .accessibilityElement(children: .ignore)
       .accessibilityAddTraits(.isStaticText)
       .accessibilityLabel(
-        "\(segment.speakerLabel). \(segment.effectiveText)"
+        "\(Self.segmentLabel(segment)). \(segment.effectiveText)"
           + (segment.corrected ? " Corrected. Machine reading: \(segment.verbatimText)" : "")
       )
       Spacer(minLength: 8)
@@ -355,6 +354,12 @@ struct TranscriptSection: View {
     guard panel.runModal() == .OK, var url = panel.url else { return }
     if url.pathExtension != "openscribe" { url.appendPathExtension("openscribe") }
     Task { await transcripts.export(.portablePackage, to: url) }
+  }
+
+  /// "You" or "Others" from the capture source; a segment without a source
+  /// (imported or unknown media) keeps its stored speaker label.
+  static func segmentLabel(_ segment: NativeTranscriptSegment) -> String {
+    segment.source.map(transcriptSourceLabel) ?? segment.speakerLabel
   }
 
   static func fileName(_ title: String, type: UTType) -> String {

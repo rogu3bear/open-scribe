@@ -7,7 +7,7 @@ use open_scribe_core::{
     SpeakerLabelOrigin, TranscriptAvailability, TranscriptExportError, TranscriptExportFormat,
     TranscriptLibrary,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{SessionId, TranscriptSource};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
@@ -27,6 +27,14 @@ pub enum NativeTranscriptExportFormat {
     TranscriptJson,
 }
 
+/// Which capture source a segment's words came from (PRD 11.3). Mirrors
+/// `open_scribe_types::TranscriptSource`; imported or unknown media has none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
+pub enum NativeTranscriptSource {
+    Microphone,
+    SystemAudio,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct NativeTranscriptSegment {
     pub revision_id: String,
@@ -39,6 +47,8 @@ pub struct NativeTranscriptSegment {
     pub corrected: bool,
     pub speaker_label: String,
     pub speaker_named_by_user: bool,
+    /// `None` for imported or unknown media.
+    pub source: Option<NativeTranscriptSource>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
@@ -136,6 +146,7 @@ impl NativeTranscriptLibrary {
                 corrected: segment.corrected,
                 speaker_label: segment.speaker_label,
                 speaker_named_by_user: segment.speaker_origin == SpeakerLabelOrigin::Human,
+                source: segment.source.map(map_transcript_source),
             })
             .collect())
     }
@@ -419,6 +430,27 @@ pub fn verify_portable_package(
         .map_err(map_session_export_error)
 }
 
+/// The default speaker label for a source ("You" / "Others"). Rust owns the
+/// vocabulary; Swift shows it beside each segment that carries a source.
+#[uniffi::export]
+pub fn transcript_source_label(source: NativeTranscriptSource) -> String {
+    map_native_transcript_source(source).label().to_owned()
+}
+
+const fn map_transcript_source(source: TranscriptSource) -> NativeTranscriptSource {
+    match source {
+        TranscriptSource::Microphone => NativeTranscriptSource::Microphone,
+        TranscriptSource::SystemAudio => NativeTranscriptSource::SystemAudio,
+    }
+}
+
+const fn map_native_transcript_source(source: NativeTranscriptSource) -> TranscriptSource {
+    match source {
+        NativeTranscriptSource::Microphone => TranscriptSource::Microphone,
+        NativeTranscriptSource::SystemAudio => TranscriptSource::SystemAudio,
+    }
+}
+
 fn map_file_receipt(receipt: open_scribe_core::FileExportReceipt) -> NativeFileExportReceipt {
     NativeFileExportReceipt {
         byte_length: receipt.byte_length,
@@ -484,5 +516,27 @@ fn map_export_error(error: TranscriptExportError) -> NativeStorageError {
         TranscriptExportError::Io(_) | TranscriptExportError::Json(_) => {
             NativeStorageError::StorageFailure
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transcript_source_round_trips_and_labels_match_the_shared_type() {
+        for source in [TranscriptSource::Microphone, TranscriptSource::SystemAudio] {
+            let native = map_transcript_source(source);
+            assert_eq!(map_native_transcript_source(native), source);
+            assert_eq!(transcript_source_label(native), source.label());
+        }
+        assert_eq!(
+            transcript_source_label(NativeTranscriptSource::Microphone),
+            "You"
+        );
+        assert_eq!(
+            transcript_source_label(NativeTranscriptSource::SystemAudio),
+            "Others"
+        );
     }
 }
