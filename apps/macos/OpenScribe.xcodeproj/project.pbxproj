@@ -27,6 +27,8 @@
 		3D25B82DFEFE01398833B042 /* RustStatusSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F999B06ACC1C80F559FDEF6B /* RustStatusSourceTests.swift */; };
 		4A61A3F920D148E6A9BCE201 /* ManagedCAFWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A61A3F920D148E6A9BCE201 /* ManagedCAFWriter.swift */; };
 		AB61A3F920D148E6A9BCE301 /* SegmentedCAFWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE301 /* SegmentedCAFWriter.swift */; };
+		AB61A3F920D148E6A9BCE308 /* LiveAudioTap.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE308 /* LiveAudioTap.swift */; };
+		AB61A3F920D148E6A9BCE309 /* LiveAudioTapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE309 /* LiveAudioTapTests.swift */; };
 		AB61A3F920D148E6A9BCE302 /* TimelineAudioPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE302 /* TimelineAudioPlayer.swift */; };
 		AB61A3F920D148E6A9BCE303 /* TimelineRuntimeProof.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE303 /* TimelineRuntimeProof.swift */; };
 		AB61A3F920D148E6A9BCE305 /* ValidatedMixdownBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE305 /* ValidatedMixdownBuilder.swift */; };
@@ -108,6 +110,8 @@
 		46B615557F7DEE8F964B69CE /* SymbolResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SymbolResolver.swift; sourceTree = "<group>"; };
 		5A61A3F920D148E6A9BCE201 /* ManagedCAFWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManagedCAFWriter.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE301 /* SegmentedCAFWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentedCAFWriter.swift; sourceTree = "<group>"; };
+		AC61A3F920D148E6A9BCE308 /* LiveAudioTap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAudioTap.swift; sourceTree = "<group>"; };
+		AC61A3F920D148E6A9BCE309 /* LiveAudioTapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAudioTapTests.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE302 /* TimelineAudioPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineAudioPlayer.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE303 /* TimelineRuntimeProof.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineRuntimeProof.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE305 /* ValidatedMixdownBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ValidatedMixdownBuilder.swift; sourceTree = "<group>"; };
@@ -267,6 +271,7 @@
 				5E7C1A2B3D4F5061728394B0 /* TranscriptionCompanionDecoder.swift */,
 				5A61A3F920D148E6A9BCE201 /* ManagedCAFWriter.swift */,
 				AC61A3F920D148E6A9BCE301 /* SegmentedCAFWriter.swift */,
+				AC61A3F920D148E6A9BCE308 /* LiveAudioTap.swift */,
 				AC61A3F920D148E6A9BCE302 /* TimelineAudioPlayer.swift */,
 				AC61A3F920D148E6A9BCE303 /* TimelineRuntimeProof.swift */,
 				AC61A3F920D148E6A9BCE306 /* M1ProofSupport.swift */,
@@ -293,6 +298,7 @@
 				5B61A3F920D148E6A9BCE201 /* MediaOpenProtocolTests.swift */,
 				D162A3F920D148E6A9BCE201 /* MicrophoneCaptureAdapterTests.swift */,
 				DA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift */,
+				AC61A3F920D148E6A9BCE309 /* LiveAudioTapTests.swift */,
 				AC61A3F920D148E6A9BCE304 /* TimelineWorkflowTests.swift */,
 				5E7C1A2B3D4F5061728394AA /* SpeechTranscriptionModelTests.swift */,
 				5E7C1A2B3D4F5061728394B2 /* ConversationExportTests.swift */,
@@ -464,6 +470,7 @@
 				4B61A3F920D148E6A9BCE201 /* MediaOpenProtocolTests.swift in Sources */,
 				C162A3F920D148E6A9BCE201 /* MicrophoneCaptureAdapterTests.swift in Sources */,
 				CA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift in Sources */,
+				AB61A3F920D148E6A9BCE309 /* LiveAudioTapTests.swift in Sources */,
 				AB61A3F920D148E6A9BCE304 /* TimelineWorkflowTests.swift in Sources */,
 				5E7C1A2B3D4F5061728394A9 /* SpeechTranscriptionModelTests.swift in Sources */,
 				5E7C1A2B3D4F5061C0020001 /* ContextTests.swift in Sources */,
@@ -512,6 +519,7 @@
 				5E7C1A2B3D4F5061728394AF /* TranscriptionCompanionDecoder.swift in Sources */,
 				4A61A3F920D148E6A9BCE201 /* ManagedCAFWriter.swift in Sources */,
 				AB61A3F920D148E6A9BCE301 /* SegmentedCAFWriter.swift in Sources */,
+				AB61A3F920D148E6A9BCE308 /* LiveAudioTap.swift in Sources */,
 				AB61A3F920D148E6A9BCE302 /* TimelineAudioPlayer.swift in Sources */,
 				AB61A3F920D148E6A9BCE303 /* TimelineRuntimeProof.swift in Sources */,
 				AB61A3F920D148E6A9BCE306 /* M1ProofSupport.swift in Sources */,

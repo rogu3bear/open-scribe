@@ -85,6 +85,9 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   /// actor; no recording or import may begin until that scan publishes.
   var isLaunchRecoveryPending: @MainActor () -> Bool = { false }
 
+  /// Bounded per-source copies of already-written audio for a live
+  /// transcription consumer. Off until a consumer enables it.
+  let liveAudioTap: LiveAudioTap
   private let permission: MicrophonePermissionProviding
   private let preparationFactory: PreparationFactory
   private let writerFactory: WriterFactory
@@ -140,8 +143,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     proofCheckpoint: @escaping @Sendable (RecorderProofPhase, String) -> Void = { _, _ in },
     captureHealthTelemetry: @escaping CaptureHealthTelemetry = {
       AppTelemetry.captureSourceHealth($0)
-    }
+    },
+    liveAudioTap: LiveAudioTap = LiveAudioTap()
   ) {
+    self.liveAudioTap = liveAudioTap
     self.permission = permission
     self.preparationFactory = preparationFactory
     self.writerFactory = writerFactory
@@ -170,6 +175,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   }
 
   convenience init(managedRoot: URL?) {
+    let liveAudioTap = LiveAudioTap()
     self.init(
       permission: AVFoundationMicrophonePermissionAuthority(),
       preparationFactory: {
@@ -183,19 +189,26 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         MicrophoneCaptureAdapter(
           backend: AVAudioEngineMicrophoneBackend(),
           writer: writer,
-          identity: MicrophoneCaptureIdentity(authorization: writer.authorization)
+          identity: MicrophoneCaptureIdentity(authorization: writer.authorization),
+          liveTap: liveAudioTap.microphone
         )
       },
       requiredSources: [.microphone, .systemAudio],
       systemCaptureFactory: { writer in
-        try await SystemAudioCaptureAdapter.allAuthorizedSystemAudio(writer: writer)
+        try await SystemAudioCaptureAdapter.allAuthorizedSystemAudio(
+          writer: writer, liveTap: liveAudioTap.systemAudio)
       },
-      segmentedCapture: true
+      segmentedCapture: true,
+      liveAudioTap: liveAudioTap
     )
     selectedSystemCaptureFactory = { writer, selection in
-      if let filter = selection.filter { return SystemAudioCaptureAdapter(writer: writer, filter: filter) }
+      if let filter = selection.filter {
+        return SystemAudioCaptureAdapter(
+          writer: writer, filter: filter, liveTap: liveAudioTap.systemAudio)
+      }
       guard selection.kind == .systemAudio else { throw LiveMicrophoneRecordingError.invalidSourcePlan }
-      return try await SystemAudioCaptureAdapter.allAuthorizedSystemAudio(writer: writer)
+      return try await SystemAudioCaptureAdapter.allAuthorizedSystemAudio(
+        writer: writer, liveTap: liveAudioTap.systemAudio)
     }
   }
 

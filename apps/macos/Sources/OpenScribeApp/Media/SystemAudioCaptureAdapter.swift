@@ -37,6 +37,8 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
   typealias FailureHandler = @Sendable (SystemAudioCaptureAdapterError) -> Void
 
   private let writer: CapturedAudioWriting
+  /// Bounded live-STT ring fed only after a successful write; nil means no tap.
+  private let liveTap: LiveAudioTapRing?
   private var stream: SystemAudioStreamControlling!
   private let writerQueue = DispatchQueue(
     label: "app.open-scribe.system-audio-writer",
@@ -54,8 +56,9 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
   private var onFirstSample: FirstSampleHandler?
   private var onFailure: FailureHandler?
 
-  init(writer: CapturedAudioWriting, filter: SCContentFilter) {
+  init(writer: CapturedAudioWriting, filter: SCContentFilter, liveTap: LiveAudioTapRing? = nil) {
     self.writer = writer
+    self.liveTap = liveTap
     let configuration = SCStreamConfiguration()
     configuration.width = 2
     configuration.height = 2
@@ -69,15 +72,19 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
     stream = SCStream(filter: filter, configuration: configuration, delegate: self)
   }
 
-  init(writer: CapturedAudioWriting, stream: SystemAudioStreamControlling) {
+  init(
+    writer: CapturedAudioWriting, stream: SystemAudioStreamControlling,
+    liveTap: LiveAudioTapRing? = nil
+  ) {
     self.writer = writer
+    self.liveTap = liveTap
     self.stream = stream
     super.init()
   }
 
-  static func allAuthorizedSystemAudio(writer: CapturedAudioWriting) async throws
-    -> SystemAudioCaptureAdapter
-  {
+  static func allAuthorizedSystemAudio(
+    writer: CapturedAudioWriting, liveTap: LiveAudioTapRing? = nil
+  ) async throws -> SystemAudioCaptureAdapter {
     let content = try await SCShareableContent.excludingDesktopWindows(
       false,
       onScreenWindowsOnly: true
@@ -90,7 +97,7 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
       excludingApplications: [],
       exceptingWindows: []
     )
-    return SystemAudioCaptureAdapter(writer: writer, filter: filter)
+    return SystemAudioCaptureAdapter(writer: writer, filter: filter, liveTap: liveTap)
   }
 
   nonisolated static func hostTime(
@@ -294,7 +301,12 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
     }
     do {
       let written = try withExtendedLifetime(retainedBlockBuffer) {
-        try writer.writeCapturedBuffer(pcm, hostTime: hostTime)
+        () throws -> AVAudioFrameCount in
+        let written = try writer.writeCapturedBuffer(pcm, hostTime: hostTime)
+        // The media write is complete; the tap copies while the block buffer
+        // still backs `pcm` and can only drop its own oldest frames.
+        if written > 0 { liveTap?.offer(pcm, hostTime: hostTime) }
+        return written
       }
       guard written > 0 else { return }
       stateLock.lock()
