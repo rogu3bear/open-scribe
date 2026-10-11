@@ -10,6 +10,7 @@ mod audio;
 mod chunking;
 mod recognizer;
 mod reconcile;
+mod resample;
 mod whisper;
 
 pub use audio::{DECIMATION_FACTOR, Decimator, MODEL_SAMPLE_RATE_HZ, SOURCE_SAMPLE_RATE_HZ};
@@ -23,6 +24,7 @@ pub use recognizer::{
 pub use reconcile::{
     ChunkHypothesis, RECONCILIATION_VERSION, ReconciledSegment, Rejections, reconcile,
 };
+pub use resample::Resampler;
 pub use whisper::{
     WHISPER_ENGINE, WHISPER_ENGINE_COMPATIBILITY, WHISPER_ENGINE_VERSION, WhisperLoadError,
     WhisperRecognizer, engine_version,
