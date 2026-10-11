@@ -6172,13 +6172,21 @@ public struct NativeTranscriptSegment: Equatable, Hashable {
   public let corrected: Bool
   public let speakerLabel: String
   public let speakerNamedByUser: Bool
+  /**
+   * `None` for imported or unknown media.
+   */
+  public let source: NativeTranscriptSource?
 
   // Default memberwise initializers are never public by default, so we
   // declare one manually.
   public init(
     revisionId: String, trackId: String, sequence: UInt32, startNanoseconds: Int64,
     endNanoseconds: Int64, verbatimText: String, effectiveText: String, corrected: Bool,
-    speakerLabel: String, speakerNamedByUser: Bool
+    speakerLabel: String, speakerNamedByUser: Bool,
+    /**
+     * `None` for imported or unknown media.
+     */
+    source: NativeTranscriptSource?
   ) {
     self.revisionId = revisionId
     self.trackId = trackId
@@ -6190,6 +6198,7 @@ public struct NativeTranscriptSegment: Equatable, Hashable {
     self.corrected = corrected
     self.speakerLabel = speakerLabel
     self.speakerNamedByUser = speakerNamedByUser
+    self.source = source
   }
 
 }
@@ -6216,7 +6225,8 @@ public struct FfiConverterTypeNativeTranscriptSegment: FfiConverterRustBuffer {
         effectiveText: FfiConverterString.read(from: &buf),
         corrected: FfiConverterBool.read(from: &buf),
         speakerLabel: FfiConverterString.read(from: &buf),
-        speakerNamedByUser: FfiConverterBool.read(from: &buf)
+        speakerNamedByUser: FfiConverterBool.read(from: &buf),
+        source: FfiConverterOptionTypeNativeTranscriptSource.read(from: &buf)
       )
   }
 
@@ -6231,6 +6241,7 @@ public struct FfiConverterTypeNativeTranscriptSegment: FfiConverterRustBuffer {
     FfiConverterBool.write(value.corrected, into: &buf)
     FfiConverterString.write(value.speakerLabel, into: &buf)
     FfiConverterBool.write(value.speakerNamedByUser, into: &buf)
+    FfiConverterOptionTypeNativeTranscriptSource.write(value.source, into: &buf)
   }
 }
 
@@ -8389,6 +8400,73 @@ public func FfiConverterTypeNativeTranscriptExportFormat_lower(
   return FfiConverterTypeNativeTranscriptExportFormat.lower(value)
 }
 
+/**
+ * Which capture source a segment's words came from (PRD 11.3). Mirrors
+ * `open_scribe_types::TranscriptSource`; imported or unknown media has none.
+ */
+
+public enum NativeTranscriptSource: Equatable, Hashable {
+
+  case microphone
+  case systemAudio
+
+}
+
+#if compiler(>=6)
+  extension NativeTranscriptSource: Sendable {}
+#endif
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeTranscriptSource: FfiConverterRustBuffer {
+  typealias SwiftType = NativeTranscriptSource
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> NativeTranscriptSource
+  {
+    let variant: Int32 = try readInt(&buf)
+    switch variant {
+
+    case 1: return .microphone
+
+    case 2: return .systemAudio
+
+    default: throw UniffiInternalError.unexpectedEnumCase
+    }
+  }
+
+  public static func write(_ value: NativeTranscriptSource, into buf: inout [UInt8]) {
+    switch value {
+
+    case .microphone:
+      writeInt(&buf, Int32(1))
+
+    case .systemAudio:
+      writeInt(&buf, Int32(2))
+
+    }
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeTranscriptSource_lift(_ buf: RustBuffer) throws
+  -> NativeTranscriptSource
+{
+  return try FfiConverterTypeNativeTranscriptSource.lift(buf)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeTranscriptSource_lower(_ value: NativeTranscriptSource)
+  -> RustBuffer
+{
+  return FfiConverterTypeNativeTranscriptSource.lower(value)
+}
+
 public enum NativeTranscriptionStage: Equatable, Hashable {
 
   case waiting
@@ -8650,6 +8728,30 @@ private struct FfiConverterOptionTypeNativeMediaSourceKind: FfiConverterRustBuff
     switch try readInt(&buf) as Int8 {
     case 0: return nil
     case 1: return try FfiConverterTypeNativeMediaSourceKind.read(from: &buf)
+    default: throw UniffiInternalError.unexpectedOptionalTag
+    }
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+private struct FfiConverterOptionTypeNativeTranscriptSource: FfiConverterRustBuffer {
+  typealias SwiftType = NativeTranscriptSource?
+
+  public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+    guard let value = value else {
+      writeInt(&buf, Int8(0))
+      return
+    }
+    writeInt(&buf, Int8(1))
+    FfiConverterTypeNativeTranscriptSource.write(value, into: &buf)
+  }
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+    switch try readInt(&buf) as Int8 {
+    case 0: return nil
+    case 1: return try FfiConverterTypeNativeTranscriptSource.read(from: &buf)
     default: throw UniffiInternalError.unexpectedOptionalTag
     }
   }
@@ -9187,6 +9289,17 @@ public func nativeStatus() -> NativeStatus {
       )
     })
 }
+/// The default speaker label for a source ("You" / "Others"). Rust owns the
+/// vocabulary; Swift shows it beside each segment that carries a source.
+public func transcriptSourceLabel(source: NativeTranscriptSource) -> String {
+  return try! FfiConverterString.lift(
+    try! rustCall {
+      uniffiCallStatus in
+      uniffi_open_scribe_uniffi_fn_func_transcript_source_label(
+        FfiConverterTypeNativeTranscriptSource_lower(source), uniffiCallStatus
+      )
+    })
+}
 /// Checks an untrusted `.openscribe` package without opening a library.
 public func verifyPortablePackage(packagePath: String) throws -> NativePortableSummary {
   return try FfiConverterTypeNativePortableSummary_lift(
@@ -9226,6 +9339,9 @@ private let initializationResult: InitializationResult = {
     return InitializationResult.apiChecksumMismatch
   }
   if uniffi_open_scribe_uniffi_checksum_func_native_status() != 55397 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_open_scribe_uniffi_checksum_func_transcript_source_label() != 48041 {
     return InitializationResult.apiChecksumMismatch
   }
   if uniffi_open_scribe_uniffi_checksum_func_verify_portable_package() != 50136 {

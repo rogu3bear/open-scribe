@@ -179,7 +179,8 @@ final class TranscriptLibraryModelTests: XCTestCase {
       revisionId: "revision", trackId: named ? "system" : "microphone", sequence: sequence,
       startNanoseconds: start, endNanoseconds: start + 3_000_000_000,
       verbatimText: machine ?? text, effectiveText: text, corrected: machine != nil,
-      speakerLabel: speaker, speakerNamedByUser: named)
+      speakerLabel: speaker, speakerNamedByUser: named,
+      source: named ? .systemAudio : .microphone)
   }
 
   /// Renders the real view through AppKit at the full document width and at
@@ -194,7 +195,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
         playableMedia: nil))
     let segments = [
       segment(
-        0, 4_200_000_000, "Local user", named: false,
+        0, 4_200_000_000, "You", named: false,
         "Thanks for joining. Let's start with the release checklist, then cover the open questions from last week's review."
       ),
       segment(
@@ -205,7 +206,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
     ]
     let speakers = [
       NativeSessionSpeaker(
-        trackId: "microphone", sourceKind: "microphone", label: "Local user", namedByUser: false),
+        trackId: "microphone", sourceKind: "microphone", label: "You", namedByUser: false),
       NativeSessionSpeaker(
         trackId: "system", sourceKind: "application_audio", label: "Dana", namedByUser: true),
     ]
@@ -240,6 +241,20 @@ final class TranscriptLibraryModelTests: XCTestCase {
         NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
       try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent("\(name).png"))
     }
+  }
+
+  /// The row label comes from the capture source; imported or unknown media
+  /// keeps its stored speaker label.
+  func testSegmentLabelFollowsTheCaptureSourceOrFallsBackToTheSpeaker() {
+    XCTAssertEqual(
+      TranscriptSection.segmentLabel(segment(0, 0, "Renamed", named: false, "Hello")), "You")
+    XCTAssertEqual(
+      TranscriptSection.segmentLabel(segment(1, 0, "Dana", named: true, "Hi")), "Others")
+    let imported = NativeTranscriptSegment(
+      revisionId: "revision", trackId: "import", sequence: 0, startNanoseconds: 0,
+      endNanoseconds: 1_000_000_000, verbatimText: "Hi", effectiveText: "Hi", corrected: false,
+      speakerLabel: "Unknown speaker", speakerNamedByUser: false, source: nil)
+    XCTAssertEqual(TranscriptSection.segmentLabel(imported), "Unknown speaker")
   }
 
   func testTimestampsAndExportNamesAreStable() {
@@ -279,7 +294,7 @@ private final class TranscriptTimingLibraryFake: NativeTranscriptLibrary, @unche
       NativeTranscriptSegment(
         revisionId: "fixture", trackId: sessionId, sequence: 0, startNanoseconds: 0,
         endNanoseconds: 1_000_000_000, verbatimText: "Fixture", effectiveText: "Fixture",
-        corrected: false, speakerLabel: "Fixture", speakerNamedByUser: false)
+        corrected: false, speakerLabel: "Fixture", speakerNamedByUser: false, source: nil)
     ]
   }
 
