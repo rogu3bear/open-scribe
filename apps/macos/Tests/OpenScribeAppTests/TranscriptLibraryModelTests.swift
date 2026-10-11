@@ -243,13 +243,21 @@ final class TranscriptLibraryModelTests: XCTestCase {
     }
   }
 
-  /// The row label comes from the capture source; imported or unknown media
-  /// keeps its stored speaker label.
-  func testSegmentLabelFollowsTheCaptureSourceOrFallsBackToTheSpeaker() {
+  /// The row label is the speaker's display name: "You"/"Others" from the
+  /// capture source by default, the user's rename on every segment of that
+  /// speaker, and the stored label for imported or unknown media.
+  func testSegmentLabelIsTheSpeakerDisplayNameWithSourceDefaults() {
     XCTAssertEqual(
-      TranscriptSection.segmentLabel(segment(0, 0, "Renamed", named: false, "Hello")), "You")
+      TranscriptSection.segmentLabel(segment(0, 0, "You", named: false, "Hello")), "You")
     XCTAssertEqual(
-      TranscriptSection.segmentLabel(segment(1, 0, "Dana", named: true, "Hi")), "Others")
+      TranscriptSection.segmentLabel(segment(1, 0, "Others", named: false, "Hi")), "Others")
+    let renamed = [
+      segment(1, 0, "Dana", named: true, "Hi"),
+      segment(2, 4_000_000_000, "Dana", named: true, "Still here"),
+      segment(3, 9_000_000_000, "Dana", named: true, "Agreed"),
+    ]
+    XCTAssertEqual(renamed.map(TranscriptSection.segmentLabel), ["Dana", "Dana", "Dana"])
+    XCTAssertTrue(renamed.allSatisfy { $0.source == .systemAudio })
     let imported = NativeTranscriptSegment(
       revisionId: "revision", trackId: "import", sequence: 0, startNanoseconds: 0,
       endNanoseconds: 1_000_000_000, verbatimText: "Hi", effectiveText: "Hi", corrected: false,
