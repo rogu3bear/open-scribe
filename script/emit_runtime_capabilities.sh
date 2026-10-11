@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
-repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 
 [[ "$#" -eq 1 ]] || {
 	printf 'CAPABILITY_RUNTIME_USAGE: ./script/emit_runtime_capabilities.sh <output-json>\n' >&2
@@ -14,7 +14,7 @@ output_path="$1"
 	printf 'CAPABILITY_RUNTIME_RED: output path is a symlink\n' >&2
 	exit 1
 }
-output_dir="$(CDPATH='' cd -- "$(dirname -- "$output_path")" && pwd)"
+output_dir="$(CDPATH='' cd -- "$(dirname -- "$output_path")" && pwd -P)"
 temporary_path="$(mktemp "$output_dir/open-scribe-runtime-capabilities.XXXXXX")"
 trap 'rm -f "$temporary_path"' EXIT
 registry_path="$repo_root/crates/open-scribe-core/runtime-capabilities.v1.json"

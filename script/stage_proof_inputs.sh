@@ -7,7 +7,7 @@ set -euo pipefail
 # and `afconvert`. It writes `env.sh` for the variables those proofs read.
 # This is an explicit developer fetch; the app itself never downloads.
 
-script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 [[ "$#" == 1 && "$1" == /* ]] || {
 	printf '%s\n' 'usage: stage_proof_inputs.sh /absolute/durable/directory' >&2

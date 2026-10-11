@@ -6,7 +6,7 @@ set -euo pipefail
 # The proof root is this run's own temporary state: it is removed after a green
 # run unless --retain is given, and kept for diagnosis after a failure. Roots
 # left by earlier runs are reported, never deleted.
-script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 cd "$repo_root"
 # shellcheck source=script/candidate.sh

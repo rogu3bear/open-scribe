@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
 fixture_root="$(mktemp -d "${TMPDIR:-/tmp}/open-scribe-bundle-verify.XXXXXX")"
 trap 'rm -rf "$fixture_root"' EXIT
 
