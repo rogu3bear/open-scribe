@@ -39,10 +39,19 @@ mod package_import;
 #[cfg(test)]
 mod session_export_tests;
 pub use package_import::{PackageImportReceipt, import_portable_package};
+mod live_draft;
 #[cfg(test)]
 mod package_import_tests;
+pub use live_draft::{
+    DROPPED_AUDIO_TEXT, FELL_BEHIND_TEXT, LIVE_DRAFT_MAX_QUEUED_WINDOWS, LIVE_DRAFT_MAX_SEGMENTS,
+    LIVE_DRAFT_OVERLAP_SECONDS, LIVE_DRAFT_PLANNER_VERSION, LIVE_DRAFT_WINDOW_SECONDS,
+    LiveDraftKind, LiveDraftSegment, LiveDraftSession, LiveDraftSnapshot,
+};
 mod speech;
-pub use open_scribe_asr::{WHISPER_ENGINE, WHISPER_ENGINE_VERSION};
+pub use open_scribe_asr::{
+    DecodeOptions, Hypothesis, HypothesisSegment, Language, RecognizerError, RecognizerIdentity,
+    SpeechRecognizer, WHISPER_ENGINE, WHISPER_ENGINE_VERSION,
+};
 pub use speech::{
     SpeechError, SpeechModelError, SpeechModelStatus, SpeechModels, decode_language,
     transcribe_session,

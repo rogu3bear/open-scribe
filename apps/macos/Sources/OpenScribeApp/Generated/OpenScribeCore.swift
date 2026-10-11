@@ -539,6 +539,22 @@ private struct FfiConverterInt64: FfiConverterPrimitive {
 #if swift(>=5.8)
   @_documentation(visibility: private)
 #endif
+private struct FfiConverterFloat: FfiConverterPrimitive {
+  typealias FfiType = Float
+  typealias SwiftType = Float
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Float {
+    return try lift(readFloat(&buf))
+  }
+
+  public static func write(_ value: Float, into buf: inout [UInt8]) {
+    writeFloat(&buf, lower(value))
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
 private struct FfiConverterDouble: FfiConverterPrimitive {
   typealias FfiType = Double
   typealias SwiftType = Double
@@ -734,6 +750,217 @@ public func FfiConverterTypeNativeImportedPlaybackLease_lower(_ value: NativeImp
   -> UInt64
 {
   return FfiConverterTypeNativeImportedPlaybackLease.lower(value)
+}
+
+/// One capture's display-only live draft (ADR 0009). The app pushes tapped
+/// audio at its poll rate, runs `recognize_pending` on a background thread,
+/// and renders `snapshot`. Nothing here opens the store or writes a
+/// transcription run, chunk, or revision.
+public protocol NativeLiveDraftSessionProtocol: AnyObject, Sendable {
+
+  func cancel()
+
+  /**
+   * Closes open windows at the end of capture.
+   */
+  func finishInput()
+
+  func pendingWindows() -> UInt32
+
+  /**
+   * Accepts one source's tapped chunk in its native interleaved f32
+   * format. Bounded work; never waits for a decode.
+   */
+  func pushAudio(
+    source: NativeTranscriptSource, sampleRateHz: UInt32, channels: UInt32, interleaved: [Float],
+    hostNanoseconds: Int64, droppedFramesTotal: UInt64)
+
+  /**
+   * Recognizes the earliest queued window; blocking. Returns whether one
+   * ran, so a loop can sleep when nothing is pending.
+   */
+  func recognizePending() throws -> Bool
+
+  func snapshot() -> NativeLiveDraftSnapshot
+
+}
+/// One capture's display-only live draft (ADR 0009). The app pushes tapped
+/// audio at its poll rate, runs `recognize_pending` on a background thread,
+/// and renders `snapshot`. Nothing here opens the store or writes a
+/// transcription run, chunk, or revision.
+open class NativeLiveDraftSession: NativeLiveDraftSessionProtocol, @unchecked Sendable {
+  fileprivate let handle: UInt64
+
+  /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+  #if swift(>=5.8)
+    @_documentation(visibility: private)
+  #endif
+  public struct NoHandle {
+    public init() {}
+  }
+
+  // TODO: We'd like this to be `private` but for Swifty reasons,
+  // we can't implement `FfiConverter` without making this `required` and we can't
+  // make it `required` without making it `public`.
+  #if swift(>=5.8)
+    @_documentation(visibility: private)
+  #endif
+  required public init(unsafeFromHandle handle: UInt64) {
+    self.handle = handle
+  }
+
+  // This constructor can be used to instantiate a fake object.
+  // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+  //
+  // - Warning:
+  //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+  #if swift(>=5.8)
+    @_documentation(visibility: private)
+  #endif
+  public init(noHandle: NoHandle) {
+    self.handle = 0
+  }
+
+  #if swift(>=5.8)
+    @_documentation(visibility: private)
+  #endif
+  public func uniffiCloneHandle() -> UInt64 {
+    return try! rustCall {
+      uniffi_open_scribe_uniffi_fn_clone_nativelivedraftsession(self.handle, $0)
+    }
+  }
+  // No primary constructor declared for this class.
+
+  deinit {
+    if handle == 0 {
+      // Mock objects have handle=0 don't try to free them
+      return
+    }
+
+    try! rustCall { uniffi_open_scribe_uniffi_fn_free_nativelivedraftsession(handle, $0) }
+  }
+
+  open func cancel() {
+    try! rustCall {
+      uniffiCallStatus in
+      uniffi_open_scribe_uniffi_fn_method_nativelivedraftsession_cancel(
+        self.uniffiCloneHandle(), uniffiCallStatus
+      )
+    }
+  }
+
+  /**
+   * Closes open windows at the end of capture.
+   */
+  open func finishInput() {
+    try! rustCall {
+      uniffiCallStatus in
+      uniffi_open_scribe_uniffi_fn_method_nativelivedraftsession_finish_input(
+        self.uniffiCloneHandle(), uniffiCallStatus
+      )
+    }
+  }
+
+  open func pendingWindows() -> UInt32 {
+    return try! FfiConverterUInt32.lift(
+      try! rustCall {
+        uniffiCallStatus in
+        uniffi_open_scribe_uniffi_fn_method_nativelivedraftsession_pending_windows(
+          self.uniffiCloneHandle(), uniffiCallStatus
+        )
+      })
+  }
+
+  /**
+   * Accepts one source's tapped chunk in its native interleaved f32
+   * format. Bounded work; never waits for a decode.
+   */
+  open func pushAudio(
+    source: NativeTranscriptSource, sampleRateHz: UInt32, channels: UInt32, interleaved: [Float],
+    hostNanoseconds: Int64, droppedFramesTotal: UInt64
+  ) {
+    try! rustCall {
+      uniffiCallStatus in
+      uniffi_open_scribe_uniffi_fn_method_nativelivedraftsession_push_audio(
+        self.uniffiCloneHandle(),
+        FfiConverterTypeNativeTranscriptSource_lower(source),
+        FfiConverterUInt32.lower(sampleRateHz),
+        FfiConverterUInt32.lower(channels),
+        FfiConverterSequenceFloat.lower(interleaved),
+        FfiConverterInt64.lower(hostNanoseconds),
+        FfiConverterUInt64.lower(droppedFramesTotal), uniffiCallStatus
+      )
+    }
+  }
+
+  /**
+   * Recognizes the earliest queued window; blocking. Returns whether one
+   * ran, so a loop can sleep when nothing is pending.
+   */
+  open func recognizePending() throws -> Bool {
+    return try FfiConverterBool.lift(
+      try rustCallWithError(FfiConverterTypeNativeSpeechError_lift) {
+        uniffiCallStatus in
+        uniffi_open_scribe_uniffi_fn_method_nativelivedraftsession_recognize_pending(
+          self.uniffiCloneHandle(), uniffiCallStatus
+        )
+      })
+  }
+
+  open func snapshot() -> NativeLiveDraftSnapshot {
+    return try! FfiConverterTypeNativeLiveDraftSnapshot_lift(
+      try! rustCall {
+        uniffiCallStatus in
+        uniffi_open_scribe_uniffi_fn_method_nativelivedraftsession_snapshot(
+          self.uniffiCloneHandle(), uniffiCallStatus
+        )
+      })
+  }
+
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeLiveDraftSession: FfiConverter {
+  typealias FfiType = UInt64
+  typealias SwiftType = NativeLiveDraftSession
+
+  public static func lift(_ handle: UInt64) throws -> NativeLiveDraftSession {
+    return NativeLiveDraftSession(unsafeFromHandle: handle)
+  }
+
+  public static func lower(_ value: NativeLiveDraftSession) -> UInt64 {
+    return value.uniffiCloneHandle()
+  }
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> NativeLiveDraftSession
+  {
+    let handle: UInt64 = try readInt(&buf)
+    return try lift(handle)
+  }
+
+  public static func write(_ value: NativeLiveDraftSession, into buf: inout [UInt8]) {
+    writeInt(&buf, lower(value))
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeLiveDraftSession_lift(_ handle: UInt64) throws
+  -> NativeLiveDraftSession
+{
+  return try FfiConverterTypeNativeLiveDraftSession.lift(handle)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeLiveDraftSession_lower(_ value: NativeLiveDraftSession) -> UInt64
+{
+  return FfiConverterTypeNativeLiveDraftSession.lower(value)
 }
 
 public protocol NativeRecordingPreparationProtocol: AnyObject, Sendable {
@@ -1336,6 +1563,12 @@ public protocol NativeSpeechModelsProtocol: AnyObject, Sendable {
   func needsDecodedCompanion(sessionId: String) throws -> Bool
 
   /**
+   * Reverifies and loads the model for a live draft during capture. The
+   * returned session is display-only and holds no store connection.
+   */
+  func openLiveDraft(modelId: String) throws -> NativeLiveDraftSession
+
+  /**
    * Reverifies the model, then transcribes every sealed track of one saved
    * session. Blocking; honors `job.cancel()` between and within chunks.
    * `decoded_companion_path` is required for a compressed import.
@@ -1441,6 +1674,21 @@ open class NativeSpeechModels: NativeSpeechModelsProtocol, @unchecked Sendable {
         uniffi_open_scribe_uniffi_fn_method_nativespeechmodels_needs_decoded_companion(
           self.uniffiCloneHandle(),
           FfiConverterString.lower(sessionId), uniffiCallStatus
+        )
+      })
+  }
+
+  /**
+   * Reverifies and loads the model for a live draft during capture. The
+   * returned session is display-only and holds no store connection.
+   */
+  open func openLiveDraft(modelId: String) throws -> NativeLiveDraftSession {
+    return try FfiConverterTypeNativeLiveDraftSession_lift(
+      try rustCallWithError(FfiConverterTypeNativeSpeechError_lift) {
+        uniffiCallStatus in
+        uniffi_open_scribe_uniffi_fn_method_nativespeechmodels_open_live_draft(
+          self.uniffiCloneHandle(),
+          FfiConverterString.lower(modelId), uniffiCallStatus
         )
       })
   }
@@ -3569,6 +3817,141 @@ public func FfiConverterTypeNativeImportedMediaEvidence_lower(_ value: NativeImp
   -> RustBuffer
 {
   return FfiConverterTypeNativeImportedMediaEvidence.lower(value)
+}
+
+public struct NativeLiveDraftSegment: Equatable, Hashable {
+  public let source: NativeTranscriptSource
+  public let kind: NativeLiveDraftKind
+  /**
+   * Host-clock nanoseconds of the tapped audio.
+   */
+  public let startNanoseconds: Int64
+  public let endNanoseconds: Int64
+  public let text: String
+
+  // Default memberwise initializers are never public by default, so we
+  // declare one manually.
+  public init(
+    source: NativeTranscriptSource, kind: NativeLiveDraftKind,
+    /**
+     * Host-clock nanoseconds of the tapped audio.
+     */
+    startNanoseconds: Int64, endNanoseconds: Int64, text: String
+  ) {
+    self.source = source
+    self.kind = kind
+    self.startNanoseconds = startNanoseconds
+    self.endNanoseconds = endNanoseconds
+    self.text = text
+  }
+
+}
+
+#if compiler(>=6)
+  extension NativeLiveDraftSegment: Sendable {}
+#endif
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeLiveDraftSegment: FfiConverterRustBuffer {
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> NativeLiveDraftSegment
+  {
+    return
+      try NativeLiveDraftSegment(
+        source: FfiConverterTypeNativeTranscriptSource.read(from: &buf),
+        kind: FfiConverterTypeNativeLiveDraftKind.read(from: &buf),
+        startNanoseconds: FfiConverterInt64.read(from: &buf),
+        endNanoseconds: FfiConverterInt64.read(from: &buf),
+        text: FfiConverterString.read(from: &buf)
+      )
+  }
+
+  public static func write(_ value: NativeLiveDraftSegment, into buf: inout [UInt8]) {
+    FfiConverterTypeNativeTranscriptSource.write(value.source, into: &buf)
+    FfiConverterTypeNativeLiveDraftKind.write(value.kind, into: &buf)
+    FfiConverterInt64.write(value.startNanoseconds, into: &buf)
+    FfiConverterInt64.write(value.endNanoseconds, into: &buf)
+    FfiConverterString.write(value.text, into: &buf)
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeLiveDraftSegment_lift(_ buf: RustBuffer) throws
+  -> NativeLiveDraftSegment
+{
+  return try FfiConverterTypeNativeLiveDraftSegment.lift(buf)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeLiveDraftSegment_lower(_ value: NativeLiveDraftSegment)
+  -> RustBuffer
+{
+  return FfiConverterTypeNativeLiveDraftSegment.lower(value)
+}
+
+public struct NativeLiveDraftSnapshot: Equatable, Hashable {
+  public let revision: UInt64
+  public let pendingWindows: UInt32
+  public let segments: [NativeLiveDraftSegment]
+
+  // Default memberwise initializers are never public by default, so we
+  // declare one manually.
+  public init(revision: UInt64, pendingWindows: UInt32, segments: [NativeLiveDraftSegment]) {
+    self.revision = revision
+    self.pendingWindows = pendingWindows
+    self.segments = segments
+  }
+
+}
+
+#if compiler(>=6)
+  extension NativeLiveDraftSnapshot: Sendable {}
+#endif
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeLiveDraftSnapshot: FfiConverterRustBuffer {
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> NativeLiveDraftSnapshot
+  {
+    return
+      try NativeLiveDraftSnapshot(
+        revision: FfiConverterUInt64.read(from: &buf),
+        pendingWindows: FfiConverterUInt32.read(from: &buf),
+        segments: FfiConverterSequenceTypeNativeLiveDraftSegment.read(from: &buf)
+      )
+  }
+
+  public static func write(_ value: NativeLiveDraftSnapshot, into buf: inout [UInt8]) {
+    FfiConverterUInt64.write(value.revision, into: &buf)
+    FfiConverterUInt32.write(value.pendingWindows, into: &buf)
+    FfiConverterSequenceTypeNativeLiveDraftSegment.write(value.segments, into: &buf)
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeLiveDraftSnapshot_lift(_ buf: RustBuffer) throws
+  -> NativeLiveDraftSnapshot
+{
+  return try FfiConverterTypeNativeLiveDraftSnapshot.lift(buf)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeLiveDraftSnapshot_lower(_ value: NativeLiveDraftSnapshot)
+  -> RustBuffer
+{
+  return FfiConverterTypeNativeLiveDraftSnapshot.lower(value)
 }
 
 public struct NativeMediaOpenAuthorization: Equatable, Hashable {
@@ -7557,6 +7940,71 @@ public func FfiConverterTypeNativeFixture_lower(_ value: NativeFixture) -> RustB
   return FfiConverterTypeNativeFixture.lower(value)
 }
 
+/**
+ * Live draft lines are never final: they come from a bounded provisional
+ * pass over tapped audio and are replaced by the final transcript.
+ */
+
+public enum NativeLiveDraftKind: Equatable, Hashable {
+
+  case speech
+  case gap
+
+}
+
+#if compiler(>=6)
+  extension NativeLiveDraftKind: Sendable {}
+#endif
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeLiveDraftKind: FfiConverterRustBuffer {
+  typealias SwiftType = NativeLiveDraftKind
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> NativeLiveDraftKind
+  {
+    let variant: Int32 = try readInt(&buf)
+    switch variant {
+
+    case 1: return .speech
+
+    case 2: return .gap
+
+    default: throw UniffiInternalError.unexpectedEnumCase
+    }
+  }
+
+  public static func write(_ value: NativeLiveDraftKind, into buf: inout [UInt8]) {
+    switch value {
+
+    case .speech:
+      writeInt(&buf, Int32(1))
+
+    case .gap:
+      writeInt(&buf, Int32(2))
+
+    }
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeLiveDraftKind_lift(_ buf: RustBuffer) throws
+  -> NativeLiveDraftKind
+{
+  return try FfiConverterTypeNativeLiveDraftKind.lift(buf)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeLiveDraftKind_lower(_ value: NativeLiveDraftKind) -> RustBuffer {
+  return FfiConverterTypeNativeLiveDraftKind.lower(value)
+}
+
 public enum NativeMediaSourceKind: Equatable, Hashable {
 
   case microphone
@@ -8760,6 +9208,31 @@ private struct FfiConverterOptionTypeNativeTranscriptSource: FfiConverterRustBuf
 #if swift(>=5.8)
   @_documentation(visibility: private)
 #endif
+private struct FfiConverterSequenceFloat: FfiConverterRustBuffer {
+  typealias SwiftType = [Float]
+
+  public static func write(_ value: [Float], into buf: inout [UInt8]) {
+    let len = Int32(value.count)
+    writeInt(&buf, len)
+    for item in value {
+      FfiConverterFloat.write(item, into: &buf)
+    }
+  }
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Float] {
+    let len: Int32 = try readInt(&buf)
+    var seq = [Float]()
+    seq.reserveCapacity(Int(len))
+    for _ in 0..<len {
+      seq.append(try FfiConverterFloat.read(from: &buf))
+    }
+    return seq
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
 private struct FfiConverterSequenceString: FfiConverterRustBuffer {
   typealias SwiftType = [String]
 
@@ -8912,6 +9385,33 @@ private struct FfiConverterSequenceTypeNativeDisplayTopology: FfiConverterRustBu
     seq.reserveCapacity(Int(len))
     for _ in 0..<len {
       seq.append(try FfiConverterTypeNativeDisplayTopology.read(from: &buf))
+    }
+    return seq
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+private struct FfiConverterSequenceTypeNativeLiveDraftSegment: FfiConverterRustBuffer {
+  typealias SwiftType = [NativeLiveDraftSegment]
+
+  public static func write(_ value: [NativeLiveDraftSegment], into buf: inout [UInt8]) {
+    let len = Int32(value.count)
+    writeInt(&buf, len)
+    for item in value {
+      FfiConverterTypeNativeLiveDraftSegment.write(item, into: &buf)
+    }
+  }
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> [NativeLiveDraftSegment]
+  {
+    let len: Int32 = try readInt(&buf)
+    var seq = [NativeLiveDraftSegment]()
+    seq.reserveCapacity(Int(len))
+    for _ in 0..<len {
+      seq.append(try FfiConverterTypeNativeLiveDraftSegment.read(from: &buf))
     }
     return seq
   }
@@ -9494,6 +9994,24 @@ private let initializationResult: InitializationResult = {
   if uniffi_open_scribe_uniffi_checksum_method_nativetimelinemedia_lease() != 63634 {
     return InitializationResult.apiChecksumMismatch
   }
+  if uniffi_open_scribe_uniffi_checksum_method_nativelivedraftsession_cancel() != 41712 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_open_scribe_uniffi_checksum_method_nativelivedraftsession_finish_input() != 60179 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_open_scribe_uniffi_checksum_method_nativelivedraftsession_pending_windows() != 4097 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_open_scribe_uniffi_checksum_method_nativelivedraftsession_push_audio() != 28769 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_open_scribe_uniffi_checksum_method_nativelivedraftsession_recognize_pending() != 24184 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_open_scribe_uniffi_checksum_method_nativelivedraftsession_snapshot() != 44374 {
+    return InitializationResult.apiChecksumMismatch
+  }
   if uniffi_open_scribe_uniffi_checksum_method_nativespeechmodels_install_from_file() != 5955 {
     return InitializationResult.apiChecksumMismatch
   }
@@ -9502,6 +10020,9 @@ private let initializationResult: InitializationResult = {
   }
   if uniffi_open_scribe_uniffi_checksum_method_nativespeechmodels_needs_decoded_companion() != 16190
   {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_open_scribe_uniffi_checksum_method_nativespeechmodels_open_live_draft() != 58147 {
     return InitializationResult.apiChecksumMismatch
   }
   if uniffi_open_scribe_uniffi_checksum_method_nativespeechmodels_transcribe_session() != 61554 {
