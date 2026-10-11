@@ -55,3 +55,239 @@ fn enospc_append_preserves_complete_canonical_journal_without_replay() {
         drop(reopened);
     }
 }
+
+fn reserve_path(temp: &TempDir) -> PathBuf {
+    temp.path()
+        .join("Open Scribe")
+        .join(".capture-journal-reserve-v1")
+}
+
+fn valid_records(path: &Path, session_id: &str) -> Vec<JournalRecord> {
+    match validate_journal(path, session_id).unwrap() {
+        JournalValidation::Valid(records) => records,
+        _ => panic!("journal must stay valid"),
+    }
+}
+
+fn no_replacement_residue(session_directory: &Path) -> bool {
+    fs::read_dir(session_directory).unwrap().all(|entry| {
+        !entry
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".open-scribe-journal-")
+    })
+}
+
+#[test]
+fn persistent_enospc_past_retry_commits_record_through_slack_before_reserve_release() {
+    let temp = TempDir::new().unwrap();
+    let mut store = open_store(&temp);
+    let receipt = store.prepare_session(request()).unwrap();
+    let session_id = receipt.session_id.0.clone();
+    let session_directory = store.session_directory(&session_id).unwrap();
+    let path = session_directory.join(JOURNAL_NAME);
+    let slack = session_directory.join(journal_slack::NAME);
+    assert_eq!(fs::metadata(&slack).unwrap().len(), journal_slack::BYTES);
+    assert!(reserve_path(&temp).exists());
+    let original = valid_records(&path, &session_id);
+
+    let record = store
+        .append_session_journal_inner(
+            &session_id,
+            "storage_observed",
+            None,
+            json!({"level": "critical"}),
+            Some(JournalReplacementFailurePoint::PersistentCreateNoSpace),
+        )
+        .expect("slack must commit the record while nothing can be created");
+    assert!(
+        reserve_path(&temp).exists(),
+        "appending must not spend the emergency reserve"
+    );
+    let committed = valid_records(&path, &session_id);
+    assert_eq!(committed.len(), original.len() + 1);
+    assert_eq!(committed.last().unwrap(), &record);
+    let bytes = fs::read(&path).unwrap();
+    assert_eq!(bytes.len() as u64, journal_slack::BYTES, "fill is retained");
+    assert!(!slack.exists(), "the slack became the journal");
+    assert!(no_replacement_residue(&session_directory));
+
+    // The slack is spent: a second full-volume append fails closed.
+    let error = store
+        .append_session_journal_inner(
+            &session_id,
+            "storage_observed",
+            None,
+            json!({"level": "critical"}),
+            Some(JournalReplacementFailurePoint::PersistentCreateNoSpace),
+        )
+        .unwrap_err();
+    assert!(matches!(error, StoreError::Io(error) if error.raw_os_error() == Some(28)));
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+
+    // The next ordinary replacement copies records only.
+    let marker = store
+        .append_session_journal(&session_id, "marker_added", None, json!({}))
+        .unwrap();
+    let trimmed = fs::read(&path).unwrap();
+    assert!(trimmed.len() < bytes.len());
+    assert!(!trimmed.windows(2).any(|pair| pair == b"\n\n"));
+    assert_eq!(valid_records(&path, &session_id).last().unwrap(), &marker);
+    drop(store);
+    let _reopened = open_store(&temp);
+    assert_eq!(valid_records(&path, &session_id).len(), original.len() + 2);
+}
+
+#[test]
+fn cut_slack_write_leaves_canonical_journal_complete_and_slack_spent() {
+    let temp = TempDir::new().unwrap();
+    let mut store = open_store(&temp);
+    let receipt = store.prepare_session(request()).unwrap();
+    let session_id = receipt.session_id.0.clone();
+    let session_directory = store.session_directory(&session_id).unwrap();
+    let path = session_directory.join(JOURNAL_NAME);
+    let before = fs::read(&path).unwrap();
+    let original = valid_records(&path, &session_id);
+
+    let error = store
+        .append_session_journal_inner(
+            &session_id,
+            "storage_observed",
+            None,
+            json!({"level": "critical"}),
+            Some(JournalReplacementFailurePoint::PersistentCreateThenSlackWriteNoSpace),
+        )
+        .unwrap_err();
+    assert!(matches!(error, StoreError::Io(error) if error.raw_os_error() == Some(28)));
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(valid_records(&path, &session_id), original);
+    let slack = session_directory.join(journal_slack::NAME);
+    assert_eq!(fs::metadata(&slack).unwrap().len(), journal_slack::BYTES);
+
+    // Stale bytes in a spent slack are never renamed over the journal.
+    let error = store
+        .append_session_journal_inner(
+            &session_id,
+            "storage_observed",
+            None,
+            json!({"level": "critical"}),
+            Some(JournalReplacementFailurePoint::PersistentCreateNoSpace),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        StoreError::IntegrityMismatch("journal slack was already spent")
+    ));
+    assert_eq!(fs::read(&path).unwrap(), before);
+
+    store
+        .append_session_journal(&session_id, "marker_added", None, json!({}))
+        .unwrap();
+    drop(store);
+    let _reopened = open_store(&temp);
+    assert_eq!(valid_records(&path, &session_id).len(), original.len() + 1);
+    assert!(
+        slack.exists(),
+        "an open session keeps its spent slack for diagnosis"
+    );
+}
+
+#[test]
+fn critical_storage_at_persistent_enospc_is_journaled_then_reserve_released() {
+    let temp = TempDir::new().unwrap();
+    let mut store = open_store(&temp);
+    let session = store.prepare_session(request()).unwrap().session_id;
+    let session_directory = store.session_directory(&session.0).unwrap();
+    let path = session_directory.join(JOURNAL_NAME);
+    store.injected_journal_failure.set(Some(
+        JournalReplacementFailurePoint::PersistentCreateNoSpace,
+    ));
+    let detail = store
+        .recorder_action(
+            session.clone(),
+            RecorderAction::ObserveStorage { available_bytes: 0 },
+        )
+        .expect("critical exhaustion must be journaled while full");
+    assert_eq!(detail.storage_level, "critical");
+    assert!(detail.events.iter().any(|e| e.kind == "storage_observed"));
+    assert!(
+        !reserve_path(&temp).exists(),
+        "reserve freed after the commit"
+    );
+    assert!(!session_directory.join(journal_slack::NAME).exists());
+    let records = valid_records(&path, &session.0);
+    assert_eq!(records.last().unwrap().body.event_kind, "storage_observed");
+    assert_ne!(
+        store.recorder_detail(&session).unwrap().lifecycle,
+        "recording"
+    );
+
+    // When even the slack cannot take the record, the append fails closed,
+    // the journal stays complete, and sealing still gets the reserve blocks.
+    let other = store.prepare_session(request()).unwrap().session_id;
+    let other_path = store
+        .session_directory(&other.0)
+        .unwrap()
+        .join(JOURNAL_NAME);
+    let before = fs::read(&other_path).unwrap();
+    assert!(reserve_path(&temp).exists());
+    store.injected_journal_failure.set(Some(
+        JournalReplacementFailurePoint::PersistentCreateThenSlackWriteNoSpace,
+    ));
+    let error = store
+        .recorder_action(
+            other.clone(),
+            RecorderAction::ObserveStorage { available_bytes: 0 },
+        )
+        .unwrap_err();
+    assert!(matches!(error, StoreError::Io(error) if error.raw_os_error() == Some(28)));
+    assert!(!reserve_path(&temp).exists());
+    assert_eq!(fs::read(&other_path).unwrap(), before);
+    assert!(
+        valid_records(&other_path, &other.0)
+            .iter()
+            .all(|r| r.body.event_kind != "storage_observed")
+    );
+    assert_ne!(
+        store.recorder_detail(&other).unwrap().lifecycle,
+        "recording"
+    );
+}
+
+#[test]
+fn open_discards_slack_only_for_sessions_that_cannot_journal_capture() {
+    let temp = TempDir::new().unwrap();
+    let mut store = open_store(&temp);
+    let open_session = store.prepare_session(request()).unwrap().session_id;
+    let finished = store.prepare_session(request()).unwrap().session_id;
+    let open_slack = store
+        .session_directory(&open_session.0)
+        .unwrap()
+        .join(journal_slack::NAME);
+    let finished_slack = store
+        .session_directory(&finished.0)
+        .unwrap()
+        .join(journal_slack::NAME);
+    store
+        .connection
+        .execute(
+            "UPDATE sessions SET lifecycle = 'ready_for_review' WHERE id = ?1",
+            [&finished.0],
+        )
+        .unwrap();
+    let unknown = store.sessions_root.join(Uuid::now_v7().to_string());
+    fs::create_dir(&unknown).unwrap();
+    fs::write(unknown.join(journal_slack::NAME), b"unknown owner").unwrap();
+    drop(store);
+    let _reopened = open_store(&temp);
+    assert_eq!(
+        fs::metadata(&open_slack).unwrap().len(),
+        journal_slack::BYTES
+    );
+    assert!(!finished_slack.exists());
+    assert_eq!(
+        fs::read(unknown.join(journal_slack::NAME)).unwrap(),
+        b"unknown owner"
+    );
+}

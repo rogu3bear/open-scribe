@@ -70,6 +70,7 @@ impl SessionStore {
         }
         let state = self.recorder_detail(&session)?;
         let phase = state.lifecycle.as_str();
+        let mut release_reserve_after_journal = false;
         let (kind, payload) = match action {
             RecorderAction::BeginPause => {
                 if phase != "recording" {
@@ -224,9 +225,10 @@ impl SessionStore {
                         && available_bytes < preflight_bytes);
                 let level = if critical {
                     // Preflight-critical (preparing/paused) can still have
-                    // available_bytes >= RESERVE_BYTES; free emergency blocks
-                    // before the journal replacement needs to allocate.
-                    self.release_storage_reserve()?;
+                    // available_bytes >= RESERVE_BYTES. The record commits
+                    // first (slack covers a full volume); the emergency
+                    // blocks are freed after it is durable.
+                    release_reserve_after_journal = true;
                     "critical"
                 } else if available_bytes < WARNING_BYTES {
                     "warning"
@@ -240,6 +242,9 @@ impl SessionStore {
                     .and_then(Value::as_str)
                     == Some(level)
                 {
+                    if release_reserve_after_journal {
+                        self.release_storage_reserve()?;
+                    }
                     return Ok(state);
                 }
                 (
@@ -271,21 +276,27 @@ impl SessionStore {
                 )
             }
         };
-        let record = self.append_session_journal(&session.0, kind, None, payload)?;
+        let appended = self.append_session_journal(&session.0, kind, None, payload);
+        if release_reserve_after_journal {
+            // Sealing and recovery need the blocks whether or not the record
+            // committed; a failed append already left a complete journal.
+            self.release_storage_reserve()?;
+        }
+        let record = appended?;
         self.project_recorder_event(&session.0, &record, true)?;
         self.recorder_detail(&session)
     }
 
     /// Journals a critical `storage_observed` while the volume is still full.
-    /// Releases the emergency reserve, performs only the queries required for
-    /// the payload, then appends to the activity journal before a full detail
+    /// Performs only the queries required for the payload, commits the record
+    /// (through the session's slack when no replacement file can be created),
+    /// and only then releases the emergency reserve, before a full detail
     /// projection can spend the freed blocks.
     fn observe_critical_storage(
         &mut self,
         session: SessionId,
         available_bytes: u64,
     ) -> Result<RecorderDetail, StoreError> {
-        self.release_storage_reserve()?;
         let five_minute_pcm_bytes: u64 = self
             .required_source_kinds(&session.0)?
             .into_iter()
@@ -299,6 +310,7 @@ impl SessionStore {
             .and_then(Value::as_str)
             == Some("critical")
         {
+            self.release_storage_reserve()?;
             return self.recorder_detail(&session);
         }
         let captured_nanoseconds: i64 = self.connection.query_row(
@@ -315,7 +327,12 @@ impl SessionStore {
             "preflight_bytes": preflight_bytes,
             "session_nanoseconds": captured_nanoseconds,
         });
-        let record = self.append_session_journal(&session.0, "storage_observed", None, payload)?;
+        let appended = self.append_session_journal(&session.0, "storage_observed", None, payload);
+        // Free emergency blocks only after the record's rename and directory
+        // sync, or after the append failed with a complete journal; sealing
+        // needs them either way.
+        self.release_storage_reserve()?;
+        let record = appended?;
         self.project_recorder_event(&session.0, &record, true)?;
         self.recorder_detail(&session)
     }
@@ -546,6 +563,7 @@ impl SessionStore {
         let p = &record.body.payload;
         let (sequence, prior) = next_database_event(&self.connection, session)?;
         let digest = event_digest(session, sequence, kind, p, prior.as_deref())?;
+        let finished = apply_lifecycle && kind == "paused_session_finalized";
         let tx = self.connection.transaction()?;
         if apply_lifecycle {
             let phase = match kind {
@@ -595,6 +613,9 @@ impl SessionStore {
             &digest,
         )?;
         tx.commit()?;
+        if finished {
+            journal_slack::discard(&self.session_directory(session)?)?;
+        }
         Ok(())
     }
 }

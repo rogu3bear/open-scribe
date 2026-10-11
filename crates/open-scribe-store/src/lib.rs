@@ -18,7 +18,9 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use open_scribe_types::SessionId;
-use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use rustix::fs as fd_fs;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -41,6 +43,7 @@ pub use context_events::{
 };
 mod import;
 mod journal_replacement;
+mod journal_slack;
 mod library_recovery;
 mod storage_reserve;
 pub use library_recovery::LibraryRecovery;
@@ -419,6 +422,12 @@ enum JournalReplacementFailurePoint {
     PartialWriteNoSpace,
     #[cfg(test)]
     AfterRenameNoSpace,
+    /// Create-new keeps failing with ENOSPC past the bounded retry.
+    #[cfg(test)]
+    PersistentCreateNoSpace,
+    /// As above, and the in-place slack write itself is cut short.
+    #[cfg(test)]
+    PersistentCreateThenSlackWriteNoSpace,
 }
 
 #[derive(Debug)]
@@ -575,6 +584,9 @@ pub struct SessionStore {
         std::cell::RefCell<BTreeMap<sealed_media_identity::MediaIdentity, String>>,
     #[cfg(test)]
     media_validation_hook: std::cell::RefCell<Option<Box<dyn FnOnce()>>>,
+    /// Consumed by the next journal append made through a public action.
+    #[cfg(test)]
+    injected_journal_failure: std::cell::Cell<Option<JournalReplacementFailurePoint>>,
 }
 
 impl SessionStore {
@@ -595,6 +607,7 @@ impl SessionStore {
         let mut connection = Connection::open_with_flags(database_path, flags)?;
         configure_connection(&mut connection)?;
         apply_schema(&mut connection)?;
+        discard_finished_journal_slack(&connection, &sessions_root)?;
 
         Ok(Self {
             managed_root,
@@ -604,6 +617,8 @@ impl SessionStore {
             snapshot_digest_memo: std::cell::RefCell::default(),
             #[cfg(test)]
             media_validation_hook: std::cell::RefCell::default(),
+            #[cfg(test)]
+            injected_journal_failure: std::cell::Cell::default(),
         })
     }
 
@@ -1759,7 +1774,11 @@ impl SessionStore {
         relative_path: Option<&str>,
         payload: Value,
     ) -> Result<JournalRecord, StoreError> {
-        self.append_session_journal_inner(session_id, event_kind, relative_path, payload, None)
+        #[cfg(test)]
+        let failure = self.injected_journal_failure.take();
+        #[cfg(not(test))]
+        let failure = None;
+        self.append_session_journal_inner(session_id, event_kind, relative_path, payload, failure)
     }
 
     fn append_session_journal_inner(
@@ -2231,6 +2250,14 @@ impl SessionStore {
             &event_hash,
         )?;
         transaction.commit()?;
+        let lifecycle: String = self.connection.query_row(
+            "SELECT lifecycle FROM sessions WHERE id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )?;
+        if lifecycle == "ready_for_review" {
+            journal_slack::discard(&self.session_directory(session_id)?)?;
+        }
         Ok(())
     }
 
@@ -3248,7 +3275,7 @@ fn new_journal_record(session_id: &str, now: i64) -> Result<JournalRecord, Store
     })
 }
 
-fn append_journal_record(file: &mut File, record: &JournalRecord) -> Result<(), StoreError> {
+fn append_journal_record(file: &mut impl Write, record: &JournalRecord) -> Result<(), StoreError> {
     let encoded = serde_json::to_vec(record)?;
     if encoded.len() > MAX_JOURNAL_RECORD_BYTES {
         return Err(StoreError::JournalRecordTooLarge);
@@ -3284,27 +3311,60 @@ fn atomic_replace_journal_with_records(
             "session journal is not a regular append target",
         ));
     }
-    let existing = fs::read(journal_path)?;
+    let mut existing = fs::read(journal_path)?;
     if existing.is_empty() || !existing.ends_with(b"\n") {
         return Err(StoreError::IntegrityMismatch(
             "session journal is not a complete append target",
         ));
     }
+    // A journal committed through the slack carries newline fill; the
+    // replacement copies only its records.
+    journal_slack::trim_fill(&mut existing);
+    let mut replacement = existing;
+    for record in records {
+        append_journal_record(&mut replacement, record)?;
+    }
     let temporary_name = format!(".open-scribe-journal-{}.tmp", Uuid::now_v7());
     let _live = journal_replacement::LiveReplacement::begin(temporary_name.clone());
     let temporary_path = session_directory.join(&temporary_name);
+    let created = match failure {
+        #[cfg(test)]
+        Some(
+            JournalReplacementFailurePoint::PersistentCreateNoSpace
+            | JournalReplacementFailurePoint::PersistentCreateThenSlackWriteNoSpace,
+        ) => Err(std::io::Error::from_raw_os_error(28)),
+        _ => journal_replacement::create_temporary(&temporary_path),
+    };
+    let mut temporary = match created {
+        Ok(temporary) => temporary,
+        Err(error) if error.raw_os_error() == Some(rustix::io::Errno::NOSPC.raw_os_error()) => {
+            // No replacement file can be created while the volume is full.
+            // The session's pre-allocated slack commits this one replacement
+            // without allocating; without usable slack the error stands and
+            // the canonical journal is still complete.
+            #[cfg(test)]
+            let fail_write = failure
+                == Some(JournalReplacementFailurePoint::PersistentCreateThenSlackWriteNoSpace);
+            #[cfg(not(test))]
+            let fail_write = false;
+            return journal_slack::commit_journal(
+                journal_path,
+                session_directory,
+                &replacement,
+                fail_write,
+            );
+        }
+        Err(error) => return Err(error.into()),
+    };
     let result = (|| {
-        let mut temporary = journal_replacement::create_temporary(&temporary_path)?;
-        temporary.write_all(&existing)?;
         #[cfg(test)]
         if failure == Some(JournalReplacementFailurePoint::PartialWriteNoSpace) {
             let encoded = serde_json::to_vec(&records[0])?;
-            temporary.write_all(&encoded[..encoded.len() / 2])?;
+            let cut = replacement.len() - encoded.len() / 2 - 1;
+            temporary.write_all(&replacement[..cut])?;
             return Err(std::io::Error::from_raw_os_error(28).into());
         }
-        for record in records {
-            append_journal_record(&mut temporary, record)?;
-        }
+        temporary.write_all(&replacement)?;
         interrupt_journal_replace_if(failure, JournalReplacementFailurePoint::TemporaryWrite)?;
         temporary.sync_all()?;
         interrupt_journal_replace_if(failure, JournalReplacementFailurePoint::TemporarySync)?;
@@ -3322,6 +3382,45 @@ fn atomic_replace_journal_with_records(
         let _ = fs::remove_file(&temporary_path);
     }
     result
+}
+
+/// Slack belongs to a session that can still journal capture. Opening a
+/// library removes it from sessions that finished, were interrupted, or were
+/// deleted; unknown directories keep theirs.
+fn discard_finished_journal_slack(
+    connection: &Connection,
+    sessions_root: &Path,
+) -> Result<(), StoreError> {
+    for entry in fs::read_dir(sessions_root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_symlink() || !entry.metadata()?.is_dir() {
+            continue;
+        }
+        let session_id = entry.file_name().to_string_lossy().into_owned();
+        if Uuid::parse_str(&session_id).is_err() {
+            continue;
+        }
+        let session_directory = entry.path();
+        if !session_directory.join(journal_slack::NAME).exists() {
+            continue;
+        }
+        let lifecycle: Option<String> = connection
+            .query_row(
+                "SELECT lifecycle FROM sessions WHERE id = ?1",
+                [&session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if lifecycle.is_some_and(|lifecycle| {
+            !matches!(
+                lifecycle.as_str(),
+                "preparing" | "recording" | "finalizing" | "paused"
+            )
+        }) {
+            journal_slack::discard(&session_directory)?;
+        }
+    }
+    Ok(())
 }
 
 fn interrupt_journal_replace_if(
