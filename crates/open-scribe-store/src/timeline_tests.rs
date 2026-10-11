@@ -1300,6 +1300,164 @@ fn system_power_is_not_journaled_for_a_finished_session() {
     ));
 }
 
+/// A stop is explained before it seals: the journal names who asked, the
+/// activity log shows the request at the captured position, and neither the
+/// request nor its replay moves the lifecycle or blocks the final seals.
+#[test]
+fn stop_request_journals_its_origin_before_the_final_seal() {
+    let temp = TempDir::new().unwrap();
+    let mut store = SessionStore::open(temp.path()).unwrap();
+    let (session, sources) = recording_pair(&mut store);
+    let requested = store
+        .recorder_action(
+            session.clone(),
+            RecorderAction::RequestStop {
+                host_time: 500_000_001,
+                origin: "app_terminate".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(requested.lifecycle, "recording");
+    let stop = requested
+        .events
+        .iter()
+        .find(|event| event.kind == "stop_requested")
+        .expect("a stop request is a recorder event");
+    assert_eq!(
+        (stop.label.as_str(), stop.session_nanoseconds),
+        ("app_terminate", 500_000_000)
+    );
+    for source in &sources {
+        seal(&mut store, source, 1_000_000_001, 48_000);
+    }
+    assert_eq!(
+        store.recorder_detail(&session).unwrap().lifecycle,
+        "ready_for_review"
+    );
+    drop(store);
+
+    let store = SessionStore::open(temp.path()).unwrap();
+    let records = journal_records(&store, &session);
+    let kinds: Vec<&str> = records
+        .iter()
+        .map(|record| record.body.event_kind.as_str())
+        .collect();
+    let requested_at = kinds
+        .iter()
+        .position(|kind| *kind == "stop_requested")
+        .unwrap();
+    let first_seal = kinds
+        .iter()
+        .position(|kind| *kind == "segment_sealed")
+        .unwrap();
+    assert!(
+        requested_at < first_seal,
+        "the origin precedes every final seal: {kinds:?}"
+    );
+    assert_eq!(
+        kinds
+            .iter()
+            .filter(|kind| **kind == "stop_requested")
+            .count(),
+        1
+    );
+    let payload = &records[requested_at].body.payload;
+    assert_eq!(
+        payload.get("origin").and_then(Value::as_str),
+        Some("app_terminate")
+    );
+    assert_eq!(
+        payload.get("host_time").and_then(Value::as_u64),
+        Some(500_000_001)
+    );
+    let detail = store.recorder_detail(&session).unwrap();
+    assert_eq!(detail.lifecycle, "ready_for_review");
+    assert_eq!(
+        detail
+            .events
+            .iter()
+            .filter(|event| event.kind == "stop_requested")
+            .map(|event| (event.label.as_str(), event.session_nanoseconds))
+            .collect::<Vec<_>>(),
+        vec![("app_terminate", 500_000_000)]
+    );
+}
+
+/// Finishing a paused session is a stop too: the origin lands before
+/// `paused_session_finalized` at the paused position. The origin is a bounded
+/// token, and nothing can request a stop of a finished session.
+#[test]
+fn stop_request_bounds_its_origin_and_precedes_paused_finalization() {
+    let temp = TempDir::new().unwrap();
+    let mut store = SessionStore::open(temp.path()).unwrap();
+    let (session, _) = paused_pair(&mut store);
+    let too_long = "x".repeat(65);
+    for origin in ["", "App Terminate", "user\n", too_long.as_str()] {
+        assert!(
+            matches!(
+                store.recorder_action(
+                    session.clone(),
+                    RecorderAction::RequestStop {
+                        host_time: 3_000_000_001,
+                        origin: origin.to_owned(),
+                    },
+                ),
+                Err(StoreError::InvalidRequest(_))
+            ),
+            "{origin:?} is not a stop origin"
+        );
+    }
+    let requested = store
+        .recorder_action(
+            session.clone(),
+            RecorderAction::RequestStop {
+                host_time: 3_000_000_001,
+                origin: "user".into(),
+            },
+        )
+        .unwrap();
+    assert_eq!(requested.lifecycle, "paused");
+    let stop = requested
+        .events
+        .iter()
+        .find(|event| event.kind == "stop_requested")
+        .unwrap();
+    assert_eq!(
+        (stop.label.as_str(), stop.session_nanoseconds),
+        ("user", 1_000_000_000)
+    );
+    store
+        .recorder_action(session.clone(), RecorderAction::FinishPaused)
+        .unwrap();
+    assert!(matches!(
+        store.recorder_action(
+            session.clone(),
+            RecorderAction::RequestStop {
+                host_time: 4_000_000_001,
+                origin: "user".into(),
+            },
+        ),
+        Err(StoreError::InvalidState(_))
+    ));
+    let kinds: Vec<String> = journal_records(&store, &session)
+        .into_iter()
+        .map(|record| record.body.event_kind)
+        .collect();
+    let requested_at = kinds
+        .iter()
+        .position(|kind| kind == "stop_requested")
+        .unwrap();
+    let finished_at = kinds
+        .iter()
+        .position(|kind| kind == "paused_session_finalized")
+        .unwrap();
+    assert!(requested_at < finished_at, "{kinds:?}");
+    assert_eq!(
+        store.recorder_detail(&session).unwrap().lifecycle,
+        "ready_for_review"
+    );
+}
+
 /// The CAF header AVAudioFile writes for 16-bit stereo: interleaved, four
 /// bytes per packet, with a `free` chunk before `data`.
 fn avaudiofile_stereo_caf(path: &Path, bytes_per_packet: u32, frames: u64) -> u64 {

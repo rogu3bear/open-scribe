@@ -27,6 +27,10 @@ pub enum NativeRecorderAction {
         host_time: u64,
         asleep: bool,
     },
+    RequestStop {
+        host_time: u64,
+        origin: String,
+    },
 }
 
 #[derive(uniffi::Record)]
@@ -78,6 +82,9 @@ impl From<NativeRecorderAction> for open_scribe_core::RecorderAction {
             }
             NativeRecorderAction::ObserveSystemPower { host_time, asleep } => {
                 Self::ObserveSystemPower { host_time, asleep }
+            }
+            NativeRecorderAction::RequestStop { host_time, origin } => {
+                Self::RequestStop { host_time, origin }
             }
         }
     }

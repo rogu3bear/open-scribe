@@ -83,7 +83,7 @@ final class M1FailureRuntimeProof {
         "marker was not durably projected")
 
       if scenario.hasPrefix("kill-") {
-        await controller.stop()
+        await controller.stop(origin: .proof)
         // Processing runs on the utility queue. It must hit its explicit
         // checkpoint before this wait completes; otherwise this is a failure.
         try await Task.sleep(for: .seconds(15))
@@ -159,7 +159,7 @@ final class M1FailureRuntimeProof {
       let visibleSession = try await Self.visibleSession(
         runtime, sessionId: sessionId,
         lifecycle: visibleLifecycle)
-      if controller.canStop { await controller.stop() }
+      if controller.canStop { await controller.stop(origin: .proof) }
       try requireM1(
         controller.phase == .saved, controller.errorMessage ?? "sources did not finalize")
       let preparation = try NativeRecordingPreparation.open(managedRoot: mediaRoot.path)
@@ -203,7 +203,7 @@ final class M1FailureRuntimeProof {
     }
     try await Task.sleep(for: .seconds(2))
     controller.addMarker(label: "Live pause boundary")
-    await controller.stop(pausing: true)
+    await controller.stop(pausing: true, origin: .proof)
     try requireM1(controller.phase == .paused, controller.errorMessage ?? "live pause failed")
     let paused = try await Self.visibleSession(runtime, sessionId: sessionId, lifecycle: "paused")
     let preparation = try NativeRecordingPreparation.open(managedRoot: mediaRoot.path)
@@ -221,7 +221,7 @@ final class M1FailureRuntimeProof {
     let resumed = try await Self.visibleSession(
       runtime, sessionId: sessionId, lifecycle: "recording")
     try await Task.sleep(for: .seconds(2))
-    await controller.stop()
+    await controller.stop(origin: .proof)
     try requireM1(controller.phase == .saved, controller.errorMessage ?? "live stop failed")
     let final = try preparation.playbackTimeline(sessionId: sessionId)
     // Rust revalidates every accepted digest while producing this final plan.

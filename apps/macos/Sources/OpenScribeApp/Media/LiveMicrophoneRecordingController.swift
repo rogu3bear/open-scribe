@@ -44,6 +44,25 @@ protocol SystemAudioCapturing: AnyObject, Sendable {
 
 extension SystemAudioCaptureAdapter: SystemAudioCapturing {}
 
+/// Who asked the recorder to stop. Journaled as `stop_requested` before any
+/// final seal and quoted by proofs, so a sealed session never reads as an
+/// unexplained early stop.
+enum CaptureStopOrigin: String, Equatable, Sendable {
+  /// The Stop control in the app or the menu bar.
+  case user
+  /// The app is quitting with a capture open.
+  case appTerminate = "app_terminate"
+  /// Rust's storage policy reached its reserve or could not be evaluated.
+  case storage
+  /// A capture source ended on its own, such as system audio stopped from
+  /// the system control.
+  case sourceStopped = "source_stopped"
+  /// The Mac is going to sleep; capture pauses through the sealed path.
+  case systemSleep = "system_sleep"
+  /// A proof mode drives the recorder.
+  case proof
+}
+
 enum LiveMicrophoneRecordingPhase: String, Equatable, Sendable {
   case idle
   case requestingPermission
@@ -466,7 +485,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
               guard self?.activeSessionId == sessionId else { return }
               guard self?.activeAttempt == attempt else { return }
               if error == .userStopped {
-                await self?.stop()
+                await self?.stop(origin: .sourceStopped)
                 return
               }
               await self?.handleCaptureFailure(
@@ -525,7 +544,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     }
   }
 
-  func stop(pausing: Bool = false) async {
+  /// Stops (or, with `pausing`, pauses) the open capture through the sealed
+  /// path. A session-ending stop journals its origin first; a pause is already
+  /// explained by its own `pause_requested` record.
+  func stop(pausing: Bool = false, origin: CaptureStopOrigin) async {
     let sessionToStop = activeSessionId
     while let sourceFailureTask {
       await sourceFailureTask.value
@@ -533,6 +555,9 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     guard activeSessionId == sessionToStop else { return }
     guard canStop, let preparation else { return }
     storageWatchTask?.cancel()
+    if !pausing, let activeSessionId {
+      journalStopRequest(origin: origin, sessionId: activeSessionId, preparation: preparation)
+    }
     if phase == .paused, let activeSessionId {
       do {
         recorderDetail = try preparation.recorderAction(sessionId: activeSessionId, action: .finishPaused)
@@ -625,6 +650,26 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         interruptionReason: .segmentSealFailed
       )
     }
+  }
+
+  /// Journals who asked for the stop before anything is sealed, and reports
+  /// the origin on the proof categories. A failed append is reported, never
+  /// fatal: stopping is what preserves the audio, and the seal that follows
+  /// surfaces a broken journal on its own.
+  private func journalStopRequest(
+    origin: CaptureStopOrigin, sessionId: String, preparation: NativeRecordingPreparationProtocol
+  ) {
+    var journalDurable = false
+    do {
+      let detail = try preparation.recorderAction(
+        sessionId: sessionId,
+        action: .requestStop(hostTime: hostTime(), origin: origin.rawValue))
+      if segmentedCapture { recorderDetail = detail }
+      journalDurable = true
+    } catch {}
+    AppTelemetry.stopRequested(
+      origin: origin.rawValue, phase: phase.rawValue,
+      sessionId: DiagnosticPrivacy.token(sessionId), journalDurable: journalDurable)
   }
 
   private func acceptFirstSample(
@@ -753,7 +798,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         recorderDetail = try preparation.recorderAction(
           sessionId: activeSessionId, action: .observeStorage(availableBytes: availableBytes(path)))
         if recorderDetail?.storageLevel == "critical" {
-          await stop()
+          await stop(origin: .storage)
           errorMessage =
             "Recording stopped because storage reached its reserve. Existing audio was preserved."
           return
@@ -1031,7 +1076,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       recorderDetail = detail
     }
     guard canPause else { return }
-    await stop(pausing: true)
+    await stop(pausing: true, origin: .systemSleep)
     if phase == .paused {
       errorMessage = "Recording paused because the Mac went to sleep. Audio recorded so far is saved; resume when ready."
     }
@@ -1095,11 +1140,11 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       recorderDetail = try preparation.recorderAction(sessionId: sessionId,
         action: .observeStorage(availableBytes: availableBytes(path)))
       if recorderDetail?.storageLevel == "critical" {
-        await stop()
+        await stop(origin: .storage)
         errorMessage = "Recording stopped at the storage reserve. Existing audio is preserved."
       }
     } catch {
-      await stop()
+      await stop(origin: .storage)
       errorMessage = "Storage availability could not be checked. Recording was stopped to preserve audio."
     }
   }

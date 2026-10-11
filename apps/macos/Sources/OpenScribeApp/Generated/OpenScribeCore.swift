@@ -8096,6 +8096,9 @@ public enum NativeRecorderAction: Equatable, Hashable {
   case observeSystemPower(
     hostTime: UInt64, asleep: Bool
   )
+  case requestStop(
+    hostTime: UInt64, origin: String
+  )
 
 }
 
@@ -8155,6 +8158,12 @@ public struct FfiConverterTypeNativeRecorderAction: FfiConverterRustBuffer {
         asleep: try FfiConverterBool.read(from: &buf)
       )
 
+    case 10:
+      return .requestStop(
+        hostTime: try FfiConverterUInt64.read(from: &buf),
+        origin: try FfiConverterString.read(from: &buf)
+      )
+
     default: throw UniffiInternalError.unexpectedEnumCase
     }
   }
@@ -8198,6 +8207,11 @@ public struct FfiConverterTypeNativeRecorderAction: FfiConverterRustBuffer {
       writeInt(&buf, Int32(9))
       FfiConverterUInt64.write(hostTime, into: &buf)
       FfiConverterBool.write(asleep, into: &buf)
+
+    case .requestStop(let hostTime, let origin):
+      writeInt(&buf, Int32(10))
+      FfiConverterUInt64.write(hostTime, into: &buf)
+      FfiConverterString.write(origin, into: &buf)
 
     }
   }
