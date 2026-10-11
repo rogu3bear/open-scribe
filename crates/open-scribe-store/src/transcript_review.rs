@@ -10,8 +10,9 @@
 //! regenerable projection without foreign keys, so deletion must clear it
 //! explicitly.
 
+use super::transcripts::{SOURCE_JOIN, SOURCE_ORDER};
 use super::{SessionStore, StoreError, wall_time_milliseconds};
-use open_scribe_types::SessionId;
+use open_scribe_types::{SessionId, TranscriptSource};
 use rusqlite::{OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -130,6 +131,9 @@ pub enum SpeakerLabelOrigin {
 pub struct SessionSpeaker {
     pub track_id: String,
     pub source_kind: String,
+    /// Source tag behind the default label; `None` for imported or unknown
+    /// media.
+    pub source: Option<TranscriptSource>,
     pub label: String,
     pub origin: SpeakerLabelOrigin,
 }
@@ -151,6 +155,9 @@ pub struct TranscriptDocumentSegment {
     pub corrected: bool,
     pub speaker_label: String,
     pub speaker_origin: SpeakerLabelOrigin,
+    /// Capture source of the segment's track; `None` for imported or
+    /// unknown media.
+    pub source: Option<TranscriptSource>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -306,6 +313,7 @@ impl SessionStore {
                 };
                 SessionSpeaker {
                     track_id,
+                    source: TranscriptSource::parse(&source_kind),
                     source_kind,
                     label,
                     origin,
@@ -314,8 +322,9 @@ impl SessionStore {
             .collect())
     }
 
-    /// Selected Final text across tracks on the session timeline, with
-    /// effective text, correction provenance, and speaker identity.
+    /// Selected Final text across tracks merged on the session timeline (by
+    /// start, then source, then track, then sequence), with effective text,
+    /// correction provenance, and speaker identity.
     pub fn transcript_document(
         &self,
         session: &SessionId,
@@ -327,8 +336,9 @@ impl SessionStore {
              FROM transcript_selections AS selections
              JOIN transcript_revisions AS revisions ON revisions.id = selections.revision_id
              JOIN transcript_segments AS segments ON segments.revision_id = revisions.id
+             {SOURCE_JOIN}
              WHERE selections.session_id = ?1
-             ORDER BY segments.start_ns, revisions.track_id, segments.sequence"
+             ORDER BY segments.start_ns, {SOURCE_ORDER}, revisions.track_id, segments.sequence"
         ))?;
         let rows = statement
             .query_map([&session.0], |row| {
@@ -356,6 +366,7 @@ impl SessionStore {
                         corrected: effective != verbatim,
                         speaker_label: speaker.label.clone(),
                         speaker_origin: speaker.origin,
+                        source: speaker.source,
                         revision_id,
                         track_id,
                         sequence,
@@ -438,13 +449,9 @@ fn require_reviewable_session(
     }
 }
 
+/// Source-derived default before any human rename or diarization.
 fn default_speaker_label(source_kind: &str) -> &'static str {
-    match source_kind {
-        "microphone" => "Local user",
-        "application_audio" => "Remote participants",
-        "system_audio" => "System audio",
-        _ => "Unknown speaker",
-    }
+    TranscriptSource::parse(source_kind).map_or("Unknown speaker", TranscriptSource::label)
 }
 
 /// Quotes each term so punctuation and FTS5 operators in user text stay

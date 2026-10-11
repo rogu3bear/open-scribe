@@ -3,7 +3,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use open_scribe_asr::{HypothesisSegment, Language, RECONCILIATION_VERSION, RecognizerIdentity};
-use open_scribe_store::{ImportMediaRequest, TranscriptionRunIdentity};
+use open_scribe_store::{ImportMediaRequest, SpeakerLabelOrigin, TranscriptionRunIdentity};
+use open_scribe_types::TranscriptSource;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
@@ -549,6 +550,17 @@ fn finalize_accepts_verified_gapped_input_with_explicit_discontinuities() {
 }
 
 fn complete_fixture_chunks(store: &mut SessionStore, session: &SessionId, track: &str) -> String {
+    complete_fixture_chunks_with(store, session, track, r#"{"language":"en","segments":[]}"#)
+}
+
+/// Begins a run for the track and commits `hypothesis_json` as every
+/// chunk's complete result, leaving the run for `finalize_transcription_run`.
+fn complete_fixture_chunks_with(
+    store: &mut SessionStore,
+    session: &SessionId,
+    track: &str,
+    hypothesis_json: &str,
+) -> String {
     let input = store.transcription_input(session, track).unwrap();
     let identity = TranscriptionRunIdentity {
         session_id: session.clone(),
@@ -568,15 +580,119 @@ fn complete_fixture_chunks(store: &mut SessionStore, session: &SessionId, track:
     let handle = store.begin_transcription_run(&identity, &plan).unwrap();
     for chunk in &handle.chunks {
         store
-            .complete_transcript_chunk(
-                &handle.run_id,
-                chunk.sequence,
-                "en",
-                r#"{"language":"en","segments":[]}"#,
-            )
+            .complete_transcript_chunk(&handle.run_id, chunk.sequence, "en", hypothesis_json)
             .unwrap();
     }
     handle.run_id
+}
+
+#[test]
+fn two_track_transcripts_merge_on_the_session_timeline_with_source_labels() {
+    let temp = TempDir::new().unwrap();
+    let (mut store, session, _) = crate::package_import_tests::captured(&temp);
+    let speakers = store.session_speakers(&session).unwrap();
+    let track_of = |kind: &str| {
+        speakers
+            .iter()
+            .find(|speaker| speaker.source_kind == kind)
+            .map(|speaker| speaker.track_id.clone())
+            .unwrap()
+    };
+    let (microphone, system) = (track_of("microphone"), track_of("system_audio"));
+    assert_eq!(
+        store
+            .transcription_input(&session, &microphone)
+            .unwrap()
+            .source,
+        Some(TranscriptSource::Microphone)
+    );
+    assert_eq!(
+        store.transcription_input(&session, &system).unwrap().source,
+        Some(TranscriptSource::SystemAudio)
+    );
+
+    // Microphone spans start at 0 s and 15 s; the system span starts at 1 s.
+    // Chunk-relative offsets below put one segment of each track at exactly
+    // 1 s on the session timeline, so the tie-break is exercised.
+    let hypothesis = |segments: &[(u32, u32, &str)]| {
+        serde_json::to_string(&Hypothesis {
+            language: "en".into(),
+            segments: segments
+                .iter()
+                .map(|(start_ms, end_ms, text)| HypothesisSegment {
+                    start_ms: *start_ms,
+                    end_ms: *end_ms,
+                    text: (*text).into(),
+                    mean_probability: Some(0.9),
+                    no_speech_probability: Some(0.0),
+                })
+                .collect(),
+        })
+        .unwrap()
+    };
+    // Finish the system track first so stored order cannot stand in for
+    // timeline order.
+    let system_run = complete_fixture_chunks_with(
+        &mut store,
+        &session,
+        &system,
+        &hypothesis(&[(0, 1_000, "sys one"), (3_000, 4_000, "sys two")]),
+    );
+    let microphone_run = complete_fixture_chunks_with(
+        &mut store,
+        &session,
+        &microphone,
+        &hypothesis(&[(1_000, 2_000, "mic one"), (5_000, 6_000, "mic two")]),
+    );
+    finalize_transcription_run(&mut store, &system_run).unwrap();
+    finalize_transcription_run(&mut store, &microphone_run).unwrap();
+
+    let expected = [
+        (SECOND, "You", "mic one"),
+        (SECOND, "Others", "sys one"),
+        (4 * SECOND, "Others", "sys two"),
+        (5 * SECOND, "You", "mic two"),
+        (16 * SECOND, "You", "mic one"),
+        (20 * SECOND, "You", "mic two"),
+    ];
+    let selected = store.selected_transcript(&session).unwrap();
+    assert_eq!(
+        selected
+            .iter()
+            .map(|segment| (
+                segment.start_nanoseconds,
+                segment.source.unwrap().label(),
+                segment.text.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        expected
+    );
+    let document = store.transcript_document(&session).unwrap();
+    assert_eq!(
+        document
+            .iter()
+            .map(|segment| (
+                segment.start_nanoseconds,
+                segment.speaker_label.as_str(),
+                segment.effective_text.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert!(document.iter().all(|segment| segment.speaker_origin
+        == SpeakerLabelOrigin::SourceDefault
+        && segment.source.map(TranscriptSource::label) == Some(segment.speaker_label.as_str())));
+    for segment in &selected {
+        assert_eq!(
+            segment.source,
+            if segment.track_id == microphone {
+                Some(TranscriptSource::Microphone)
+            } else {
+                Some(TranscriptSource::SystemAudio)
+            }
+        );
+    }
+    assert!(TranscriptSource::Microphone < TranscriptSource::SystemAudio);
 }
 
 #[test]

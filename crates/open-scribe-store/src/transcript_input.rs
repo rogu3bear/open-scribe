@@ -12,7 +12,8 @@ use super::import::{COMPRESSED_IMPORT_MEDIA_FORMAT, ImportedPlaybackLease};
 use super::{
     MEDIA_FORMAT_CAF_PCM_S16LE, MEDIA_SAMPLE_RATE_HZ, SessionStore, StoreError, inspect_pcm_caf,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{SessionId, TranscriptSource};
+use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
@@ -83,6 +84,8 @@ pub struct TranscriptionInput {
     pub compressed: bool,
     /// Digest over the ordered sealed segment identities and placements.
     pub input_digest: String,
+    /// Capture source behind the track; `None` for imported or unknown media.
+    pub source: Option<TranscriptSource>,
     pub spans: Vec<InputSpan>,
 }
 
@@ -182,6 +185,16 @@ impl SessionStore {
         if placed.is_empty() {
             return Err(StoreError::InvalidState("track has no sealed media"));
         }
+        let source_kind: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT sources.kind FROM tracks
+                 JOIN sources ON sources.id = tracks.source_id
+                 WHERE tracks.id = ?1 AND tracks.session_id = ?2",
+                rusqlite::params![track_id, &session.0],
+                |row| row.get(0),
+            )
+            .optional()?;
         let channels = placed[0].5;
         let mut spans: Vec<InputSpan> = Vec::new();
         let mut digested = Vec::with_capacity(placed.len());
@@ -221,6 +234,7 @@ impl SessionStore {
             channels,
             compressed,
             input_digest: transcription_input_digest(&session.0, track_id, compressed, &digested),
+            source: source_kind.as_deref().and_then(TranscriptSource::parse),
             spans,
         })
     }

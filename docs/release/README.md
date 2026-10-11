@@ -86,8 +86,9 @@ Release inputs are semantic, not presence flags:
   `Passed` with the canonical P0 set, owner, environment, exact artifact test,
   candidate-bound receipt, and distributed-artifact SHA-256 before preparation
   can advance.
-- `docs/capabilities/manifest.v1.json` labels only the M0 shell and bounded M1
-  runtime evidence as `Fixture`; later product capabilities are `Unavailable`.
+- `docs/capabilities/manifest.v1.json` labels only the M0 shell, bounded M1
+  runtime evidence, and local final-pass transcription as `Fixture`; later
+  product capabilities are `Unavailable`.
   `open-scribe-core` owns the matching checked compile-time registry. Read-only
   preparation compares its normalized JSON with the claim manifest and checks
   the source linkage; artifact verification must later prove that the exact
