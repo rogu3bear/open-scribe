@@ -112,7 +112,8 @@ final class LiveDraftTranscriptModel: ObservableObject {
     self.installedModel = installedModel
     self.defaults = defaults
     self.pollInterval = pollInterval
-    isEnabled = defaults.bool(forKey: Self.preferenceKey)
+    // On by default; an explicit opt-out in defaults wins.
+    isEnabled = defaults.object(forKey: Self.preferenceKey) as? Bool ?? true
   }
 
   /// Production wiring: Rust reverifies and loads the installed model at
