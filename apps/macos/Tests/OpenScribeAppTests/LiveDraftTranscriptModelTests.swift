@@ -183,16 +183,17 @@ final class LiveDraftTranscriptModelTests: XCTestCase {
     XCTAssertEqual(samples[3], 0)
   }
 
-  // MARK: - Tap stays off unless opted in; lines carry names and the marker
+  // MARK: - Draft is on by default; opting out keeps the tap off; lines carry names and the marker
 
-  func testTapIsOffByDefaultAndEnabledOnlyForAnOptedInSession() async throws {
+  func testDraftIsOnByDefaultAndOptingOutKeepsTheTapOff() async throws {
     let tap = LiveAudioTap()
     let session = FakeLiveDraftSession(windows: 1, snapshot: Self.scriptedSnapshot())
     let model = LiveDraftTranscriptModel(
       sessionFactory: { _ in session }, installedModel: { "whisper-small.en-q5_1" },
       defaults: try defaults(), pollInterval: .milliseconds(20))
-    XCTAssertFalse(model.isEnabled)
+    XCTAssertTrue(model.isEnabled, "draft while recording is on by default")
 
+    model.isEnabled = false
     model.start(tap: tap, sessionId: "session-a")
     XCTAssertFalse(model.isActive)
     XCTAssertFalse(tap.microphone.isEnabled)
