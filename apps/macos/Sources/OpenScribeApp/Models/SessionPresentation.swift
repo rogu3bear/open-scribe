@@ -219,9 +219,19 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
     case "recording": isRecording ? "Recording" : "Confirming recording…"
     case "paused": "Paused"
     case "finalizing": "Securing recording…"
-    case "interrupted": "Recording interrupted"
+    case "interrupted": interruptedStatusText
     case "ready_for_review": recovered ? "Recovered and ready" : "Saved locally"
     default: lifecycle.replacingOccurrences(of: "_", with: " ").capitalized
+    }
+  }
+
+  /// The short lifecycle status matches the attention notice's headline for
+  /// the causes that have one; crash recovery and other reasons stay generic.
+  private var interruptedStatusText: String {
+    switch interruptionReason {
+    case "capture_failed", "permission_revoked": "Recording stopped"
+    case "capture_start_failed": "Could not start"
+    default: "Recording interrupted"
     }
   }
 
@@ -250,7 +260,7 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
 
   /// The main-window attention notice names the cause in its headline and
   /// glyph. Other reasons keep the single interruption message, and the
-  /// lifecycle status stays "Recording interrupted" where it is not this headline.
+  /// lifecycle status stays "Recording interrupted" where there is no headline.
   var interruptionNotice: InterruptionNoticePresentation? {
     let headline: String
     let symbolName: String

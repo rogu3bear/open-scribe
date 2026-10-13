@@ -65,6 +65,19 @@ final class InterruptionNoticePresentationTests: XCTestCase {
   func testOtherReasonsKeepTheSingleInterruptionMessage() {
     XCTAssertNil(session(interruptionReason: "segment_seal_failed").interruptionNotice)
     XCTAssertNil(session(interruptionReason: nil).interruptionNotice)
-    XCTAssertEqual(session(interruptionReason: "capture_failed").statusText, "Recording interrupted")
+  }
+
+  func testLifecycleStatusMatchesTheNoticeHeadlineForNamedCauses() {
+    XCTAssertEqual(session(interruptionReason: "capture_failed").statusText, "Recording stopped")
+    XCTAssertEqual(session(interruptionReason: "permission_revoked").statusText, "Recording stopped")
+    XCTAssertEqual(session(interruptionReason: "capture_start_failed").statusText, "Could not start")
+  }
+
+  func testCrashRecoveryAndOtherReasonsKeepRecordingInterruptedStatus() {
+    XCTAssertEqual(session(interruptionReason: nil).statusText, "Recording interrupted")
+    XCTAssertEqual(
+      session(interruptionReason: "segment_seal_failed").statusText, "Recording interrupted")
+    XCTAssertEqual(
+      session(interruptionReason: "first_sample_rejected").statusText, "Recording interrupted")
   }
 }
