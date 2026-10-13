@@ -38,19 +38,9 @@ struct ConversationWorkspaceView: View {
             }
             sourceSection
           }
+          // One Play action stays with the header; the transcript is the
+          // document, so it comes before every disclosure.
           audioSection
-          if session.hasCaptureTimeline || session.playableMedia != nil || !recoveredTracks.isEmpty
-          {
-            DisclosureGroup("Audio Details", isExpanded: $showsAudioDetails) {
-              VStack(alignment: .leading, spacing: 16) {
-                if !session.needsAttention, !session.sources.isEmpty { sourceSection }
-                audioAlternatives
-              }
-              .padding(.top, 12)
-              .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .id("audio-details")
-          }
           if session.lifecycle == "ready_for_review" {
             TranscriptSection(
               session: session,
@@ -68,6 +58,18 @@ struct ConversationWorkspaceView: View {
                 }
               }
             )
+          }
+          if session.hasCaptureTimeline || session.playableMedia != nil || !recoveredTracks.isEmpty
+          {
+            DisclosureGroup("Audio Details", isExpanded: $showsAudioDetails) {
+              VStack(alignment: .leading, spacing: 16) {
+                if !session.needsAttention, !session.sources.isEmpty { sourceSection }
+                audioAlternatives
+              }
+              .padding(.top, 12)
+              .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .id("audio-details")
           }
           ContextEventsSection(
             detail: transcripts.sessionId == session.sessionId ? transcripts.contextDetail : nil,

@@ -223,19 +223,24 @@ struct TranscriptSection: View {
           }
           .disabled(session.transcriptionUnavailableReason != nil || transcripts.segments.isEmpty)
         }
-        Section("Audio") { audioExports }
-        Section("Conversation") {
-          Button("Session Manifest (JSON)…") {
-            exportConversation(.sessionManifest, type: .json, suffix: " manifest")
-          }
-          .disabled(session.transcriptionUnavailableReason != nil)
-          Button("Portable Package…") { exportPackage() }
+        Section("Audio") { primaryAudioExport }
+        // Everything else stays one level down: the same actions, out of the
+        // way of the common job.
+        Menu("Advanced") {
+          Section("Audio") { advancedAudioExports }
+          Section("Conversation") {
+            Button("Session Manifest (JSON)…") {
+              exportConversation(.sessionManifest, type: .json, suffix: " manifest")
+            }
             .disabled(session.transcriptionUnavailableReason != nil)
+            Button("Portable Package…") { exportPackage() }
+              .disabled(session.transcriptionUnavailableReason != nil)
+          }
         }
       }
       .fixedSize()
       .disabled(transcripts.isExporting)
-      .help("Export the transcript, audio, or a portable package of this conversation")
+      .help("Export the transcript or audio; per-track audio, the manifest and a portable package are under Advanced")
     }
   }
 
@@ -244,24 +249,32 @@ struct TranscriptSection: View {
     transcripts.sessionId == session.sessionId ? transcripts.audioOptions : nil
   }
 
+  /// One mix at the top level: the verified M4A when it exists, otherwise the
+  /// lossless WAV mix; an import offers its original file.
   @ViewBuilder
-  private var audioExports: some View {
+  private var primaryAudioExport: some View {
     if loadedAudioOptions?.hasValidatedMix == true {
       Button("Verified Mix (M4A)…") { exportConversation(.validatedMix, type: .mpeg4Audio) }
+    } else if session.hasCaptureTimeline {
+      Button("Lossless Mix (WAV)…") { exportConversation(.mixWAV, type: .wav) }
     }
-    if session.hasCaptureTimeline {
+    if let fileExtension = loadedAudioOptions?.originalExtension {
+      Button("Original Audio…") {
+        exportConversation(
+          .original, type: UTType(filenameExtension: fileExtension) ?? .audio)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var advancedAudioExports: some View {
+    if loadedAudioOptions?.hasValidatedMix == true, session.hasCaptureTimeline {
       Button("Lossless Mix (WAV)…") { exportConversation(.mixWAV, type: .wav) }
     }
     ForEach(loadedAudioOptions?.pcmTracks ?? [], id: \.self) { track in
       let label = transcripts.speakers.first { $0.trackId == track }?.label ?? "Track"
       Button("\(label) Track (WAV)…") {
         exportConversation(.track(track), type: .wav, suffix: " - \(label)")
-      }
-    }
-    if let fileExtension = loadedAudioOptions?.originalExtension {
-      Button("Original Audio…") {
-        exportConversation(
-          .original, type: UTType(filenameExtension: fileExtension) ?? .audio)
       }
     }
   }

@@ -311,6 +311,10 @@ struct ContentView: View {
           }
         }
         .keyboardShortcut("s", modifiers: [.command, .shift])
+        // The one primary action while recording; Pause, Add Marker and
+        // Sources stay plain toolbar icons beside it.
+        .labelStyle(.titleAndIcon)
+        .buttonStyle(.borderedProminent)
       } else {
         Button("Record", systemImage: "record.circle") {
           startRecording()

@@ -78,6 +78,7 @@ struct MenuBarContent: View {
       }
       .keyboardShortcut("s", modifiers: [.command, .shift])
     }
+    Divider()
     RecorderControls(recorder: liveRecording, store: store, sourcesPresentation: .menu)
     ContextMenuSection(model: context)
     let conversations = (store.currentSession.map { [$0] } ?? []) + store.savedSessions

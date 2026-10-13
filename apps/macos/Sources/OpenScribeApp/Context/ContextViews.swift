@@ -276,41 +276,46 @@ struct ContextEventsSection: View {
   let events: [NativeContextEvent]
   var canSeek = false
   var onSeek: (NativeContextEvent) -> Void = { _ in }
+  /// Off the primary review path, so it opens on demand like Audio Details.
+  @State private var isExpanded = false
 
   var body: some View {
     if let detail, !detail.scopes.isEmpty || !detail.declaration.participants.isEmpty
       || detail.declaration.topic != nil
     {
-      VStack(alignment: .leading, spacing: 10) {
-        Text("Screen context").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
-        if let topic = detail.declaration.topic { Text("Topic: \(topic)") }
-        if !detail.declaration.participants.isEmpty {
-          Text("Participants: \(ListFormatter.localizedString(byJoining: detail.declaration.participants))")
-        }
-        ForEach(Array(detail.scopes.enumerated()), id: \.offset) { _, scope in
-          Text("\(ContextScopeSummary.modeName(scope.request.mode)) — \(ContextScopeSummary.target(scope.request)): \(ContextScopeSummary.condition(scope))")
-            .font(.callout).foregroundStyle(.secondary)
-        }
-        Text(ContextScopeSummary.retention).font(.caption).foregroundStyle(.secondary)
-        ForEach(events, id: \.eventId) { event in
-          VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-              Text(TranscriptSection.timestamp(event.startNs)).monospacedDigit().foregroundStyle(.secondary)
-              Text(event.application.map { "\($0) — \(event.sourceName)" } ?? event.sourceName)
-                .font(.headline)
-              if event.reason == .userMarked { Text("Marked").font(.caption).foregroundStyle(.secondary) }
-              if canSeek {
-                Spacer()
-                Button("Play from \(TranscriptSection.timestamp(event.startNs))") { onSeek(event) }
-                  .buttonStyle(.link)
-              }
-            }
-            Text(event.text.isEmpty ? "No text was recognized." : event.text)
-              .textSelection(.enabled)
-              .lineLimit(8)
+      DisclosureGroup("Screen context", isExpanded: $isExpanded) {
+        VStack(alignment: .leading, spacing: 10) {
+          if let topic = detail.declaration.topic { Text("Topic: \(topic)") }
+          if !detail.declaration.participants.isEmpty {
+            Text("Participants: \(ListFormatter.localizedString(byJoining: detail.declaration.participants))")
           }
-          .accessibilityElement(children: .combine)
+          ForEach(Array(detail.scopes.enumerated()), id: \.offset) { _, scope in
+            Text("\(ContextScopeSummary.modeName(scope.request.mode)) — \(ContextScopeSummary.target(scope.request)): \(ContextScopeSummary.condition(scope))")
+              .font(.callout).foregroundStyle(.secondary)
+          }
+          Text(ContextScopeSummary.retention).font(.caption).foregroundStyle(.secondary)
+          ForEach(events, id: \.eventId) { event in
+            VStack(alignment: .leading, spacing: 4) {
+              HStack(alignment: .firstTextBaseline) {
+                Text(TranscriptSection.timestamp(event.startNs)).monospacedDigit().foregroundStyle(.secondary)
+                Text(event.application.map { "\($0) — \(event.sourceName)" } ?? event.sourceName)
+                  .font(.headline)
+                if event.reason == .userMarked { Text("Marked").font(.caption).foregroundStyle(.secondary) }
+                if canSeek {
+                  Spacer()
+                  Button("Play from \(TranscriptSection.timestamp(event.startNs))") { onSeek(event) }
+                    .buttonStyle(.link)
+                }
+              }
+              Text(event.text.isEmpty ? "No text was recognized." : event.text)
+                .textSelection(.enabled)
+                .lineLimit(8)
+            }
+            .accessibilityElement(children: .combine)
+          }
         }
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
       }
     }
   }
