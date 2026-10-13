@@ -144,7 +144,7 @@ struct ConversationWorkspaceView: View {
     VStack(alignment: .leading, spacing: 12) {
       CaptureIssueLabel(
         message: session.interruptionText
-          ?? "Open Scribe preserved the audio it could verify. Review each source below.")
+          ?? "Open Scribe preserved the audio it could check. Review each source below.")
       if hasPreservedAudio {
         Button("Review Preserved Audio", systemImage: "waveform", action: onReview)
       }
@@ -152,10 +152,10 @@ struct ConversationWorkspaceView: View {
         if !hasPreservedAudio {
           Text(
             playbackController.phase == .scanning
-              ? "Checking for preserved local audio…"
+              ? "Checking for saved audio…"
               : playbackController.phase == .failed
                 ? "Preserved audio could not be checked. Review the recovery error before continuing."
-                : "No verified playable audio is available for this conversation."
+                : "This conversation has no audio that can be played."
           )
           .foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
@@ -192,7 +192,7 @@ struct ConversationWorkspaceView: View {
           }
         }
         if active && action == .cancel {
-          Text("Verifying local audio…").foregroundStyle(.secondary)
+          Text("Checking the audio…").foregroundStyle(.secondary)
         }
         if playbackController.errorSessionId == session.sessionId,
           playbackController.errorRecoveredMediaIdentity == nil,
@@ -262,7 +262,7 @@ struct ConversationWorkspaceView: View {
           PlayableAudioRow(
             name: track.source.name, duration: track.durationText,
             segmentReference: references[track.id] ?? track.id,
-            status: isPending ? "Verifying local audio" : error ?? "Preserved local audio",
+            status: isPending ? "Checking audio" : error ?? "Saved on this Mac",
             statusIsFailure: error != nil,
             actionEnabled: action.isEnabled(
               hasActivePlayback: playbackController.activePlaybackSessionId != nil),
@@ -271,7 +271,7 @@ struct ConversationWorkspaceView: View {
           )
         }
       } else if !session.hasCaptureTimeline {
-        Text("No verified playable audio is available.").foregroundStyle(.secondary)
+        Text("No audio can be played.").foregroundStyle(.secondary)
       }
     }
   }
@@ -301,7 +301,7 @@ struct ConversationWorkspaceView: View {
           onToggle: toggleImportedPlayback
         )
         if isPending {
-          Text("Verifying local audio…").foregroundStyle(.secondary)
+          Text("Checking the audio…").foregroundStyle(.secondary)
         } else if let playbackError {
           CaptureIssueLabel(message: playbackError, isFailure: true)
         } else if !canPlay {

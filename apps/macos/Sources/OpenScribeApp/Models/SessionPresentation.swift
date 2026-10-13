@@ -204,7 +204,7 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
     if isDegradedRecording { return "Recording — degraded" }
     if let playableMedia { return playableMedia.statusText }
     return switch lifecycle {
-    case "preparing": "Preparing durable recording…"
+    case "preparing": "Preparing to record…"
     case "recording": isRecording ? "Recording" : "Confirming recording…"
     case "paused": "Paused"
     case "finalizing": "Securing recording…"
@@ -224,14 +224,16 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
   var interruptionText: String? {
     guard let interruptionReason else { return nil }
     return switch interruptionReason {
-    case "capture_start_failed": "Capture could not start; durable recovery state was preserved."
-    case "capture_failed": "A capture source failed; durable recovery state was preserved."
-    case "first_sample_rejected": "First-sample evidence was rejected; recording was not claimed."
-    case "stop_without_durable_sample": "A required source had no durable final sample."
-    case "segment_seal_failed": "Audio could not be sealed; recovery state was preserved."
+    case "capture_start_failed": "Recording could not start. The attempt was kept so it can be reviewed."
+    case "capture_failed": "An audio source failed; the audio recorded before that was preserved."
+    case "first_sample_rejected": "The first audio could not be saved, so recording never started."
+    case "stop_without_durable_sample":
+      "Recording stopped before any audio from a required source was saved."
+    case "segment_seal_failed":
+      "The recording could not be finished; the audio saved so far was preserved."
     case "permission_revoked":
       "Capture permission was withdrawn; the audio recorded before that was preserved."
-    default: "Capture was interrupted; recovery state was preserved."
+    default: "Recording was interrupted; what was saved before that was preserved."
     }
   }
 

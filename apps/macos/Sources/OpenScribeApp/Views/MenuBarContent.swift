@@ -92,7 +92,7 @@ struct MenuBarContent: View {
       Text("\(title)\(reference.map { " · \($0)" } ?? "")")
         .help(recovered.title)
         .accessibilityLabel("\(title)\(reference.map { ", reference \($0)" } ?? "")")
-      Text("Verified local audio is available for review.")
+      Text("Recovered audio was checked and can be played.")
         .foregroundStyle(.secondary)
       Button("Review Preserved Audio") {
         navigation.reviewPreservedAudio(sessionId: recovered.sessionId)
@@ -166,7 +166,7 @@ struct MenuBarContent: View {
   private var pendingStatusText: String {
     switch liveRecording.phase {
     case .requestingPermission, .preparing, .starting, .pausing, .paused: liveRecording.statusText
-    case .capturing: "Confirming durable recording…"
+    case .capturing: "Confirming recording…"
     case .stopping: "Securing recording…"
     case .saved: liveRecording.statusText
     case .failed: liveRecording.statusText
@@ -251,7 +251,7 @@ struct MenuBarLabel: View {
     case .capturing:
       (
         "Confirming recording", SymbolResolver.captureSymbol(for: .starting),
-        "Confirming durable recording"
+        "Confirming recording"
       )
     case .starting:
       (liveStatus, SymbolResolver.captureSymbol(for: .starting), liveStatus)
