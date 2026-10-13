@@ -428,6 +428,10 @@ enum JournalReplacementFailurePoint {
     /// As above, and the in-place slack write itself is cut short.
     #[cfg(test)]
     PersistentCreateThenSlackWriteNoSpace,
+    /// The replacement is created, its data write hits ENOSPC, and the
+    /// in-place slack write is cut short too.
+    #[cfg(test)]
+    PartialWriteThenSlackWriteNoSpace,
 }
 
 #[derive(Debug)]
@@ -3356,9 +3360,16 @@ fn atomic_replace_journal_with_records(
         }
         Err(error) => return Err(error.into()),
     };
+    let renamed = std::cell::Cell::new(false);
     let result = (|| {
         #[cfg(test)]
-        if failure == Some(JournalReplacementFailurePoint::PartialWriteNoSpace) {
+        if matches!(
+            failure,
+            Some(
+                JournalReplacementFailurePoint::PartialWriteNoSpace
+                    | JournalReplacementFailurePoint::PartialWriteThenSlackWriteNoSpace
+            )
+        ) {
             let encoded = serde_json::to_vec(&records[0])?;
             let cut = replacement.len() - encoded.len() / 2 - 1;
             temporary.write_all(&replacement[..cut])?;
@@ -3369,6 +3380,7 @@ fn atomic_replace_journal_with_records(
         temporary.sync_all()?;
         interrupt_journal_replace_if(failure, JournalReplacementFailurePoint::TemporarySync)?;
         fs::rename(&temporary_path, journal_path)?;
+        renamed.set(true);
         #[cfg(test)]
         if failure == Some(JournalReplacementFailurePoint::AfterRenameNoSpace) {
             return Err(std::io::Error::from_raw_os_error(28).into());
@@ -3381,7 +3393,24 @@ fn atomic_replace_journal_with_records(
     if result.is_err() {
         let _ = fs::remove_file(&temporary_path);
     }
-    result
+    match result {
+        // APFS can still create an empty replacement inode at ENOSPC and then
+        // refuse its data blocks. Before the rename the canonical journal is
+        // untouched, so the session's pre-allocated slack commits the same
+        // replacement in place, exactly as when nothing could be created.
+        Err(StoreError::Io(error))
+            if error.raw_os_error() == Some(rustix::io::Errno::NOSPC.raw_os_error())
+                && !renamed.get() =>
+        {
+            #[cfg(test)]
+            let fail_write =
+                failure == Some(JournalReplacementFailurePoint::PartialWriteThenSlackWriteNoSpace);
+            #[cfg(not(test))]
+            let fail_write = false;
+            journal_slack::commit_journal(journal_path, session_directory, &replacement, fail_write)
+        }
+        result => result,
+    }
 }
 
 /// Slack belongs to a session that can still journal capture. Opening a

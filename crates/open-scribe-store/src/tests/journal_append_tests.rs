@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn enospc_append_preserves_complete_canonical_journal_without_replay() {
     for failure in [
-        JournalReplacementFailurePoint::PartialWriteNoSpace,
+        JournalReplacementFailurePoint::PartialWriteThenSlackWriteNoSpace,
         JournalReplacementFailurePoint::AfterRenameNoSpace,
     ] {
         let temp = TempDir::new().unwrap();
@@ -290,4 +290,88 @@ fn open_discards_slack_only_for_sessions_that_cannot_journal_capture() {
         fs::read(unknown.join(journal_slack::NAME)).unwrap(),
         b"unknown owner"
     );
+}
+
+/// APFS at ENOSPC can still hand out an empty replacement inode and only
+/// refuse its data blocks (the proof volume's smallest refused write is one
+/// 4 KiB block). That cut write must fall back to the slack exactly like a
+/// refused create, so the critical record is durable before the reserve goes.
+#[test]
+fn enospc_on_replacement_write_commits_through_slack() {
+    let temp = TempDir::new().unwrap();
+    let mut store = open_store(&temp);
+    let receipt = store.prepare_session(request()).unwrap();
+    let session_id = receipt.session_id.0.clone();
+    let session_directory = store.session_directory(&session_id).unwrap();
+    let path = session_directory.join(JOURNAL_NAME);
+    let slack = session_directory.join(journal_slack::NAME);
+    let original = valid_records(&path, &session_id);
+
+    let record = store
+        .append_session_journal_inner(
+            &session_id,
+            "storage_observed",
+            None,
+            json!({"level": "critical"}),
+            Some(JournalReplacementFailurePoint::PartialWriteNoSpace),
+        )
+        .expect("slack must commit the record after a cut replacement write");
+    let committed = valid_records(&path, &session_id);
+    assert_eq!(committed.len(), original.len() + 1);
+    assert_eq!(committed.last().unwrap(), &record);
+    assert!(!slack.exists(), "the slack became the journal");
+    assert!(no_replacement_residue(&session_directory));
+    assert!(
+        reserve_path(&temp).exists(),
+        "appending must not spend the emergency reserve"
+    );
+}
+
+#[test]
+fn critical_storage_after_cut_replacement_write_is_durable_before_reserve_release() {
+    let temp = TempDir::new().unwrap();
+    let mut store = open_store(&temp);
+    let session = store.prepare_session(request()).unwrap().session_id;
+    let session_directory = store.session_directory(&session.0).unwrap();
+    let path = session_directory.join(JOURNAL_NAME);
+    assert!(reserve_path(&temp).exists());
+    store
+        .injected_journal_failure
+        .set(Some(JournalReplacementFailurePoint::PartialWriteNoSpace));
+    let detail = store
+        .recorder_action(
+            session.clone(),
+            RecorderAction::ObserveStorage { available_bytes: 0 },
+        )
+        .expect("critical exhaustion must be journaled while full");
+    assert_eq!(detail.storage_level, "critical");
+    assert!(!reserve_path(&temp).exists(), "reserve freed after commit");
+    let records = valid_records(&path, &session.0);
+    let last = records.last().unwrap();
+    assert_eq!(last.body.event_kind, "storage_observed");
+    assert_eq!(last.body.payload["level"], "critical");
+
+    // A later stop is journaled after the critical record, never instead of it.
+    store
+        .recorder_action(
+            session.clone(),
+            RecorderAction::RequestStop {
+                host_time: 0,
+                origin: "storage".to_owned(),
+            },
+        )
+        .unwrap();
+    let kinds: Vec<_> = valid_records(&path, &session.0)
+        .into_iter()
+        .map(|r| (r.body.event_kind, r.body.payload["level"].clone()))
+        .collect();
+    let critical = kinds
+        .iter()
+        .position(|(k, l)| k == "storage_observed" && l == "critical")
+        .unwrap();
+    let stop = kinds
+        .iter()
+        .position(|(k, _)| k == "stop_requested")
+        .unwrap();
+    assert!(critical < stop);
 }
