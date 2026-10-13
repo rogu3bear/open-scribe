@@ -32,9 +32,13 @@ struct TranscriptSection: View {
         Spacer()
         exportMenu
       }
-      Text(session.transcriptionUnavailableReason ?? transcripts.availabilityText)
-        .font(.callout)
-        .foregroundStyle(.secondary)
+      if hasEmptyFinalTranscript {
+        emptyTranscriptState
+      } else {
+        Text(session.transcriptionUnavailableReason ?? transcripts.availabilityText)
+          .font(.callout)
+          .foregroundStyle(.secondary)
+      }
       if transcripts.availability != .final || speech.transcribingSessionId == session.sessionId {
         transcriptionControls
       }
@@ -82,6 +86,53 @@ struct TranscriptSection: View {
     }
   }
 
+  /// A Final transcript with no segments: the person must be able to tell
+  /// "nothing was said" from "it broke", and act on either.
+  private var hasEmptyFinalTranscript: Bool {
+    session.transcriptionUnavailableReason == nil
+      && transcripts.sessionId == session.sessionId
+      && transcripts.availability == .final
+      && transcripts.segments.isEmpty
+      && speech.transcribingSessionId != session.sessionId
+  }
+
+  private var emptyTranscriptState: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("Nothing was transcribed.")
+        .font(.callout)
+      Text("No speech was recognized in the recorded audio. The audio itself is unchanged.")
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 12) {
+        if speech.installedModel != nil {
+          Button("Transcribe Again", action: transcribe)
+            .disabled(speech.transcribingSessionId != nil)
+        } else {
+          installModelButton
+        }
+        Button("Play Audio") { onSeek(0) }
+          .disabled(!canSeek)
+          .help(canSeek ? "Play the recording from the start" : "This conversation has no playable audio")
+      }
+    }
+    .accessibilityElement(children: .contain)
+  }
+
+  private func transcribe() {
+    Task {
+      await speech.transcribe(sessionId: session.sessionId)
+      transcripts.load(session: session)
+    }
+  }
+
+  private var installModelButton: some View {
+    Button("Install Speech Model…") {
+      speech.dismissMessage()
+      showingModels = true
+    }
+  }
+
   /// Transcription runs on this Mac only after a verified model is installed;
   /// progress and Cancel stay beside the transcript they will produce.
   @ViewBuilder
@@ -98,17 +149,12 @@ struct TranscriptSection: View {
       .frame(maxWidth: 420, alignment: .leading)
     } else if session.transcriptionUnavailableReason == nil, speech.installedModel != nil {
       HStack(spacing: 12) {
-        Button("Transcribe on This Mac") {
-          Task {
-            await speech.transcribe(sessionId: session.sessionId)
-            transcripts.load(session: session)
-          }
-        }
-        .disabled(speech.transcribingSessionId != nil)
-        .help(
-          speech.transcribingSessionId != nil
-            ? "Another conversation is being transcribed"
-            : "Transcribe every recorded track with the installed local model")
+        Button("Transcribe on This Mac", action: transcribe)
+          .disabled(speech.transcribingSessionId != nil)
+          .help(
+            speech.transcribingSessionId != nil
+              ? "Another conversation is being transcribed"
+              : "Transcribe every recorded track with the installed local model")
         Button("Speech Model…") {
           speech.dismissMessage()
           showingModels = true
@@ -116,13 +162,18 @@ struct TranscriptSection: View {
         .buttonStyle(.link)
       }
     } else if session.transcriptionUnavailableReason == nil {
+      // The hint sits beside the action before anyone presses it.
       VStack(alignment: .leading, spacing: 6) {
-        Text("Transcription needs a verified local speech model.")
-          .font(.callout)
-        Button("Install Speech Model…") {
-          speech.dismissMessage()
-          showingModels = true
+        HStack(spacing: 12) {
+          Button("Transcribe on This Mac") {}
+            .disabled(true)
+            .help("Install a speech model first")
+          installModelButton
         }
+        Text("Needs a speech model installed on this Mac first.")
+          .font(.callout)
+          .foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
       }
     }
   }

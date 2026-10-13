@@ -76,7 +76,7 @@ struct CompactLiveView: View {
         RecorderEventList(events: liveRecording.recorderDetail?.events ?? [])
       } else {
         Text(
-          "Start deliberately from this window or the menu bar. Open Scribe will show Recording only after both required sources are durably active."
+          "Start recording from this window or the menu bar. Open Scribe shows Recording only once every required source is saving audio to this Mac."
         )
         .foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
@@ -95,7 +95,7 @@ struct CompactLiveView: View {
     if let current = store.currentSession { return current.statusText }
     return switch liveRecording.phase {
     case .requestingPermission, .preparing, .starting: liveRecording.statusText
-    case .capturing: "Confirming durable recording…"
+    case .capturing: "Confirming recording…"
     case .stopping: "Securing recording…"
     case .saved: liveRecording.statusText
     case .failed: liveRecording.statusText

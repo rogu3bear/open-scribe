@@ -282,7 +282,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     switch phase {
     case .idle: readinessText
     case .requestingPermission: "Requesting microphone access…"
-    case .preparing: "Preparing durable recording…"
+    case .preparing: "Preparing to record…"
     case .starting:
       failedSources.isEmpty
         ? "Starting \(captureSelection.recordedAudio)…" : "Starting the remaining audio…"
@@ -294,7 +294,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       } else {
         "Recording \(captureSelection.recordedAudio)"
       }
-    case .pausing: "Securing the pause boundary…"
+    case .pausing: "Pausing…"
     case .paused: "Paused — captured time is stopped"
     case .stopping: "Securing recording…"
     case .saved: mixdownStatus ?? "Recording saved"
@@ -571,7 +571,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     if pausing {
       guard canPause, let activeSessionId else { return }
       do { _ = try preparation.recorderAction(sessionId: activeSessionId, action: .beginPause) }
-      catch { errorMessage = "The pause could not be made durable."; return }
+      catch { errorMessage = "The pause could not be saved."; return }
     }
     phase = pausing ? .pausing : .stopping
     if let activeSessionId { proofCheckpoint(.stop, activeSessionId) }
@@ -588,7 +588,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       }
     } catch {
       await fail(
-        "System audio could not be stopped safely. Recovery state was preserved.",
+        "System audio could not be stopped safely. The audio saved so far was preserved.",
         code: "system-audio-stop",
         stopCapture: false,
         interruptionReason: .captureFailed
@@ -599,8 +599,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       let missingSources = continuingSources.subtracting(finalSampleTimes.keys)
       let message =
         missingSources == [.microphone]
-        ? "No microphone sample was durably written. Recovery state was preserved."
-        : "A required source produced no durable sample. Recovery state was preserved."
+        ? "No microphone audio was saved before recording stopped. The session was kept so it can be reviewed."
+        : "No audio from a required source was saved before recording stopped. The session was kept so it can be reviewed."
       await fail(
         message,
         code: "no-durable-sample",
@@ -901,8 +901,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     } catch {
       let failureContext =
         sourceWasSealed
-        ? "The failed source was sealed, but continued recording could not be confirmed."
-        : "The failed source could not be sealed safely."
+        ? "The failed source's audio was saved, but continued recording could not be confirmed."
+        : "The failed source's audio could not be closed safely."
       await fail(
         "\(failureContext) \(error.localizedDescription)",
         code: code,
@@ -933,10 +933,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         interruptionConfirmed =
           evidence.journalDurable && evidence.sessionInterrupted && !evidence.recordingStarted
         if !interruptionConfirmed {
-          operatorMessage += " Recovery state could not be confirmed."
+          operatorMessage += " Open Scribe could not confirm that the session was kept for review."
         }
       } catch {
-        operatorMessage += " Recovery state could not be confirmed."
+        operatorMessage += " Open Scribe could not confirm that the session was kept for review."
       }
     }
     if interruptionConfirmed {
@@ -1056,7 +1056,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       // A new scope is a new plan for the next span; only a retired microphone stays retired.
       failedSources = failedSources.intersection([.microphone])
       errorMessage = nil
-    } catch { errorMessage = "The source change could not be made durable. The previous selection is retained." }
+    } catch { errorMessage = "The source change could not be saved. The previous selection is kept." }
   }
 
   func addMarker(label: String = "") {

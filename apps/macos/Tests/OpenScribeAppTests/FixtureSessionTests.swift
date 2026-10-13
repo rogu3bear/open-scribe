@@ -784,7 +784,7 @@ final class FixtureSessionTests: XCTestCase {
     XCTAssertEqual(interrupted.sources.map(\.stateText), ["Failed", "Failed"])
     XCTAssertEqual(
       interrupted.interruptionText,
-      "A capture source failed; durable recovery state was preserved."
+      "An audio source failed; the audio recorded before that was preserved."
     )
   }
 
@@ -999,7 +999,7 @@ final class FixtureSessionTests: XCTestCase {
     XCTAssertEqual(tracks.map(\.durationText), ["00:06:26.180", "00:40:25.700"])
     XCTAssertEqual(
       partial.interruptionText,
-      "A capture source failed; durable recovery state was preserved."
+      "An audio source failed; the audio recorded before that was preserved."
     )
   }
 

@@ -219,7 +219,7 @@ final class SpeechTranscriptionModel: ObservableObject {
   nonisolated static func describe(_ error: Error) -> String {
     switch error as? NativeSpeechError {
     case .ModelNotInstalled:
-      return "No verified speech model is installed."
+      return "No speech model is installed on this Mac."
     case .ModelRejected(let reason):
       return "The model file was not installed: \(rejection(reason))."
     case .NoTranscribableAudio:
