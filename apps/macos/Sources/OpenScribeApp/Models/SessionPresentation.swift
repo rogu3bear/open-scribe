@@ -160,6 +160,17 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
     lifecycle == "interrupted" || health == "degraded"
   }
 
+  /// A start that failed before any media was saved leaves nothing to review,
+  /// so the only way forward is a new recording, whatever the lifecycle
+  /// (recovery can settle such a session as `ready_for_review`).
+  var captureStartFailed: Bool {
+    interruptionReason == "capture_start_failed"
+  }
+
+  func offersStartNewRecording(hasPreservedAudio: Bool) -> Bool {
+    lifecycle == "interrupted" || (captureStartFailed && !hasPreservedAudio)
+  }
+
   var pausedStatusSymbolName: String? {
     guard lifecycle == "paused", !needsAttention else { return nil }
     return SymbolResolver.pausedCaptureSymbolName
