@@ -210,7 +210,16 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
       .map { RecoveredTrackPresentation(playableSession: $0) }
   }
 
+  /// Surfaces without the recovered-track list fall back to the session's own
+  /// playable media as the preserved-audio witness.
   var statusText: String {
+    statusText(hasPreservedAudio: playableMedia?.isPlayable == true)
+  }
+
+  /// Uses the same start-failed check as the Start New Recording offer, so a
+  /// start that never saved audio is never labelled as a recovered recording.
+  func statusText(hasPreservedAudio: Bool) -> String {
+    if captureStartFailed && !hasPreservedAudio { return "Could not start" }
     if recovered && needsAttention { return "Recovered partial recording" }
     if isDegradedRecording { return "Recording — degraded" }
     if let playableMedia { return playableMedia.statusText }

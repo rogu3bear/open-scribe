@@ -59,4 +59,34 @@ final class CaptureStartFailedRecoveryTests: XCTestCase {
       session(lifecycle: "interrupted", interruptionReason: "capture_failed", recovered: false)
         .offersStartNewRecording(hasPreservedAudio: true))
   }
+
+  func testRecoveredReadyForReviewStartFailureReadsCouldNotStart() {
+    let recovered = session(lifecycle: "ready_for_review", interruptionReason: "capture_start_failed")
+    XCTAssertEqual(recovered.statusText, "Could not start")
+    XCTAssertEqual(recovered.statusText(hasPreservedAudio: false), "Could not start")
+
+    let healthy = session(
+      lifecycle: "ready_for_review", health: "healthy", interruptionReason: "capture_start_failed")
+    XCTAssertEqual(healthy.statusText(hasPreservedAudio: false), "Could not start")
+  }
+
+  func testStartFailureWithPreservedAudioKeepsRecoveredStatus() {
+    let withAudio = session(lifecycle: "ready_for_review", interruptionReason: "capture_start_failed")
+    XCTAssertEqual(withAudio.statusText(hasPreservedAudio: true), "Recovered partial recording")
+  }
+
+  func testOtherRecoveredSessionsKeepTheirStatus() {
+    XCTAssertEqual(
+      session(lifecycle: "ready_for_review", health: "healthy", interruptionReason: nil).statusText,
+      "Recovered and ready")
+    XCTAssertEqual(
+      session(
+        lifecycle: "ready_for_review", health: "healthy", interruptionReason: nil, recovered: false
+      ).statusText,
+      "Saved locally")
+    XCTAssertEqual(
+      session(lifecycle: "ready_for_review", interruptionReason: "capture_failed")
+        .statusText(hasPreservedAudio: false),
+      "Recovered partial recording")
+  }
 }

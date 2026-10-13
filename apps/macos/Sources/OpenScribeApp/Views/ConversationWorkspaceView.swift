@@ -122,7 +122,7 @@ struct ConversationWorkspaceView: View {
         .accessibilityLabel(title)
       HStack(spacing: 8) {
         Label {
-          Text(session.statusText)
+          Text(session.statusText(hasPreservedAudio: hasPreservedAudio))
             .foregroundStyle(session.needsAttention ? Color.primary : Color.secondary)
             .fixedSize(horizontal: false, vertical: true)
         } icon: {
