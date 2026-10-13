@@ -790,7 +790,7 @@ final class FixtureSessionTests: XCTestCase {
 
     XCTAssertFalse(interrupted.isRecording)
     XCTAssertTrue(interrupted.needsAttention)
-    XCTAssertEqual(interrupted.statusText, "Recording interrupted")
+    XCTAssertEqual(interrupted.statusText, "Recording stopped")
     XCTAssertEqual(interrupted.recoveryText, "Recovery required")
     XCTAssertEqual(interrupted.sources.map(\.stateText), ["Failed", "Failed"])
     XCTAssertEqual(
