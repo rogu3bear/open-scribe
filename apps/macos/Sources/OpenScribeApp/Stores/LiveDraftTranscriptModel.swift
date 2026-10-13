@@ -258,11 +258,17 @@ final class LiveDraftTranscriptModel: ObservableObject {
     isDraining = false
     isActive = false
     session = nil
+    // The tap's cumulative refused/evicted frames per source, so a receipt
+    // can quote the live-STT drop count from the diagnostic log.
+    let droppedMicrophone = tap?.droppedFrameCount(for: .microphone) ?? 0
+    let droppedSystem = tap?.droppedFrameCount(for: .systemAudio) ?? 0
     tap = nil
     if let sessionId {
       AppTelemetry.libraryNote(
         stage: "live-draft",
-        detail: "ended session=\(DiagnosticPrivacy.token(sessionId)) lines=\(lines.count)")
+        detail:
+          "ended session=\(DiagnosticPrivacy.token(sessionId)) lines=\(lines.count) dropped_frames_microphone=\(droppedMicrophone) dropped_frames_system=\(droppedSystem)"
+      )
     }
   }
 
