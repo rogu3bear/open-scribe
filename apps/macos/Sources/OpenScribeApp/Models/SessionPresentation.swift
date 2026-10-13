@@ -248,12 +248,48 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
     }
   }
 
+  /// The main-window attention notice names the cause in its headline and
+  /// glyph. Other reasons keep the single interruption message, and the
+  /// lifecycle status stays "Recording interrupted" where it is not this headline.
+  var interruptionNotice: InterruptionNoticePresentation? {
+    let headline: String
+    let symbolName: String
+    switch interruptionReason {
+    case "capture_failed":
+      headline = "Recording stopped. A microphone or audio source stopped."
+      symbolName = "mic.slash"
+    case "permission_revoked":
+      headline = "Recording stopped. Permission to record was turned off."
+      symbolName = "hand.raised.slash"
+    case "capture_start_failed":
+      headline = "Recording could not start. The attempt was kept so it can be reviewed."
+      symbolName = "exclamationmark.circle"
+    default:
+      return nil
+    }
+    // Never read the same sentence twice: the body is dropped when it repeats the headline.
+    let body = interruptionText == headline ? nil : interruptionText
+    return InterruptionNoticePresentation(headline: headline, symbolName: symbolName, body: body)
+  }
+
   var recoveryText: String {
     if recovered && needsAttention { return "Recovered partial recording" }
     if recovered { return "Recovered" }
     if lifecycle == "interrupted" { return "Recovery required" }
     if lifecycle == "ready_for_review" { return "Ready for review" }
     return "Not required"
+  }
+}
+
+struct InterruptionNoticePresentation: Equatable, Sendable {
+  let headline: String
+  let symbolName: String
+  /// The unchanged interruption facts; nil when they would only repeat the headline.
+  let body: String?
+
+  /// VoiceOver reads the headline first so each state sounds different.
+  var accessibilityLabel: String {
+    [headline, body].compactMap { $0 }.joined(separator: " ")
   }
 }
 

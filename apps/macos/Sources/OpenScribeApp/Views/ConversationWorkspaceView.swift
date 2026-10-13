@@ -142,9 +142,13 @@ struct ConversationWorkspaceView: View {
 
   private func attentionNotice(onReview: @escaping () -> Void) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      CaptureIssueLabel(
-        message: session.interruptionText
-          ?? "Open Scribe preserved the audio it could check. Review each source below.")
+      if let notice = session.interruptionNotice {
+        InterruptionNoticeLabel(notice: notice)
+      } else {
+        CaptureIssueLabel(
+          message: session.interruptionText
+            ?? "Open Scribe preserved the audio it could check. Review each source below.")
+      }
       if hasPreservedAudio {
         Button("Review Preserved Audio", systemImage: "waveform", action: onReview)
       }
@@ -357,6 +361,32 @@ struct ConversationWorkspaceView: View {
     } else {
       playbackController.play(playableSession)
     }
+  }
+}
+
+/// Headline names the cause; the glyph keeps the attention color and the body
+/// keeps the unchanged facts. Error detail stays behind the window's Details.
+private struct InterruptionNoticeLabel: View {
+  let notice: InterruptionNoticePresentation
+
+  var body: some View {
+    Label {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(notice.headline)
+          .fontWeight(.semibold)
+          .foregroundStyle(.primary)
+        if let body = notice.body {
+          Text(body)
+            .foregroundStyle(.primary)
+        }
+      }
+      .fixedSize(horizontal: false, vertical: true)
+    } icon: {
+      Image(systemName: notice.symbolName)
+        .foregroundStyle(Color.orange)
+    }
+    .accessibilityElement(children: .combine)
+    .accessibilityLabel(notice.accessibilityLabel)
   }
 }
 
