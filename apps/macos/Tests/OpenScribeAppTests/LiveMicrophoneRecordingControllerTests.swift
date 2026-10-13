@@ -1331,7 +1331,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
     XCTAssertEqual(controller.phase, .failed)
     XCTAssertFalse(preparation.sealed)
-    XCTAssertTrue(controller.errorMessage?.contains("No microphone sample") == true)
+    XCTAssertTrue(controller.errorMessage?.contains("No microphone audio was saved") == true)
     XCTAssertEqual(preparation.interruptionReasons, [.stopWithoutDurableSample])
   }
 
