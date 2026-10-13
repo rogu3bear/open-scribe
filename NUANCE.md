@@ -20,16 +20,21 @@ proof. Build history: [candidate infrastructure](docs/TESTING.md#september-29-20
 ### Releasing reserve space does not prove replacement allocation
 
 **Statically established:** `storage_reserve.rs` validates the owned allocation,
-unlinks it, closes its descriptor, then syncs the directory. These steps precede
-journal replacement; they do not establish that replacement-file creation will
-succeed. `journal_replacement.rs` retries only create-new ENOSPC, with 50 waits
-of 20 ms and a final attempt. Persistent exhaustion remains an error; this is
-one second of requested waiting, not a wall-clock completion guarantee.
-Existing tests cover transient success, the strict attempt bound, and unrelated
-errors. None qualifies full-volume native journaling. Earlier truncation and
-retired fallback investigations remain in [APFS history](docs/TESTING.md#september-29-2026--apfs-exhaustion-and-scene-launch-repair);
-the dedicated-volume test remains explicitly ignored by default. It was not
-rerun in this audit.
+unlinks it, closes its descriptor, then syncs the directory. These steps do not
+establish that replacement-file creation will succeed. `journal_replacement.rs`
+retries only create-new ENOSPC, with 50 waits of 20 ms and a final attempt:
+one second of requested waiting, not a wall-clock guarantee. Persistent
+exhaustion remains an error.
+Past the retry, one replacement commits through the session's pre-allocated
+4 MiB journal slack (`.open-scribe-journal-slack-v1`, real blocks written at
+capture preparation): the complete old+new journal is written into it in place,
+synced, and renamed over the journal. The canonical inode is never extended and
+nothing is replayed; a spent, missing, or too-small slack fails with the journal
+still complete. The emergency reserve is released only after that commit or
+after the failed append. Injected store tests prove this ordering; whether APFS
+overwrites slack blocks without allocating at actual ENOSPC still requires
+fresh native proof. None qualifies full-volume native journaling; the
+dedicated-volume test remains ignored by default. History: [APFS](docs/TESTING.md#september-29-2026--apfs-exhaustion-and-scene-launch-repair).
 
 ### Segment generation and capture identity have different lifetimes
 
