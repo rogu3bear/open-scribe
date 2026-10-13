@@ -31,7 +31,9 @@ struct ConversationWorkspaceView: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
           header(title: title)
-          if session.needsAttention {
+          if session.needsAttention
+            || session.offersStartNewRecording(hasPreservedAudio: hasPreservedAudio)
+          {
             attentionNotice {
               showsAudioDetails = true
               proxy.scrollTo("audio-details", anchor: .top)
@@ -146,7 +148,7 @@ struct ConversationWorkspaceView: View {
       if hasPreservedAudio {
         Button("Review Preserved Audio", systemImage: "waveform", action: onReview)
       }
-      if session.lifecycle == "interrupted" {
+      if session.offersStartNewRecording(hasPreservedAudio: hasPreservedAudio) {
         if !hasPreservedAudio {
           Text(
             playbackController.phase == .scanning
