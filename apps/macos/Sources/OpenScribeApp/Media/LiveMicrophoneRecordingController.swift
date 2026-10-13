@@ -91,7 +91,16 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   @Published private(set) var phase: LiveMicrophoneRecordingPhase = .idle {
     didSet { notePhaseChange(from: oldValue) }
   }
-  @Published private(set) var errorMessage: String?
+  /// Plain-words notice for the person recording. Internal evidence or error
+  /// text never lands here; it goes to `errorDetail`.
+  @Published private(set) var errorMessage: String? {
+    // Every new or cleared message drops the detail of the previous one; a
+    // site that has detail assigns it right after the message.
+    didSet { errorDetail = nil }
+  }
+  /// Internal detail behind the current `errorMessage` (evidence or error
+  /// descriptions). Shown only behind a collapsed Details disclosure.
+  @Published private(set) var errorDetail: String?
   @Published private(set) var failureCode: String?
   @Published private(set) var savedPath: String?
   @Published private(set) var savedPaths: [String] = []
@@ -374,10 +383,12 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
           microphoneCapture = nil
           systemCapture = nil
           activeAttempt = nil
+          let storageCritical = recorderDetail?.storageLevel == "critical"
           errorMessage =
-            recorderDetail?.storageLevel == "critical"
+            storageCritical
             ? "Not enough free space to resume. The recording is still paused; free space and try again."
-            : "The recording could not resume and remains paused. \(error.localizedDescription)"
+            : "The recording could not resume and remains paused."
+          errorDetail = storageCritical ? nil : error.localizedDescription
           phase = .paused
           return
         }
@@ -458,7 +469,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
           } else { throw LiveMicrophoneRecordingError.invalidSourcePlan }
         } catch {
           await fail(
-            "System audio access or the selected source is unavailable. \(error.localizedDescription)",
+            "System audio access or the selected source is unavailable.",
+            detail: error.localizedDescription,
             code: "system-audio-unavailable",
             interruptionReason: .captureStartFailed
           )
@@ -489,7 +501,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
                 return
               }
               await self?.handleCaptureFailure(
-                String(describing: error),
+                "\(Self.displayName(for: audioSource)) stopped.",
+                detail: String(describing: error),
                 code: "system-audio-\(String(describing: error))",
                 source: audioSource,
                 interruptionReason: error == .permissionDenied ? .permissionRevoked : .captureFailed
@@ -526,7 +539,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
             // is no longer granted is reported as a withdrawn permission.
             let revoked = self?.permission.currentState != .authorized
             await self?.handleCaptureFailure(
-              String(describing: error),
+              "\(Self.displayName(for: .microphone)) stopped.",
+              detail: String(describing: error),
               code: "capture-\(String(describing: error))",
               source: .microphone,
               interruptionReason: revoked ? .permissionRevoked : .captureFailed
@@ -537,7 +551,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     } catch {
       guard activeAttempt == attempt else { return }
       await fail(
-        error.localizedDescription,
+        resuming ? "The recording could not resume." : "Recording could not start.",
+        detail: error.localizedDescription,
         code: Self.failureCode(for: error),
         interruptionReason: .captureStartFailed
       )
@@ -565,13 +580,20 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         phase = .saved
         startMixdown(preparation: preparation, sessionId: activeSessionId)
       }
-      catch { errorMessage = "The paused recording could not be finalized. Its source audio is preserved." }
+      catch {
+        errorMessage = "The paused recording could not be finalized. Its source audio is preserved."
+        errorDetail = error.localizedDescription
+      }
       return
     }
     if pausing {
       guard canPause, let activeSessionId else { return }
       do { _ = try preparation.recorderAction(sessionId: activeSessionId, action: .beginPause) }
-      catch { errorMessage = "The pause could not be saved."; return }
+      catch {
+        errorMessage = "The pause could not be saved."
+        errorDetail = error.localizedDescription
+        return
+      }
     }
     phase = pausing ? .pausing : .stopping
     if let activeSessionId { proofCheckpoint(.stop, activeSessionId) }
@@ -645,7 +667,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       if let sessionId { startMixdown(preparation: preparation, sessionId: sessionId) }
     } catch {
       await fail(
-        error.localizedDescription,
+        "The recording could not be finalized.",
+        detail: error.localizedDescription,
         code: "segment-seal",
         interruptionReason: .segmentSealFailed
       )
@@ -688,7 +711,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         evidence = try preparation.acceptFirstSample(receipt: receipt)
       } catch {
         await handleCaptureFailure(
-          error.localizedDescription,
+          "Recording could not start.",
+          detail: error.localizedDescription,
           code: "first-sample-evidence",
           interruptionReason: .firstSampleRejected
         )
@@ -700,7 +724,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       !evidence.recordingStarted
     else {
       await handleCaptureFailure(
-        LiveMicrophoneRecordingError.invalidFirstSample.localizedDescription,
+        "Recording could not start.",
+        detail: LiveMicrophoneRecordingError.invalidFirstSample.localizedDescription,
         code: "first-sample-evidence",
         interruptionReason: .firstSampleRejected
       )
@@ -714,7 +739,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       recording = try preparation.confirmRecording(sessionId: receipt.sessionId)
     } catch {
       await handleCaptureFailure(
-        error.localizedDescription,
+        "Recording could not start.",
+        detail: error.localizedDescription,
         code: "recording-authority",
         interruptionReason: .firstSampleRejected
       )
@@ -725,7 +751,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       Set(recording.activeSources) == spanSources
     else {
       await handleCaptureFailure(
-        LiveMicrophoneRecordingError.invalidRecordingAuthority.localizedDescription,
+        "Recording could not start.",
+        detail: LiveMicrophoneRecordingError.invalidRecordingAuthority.localizedDescription,
         code: "recording-authority",
         interruptionReason: .firstSampleRejected
       )
@@ -776,8 +803,11 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     }
   }
 
+  /// `message` is the plain-words explanation; `detail` is internal evidence
+  /// or error text that only a Details disclosure shows.
   private func handleCaptureFailure(
     _ message: String,
+    detail: String? = nil,
     code: String,
     source: NativeMediaSourceKind? = nil,
     interruptionReason: NativeSessionInterruptionReason
@@ -806,6 +836,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       } catch {
         await fail(
           "Storage availability could not be checked. Recording was stopped to preserve audio.",
+          detail: error.localizedDescription,
           code: "storage-observation-failed", interruptionReason: interruptionReason)
         return
       }
@@ -818,7 +849,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       if phase == .capturing, Set(requiredSources).subtracting(failedSources).count > 1 {
         let task = Task { @MainActor in
           await self.degradeCaptureAfterSourceFailure(
-            source: source, message: message, code: code,
+            source: source, message: message, detail: detail, code: code,
             reason: interruptionReason == .permissionRevoked ? .permissionRevoked : .captureFailed)
           self.sourceFailureTask = nil
         }
@@ -827,19 +858,20 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         return
       }
     }
-    await fail(message, code: code, interruptionReason: interruptionReason)
+    await fail(message, detail: detail, code: code, interruptionReason: interruptionReason)
   }
 
   private func degradeCaptureAfterSourceFailure(
     source: NativeMediaSourceKind,
     message: String,
+    detail: String?,
     code: String,
     reason: NativeSourceFailureReason
   ) async {
     let interruptionReason: NativeSessionInterruptionReason =
       reason == .permissionRevoked ? .permissionRevoked : .captureFailed
     guard let preparation, let activeSessionId, let writer = writers[source] else {
-      await fail(message, code: code, interruptionReason: interruptionReason)
+      await fail(message, detail: detail, code: code, interruptionReason: interruptionReason)
       return
     }
     var sourceWasSealed = false
@@ -895,7 +927,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       errorMessage =
         reason == .permissionRevoked
         ? "\(Self.displayName(for: source)) permission was withdrawn. Remaining audio is still recording."
-        : "\(Self.displayName(for: source)) stopped. Remaining audio is still recording. \(message)"
+        : "\(Self.displayName(for: source)) stopped. Remaining audio is still recording."
+      // The degraded notice carries its own main text; the caller's
+      // explanation of the source failure moves behind Details.
+      errorDetail = detail ?? message
       failureCode = code
       phase = .capturing
     } catch {
@@ -904,7 +939,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         ? "The failed source's audio was saved, but continued recording could not be confirmed."
         : "The failed source's audio could not be closed safely."
       await fail(
-        "\(failureContext) \(error.localizedDescription)",
+        failureContext,
+        detail: error.localizedDescription,
         code: code,
         interruptionReason: interruptionReason
       )
@@ -913,6 +949,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
 
   private func fail(
     _ message: String,
+    detail: String? = nil,
     code: String,
     stopCapture: Bool = true,
     interruptionReason: NativeSessionInterruptionReason? = nil
@@ -923,6 +960,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       _ = try? await systemCapture?.stop()
     }
     var operatorMessage = message
+    var operatorDetail = detail
     var interruptionConfirmed = interruptionReason == nil || activeSessionId == nil
     if let interruptionReason, let preparation, let activeSessionId {
       do {
@@ -937,12 +975,15 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         }
       } catch {
         operatorMessage += " Open Scribe could not confirm that the session was kept for review."
+        operatorDetail = [operatorDetail, error.localizedDescription].compactMap { $0 }
+          .joined(separator: " ")
       }
     }
     if interruptionConfirmed {
       resetActiveSession()
     }
     errorMessage = operatorMessage
+    errorDetail = operatorDetail
     failureCode = code
     phase = .failed
   }
@@ -1056,7 +1097,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       // A new scope is a new plan for the next span; only a retired microphone stays retired.
       failedSources = failedSources.intersection([.microphone])
       errorMessage = nil
-    } catch { errorMessage = "The source change could not be saved. The previous selection is kept." }
+    } catch {
+      errorMessage = "The source change could not be saved. The previous selection is kept."
+      errorDetail = error.localizedDescription
+    }
   }
 
   func addMarker(label: String = "") {
@@ -1064,7 +1108,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     do {
       recorderDetail = try preparation.recorderAction(sessionId: activeSessionId,
         action: .marker(hostTime: mach_absolute_time(), label: label))
-    } catch { errorMessage = "The marker could not be saved." }
+    } catch {
+      errorMessage = "The marker could not be saved."
+      errorDetail = error.localizedDescription
+    }
   }
 
   /// PRD 11.6: sleep is logged and stops capture through the sealed-pause
@@ -1146,6 +1193,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     } catch {
       await stop(origin: .storage)
       errorMessage = "Storage availability could not be checked. Recording was stopped to preserve audio."
+      errorDetail = error.localizedDescription
     }
   }
 
