@@ -72,6 +72,10 @@ final class RuntimeLibraryStore: ObservableObject {
   private var refreshTask: Task<Void, Never>?
   private var refreshGeneration: UInt64 = 0
   private var refreshQueued = false
+  /// Every snapshot read gets a sequence number when it starts.
+  private var readsStarted: UInt64 = 0
+  /// The newest read whose result was applied to the published state.
+  private(set) var appliedRead: UInt64 = 0
   private var loggedSnapshotSignature = ""
 
   init(
@@ -185,6 +189,16 @@ final class RuntimeLibraryStore: ObservableObject {
     startRefresh(generation: refreshGeneration)
   }
 
+  /// Requests a snapshot and returns the read number whose application
+  /// proves the published state was read after this call. A read already in
+  /// flight may predate a just-journaled event (a source failure, say), so a
+  /// caller that must observe that event waits for `appliedRead >= target`.
+  func requestFreshSnapshot() -> UInt64 {
+    let target = readsStarted &+ 1
+    refresh()
+    return target
+  }
+
   @discardableResult
   nonisolated func importManagedAudio(
     title: String,
@@ -273,6 +287,8 @@ final class RuntimeLibraryStore: ObservableObject {
     let readDuringRecovery = isLaunchRecoveryPending()
     let signpost = AppTelemetry.signposter.beginInterval("library_snapshot")
     let started = ContinuousClock.now
+    readsStarted &+= 1
+    let read = readsStarted
     refreshTask = Task { [weak self] in
       let result: Result<NativeRuntimeLibrarySnapshot, Error>
       do {
@@ -285,17 +301,21 @@ final class RuntimeLibraryStore: ObservableObject {
       DiagnosticTiming.note("library_snapshot", milliseconds: milliseconds)
       guard let self else { return }
       self.finishRefresh(
-        result, generation: generation, readDuringRecovery: readDuringRecovery)
+        result, generation: generation, read: read, readDuringRecovery: readDuringRecovery)
     }
   }
 
   private func finishRefresh(
     _ result: Result<NativeRuntimeLibrarySnapshot, Error>,
     generation: UInt64,
+    read: UInt64,
     readDuringRecovery: Bool
   ) {
     refreshTask = nil
     if generation == refreshGeneration {
+      if !result.isCancellation {
+        appliedRead = max(appliedRead, read)
+      }
       switch result {
       case .success(let native):
         let nextCurrent =
@@ -455,5 +475,12 @@ enum FixtureLaunchSelection {
     case "complete": return .complete
     default: return .idle
     }
+  }
+}
+
+extension Result where Failure == Error {
+  fileprivate var isCancellation: Bool {
+    if case .failure(let error) = self { return error is CancellationError }
+    return false
   }
 }

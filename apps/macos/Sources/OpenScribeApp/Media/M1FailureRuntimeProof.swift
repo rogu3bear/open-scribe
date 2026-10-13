@@ -304,13 +304,15 @@ final class M1FailureRuntimeProof {
     _ runtime: RuntimeLibraryStore, sessionId: String,
     lifecycle: String
   ) async throws -> RuntimeSessionPresentation {
-    runtime.refresh()
+    // Only a snapshot read after the injected event may describe it; one
+    // already in flight still shows the session before the event.
+    let fresh = runtime.requestFreshSnapshot()
     for _ in 0..<500 {
       let sessions = runtime.savedSessions + (runtime.currentSession.map { [$0] } ?? [])
       if let session = sessions.first(where: {
         $0.sessionId == sessionId && $0.lifecycle == lifecycle
       }),
-        !runtime.isSnapshotStale
+        !runtime.isSnapshotStale, runtime.appliedRead >= fresh
       {
         return session
       }
