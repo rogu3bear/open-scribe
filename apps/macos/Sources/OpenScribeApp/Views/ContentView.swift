@@ -281,20 +281,32 @@ struct ContentView: View {
     if !workspaceNotices.isEmpty {
       VStack(spacing: 0) {
         ForEach(workspaceNotices) { notice in
-          HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: notice.isFailure ? "exclamationmark.triangle" : "checkmark.circle")
-              .foregroundStyle(notice.isFailure ? Color.red : Color.secondary)
-            Text(notice.message)
-              .frame(maxWidth: .infinity, alignment: .leading)
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+              Image(systemName: notice.isFailure ? "exclamationmark.triangle" : "checkmark.circle")
+                .foregroundStyle(notice.isFailure ? Color.red : Color.secondary)
+              Text(notice.message)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(
+              "\(notice.isFailure ? "Problem" : "Status"): \(notice.message)"
+            )
+            // Internal evidence or error text stays out of the message and
+            // out of the combined VoiceOver element; it opens on request.
+            if let detail = notice.detail {
+              DisclosureGroup("Details") {
+                Text(detail)
+                  .foregroundStyle(.secondary)
+                  .textSelection(.enabled)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+            }
           }
           .font(.callout)
           .foregroundStyle(notice.isFailure ? Color.primary : Color.secondary)
           .padding(.horizontal, 16)
           .padding(.vertical, 8)
-          .accessibilityElement(children: .combine)
-          .accessibilityLabel(
-            "\(notice.isFailure ? "Problem" : "Status"): \(notice.message)"
-          )
         }
       }
       .background(.bar)
@@ -374,7 +386,8 @@ struct ContentView: View {
   private var workspaceNotices: [WorkspaceNotice] {
     var notices = [WorkspaceNotice]()
     if let message = liveRecording.errorMessage {
-      notices.append(.init(id: "recording", message: message, isFailure: true))
+      notices.append(
+        .init(id: "recording", message: message, isFailure: true, detail: liveRecording.errorDetail))
     }
     if let message = store.errorMessage {
       notices.append(.init(id: "library", message: message, isFailure: true))
@@ -445,6 +458,8 @@ private struct WorkspaceNotice: Identifiable {
   let id: String
   let message: String
   let isFailure: Bool
+  /// Internal detail shown only behind the collapsed Details disclosure.
+  var detail: String? = nil
 }
 
 @MainActor

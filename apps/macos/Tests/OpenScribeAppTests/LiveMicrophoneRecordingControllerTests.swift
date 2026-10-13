@@ -809,8 +809,10 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(controller.failureCode, "system-audio-writerFailed")
     XCTAssertEqual(
       controller.errorMessage,
-      "The failed source's audio was saved, but continued recording could not be confirmed. Rust did not confirm degraded source-failure evidence."
+      "The failed source's audio was saved, but continued recording could not be confirmed."
     )
+    XCTAssertEqual(
+      controller.errorDetail, "Rust did not confirm degraded source-failure evidence.")
     XCTAssertEqual(preparation.interruptionReasons, [.captureFailed])
     XCTAssertEqual(microphone.stopCount, 1)
     XCTAssertEqual(systemAudio.stopCount, 1)
@@ -1263,6 +1265,13 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
     XCTAssertEqual(controller.phase, .failed)
     XCTAssertEqual(preparation.interruptionReasons, [.captureStartFailed])
+    XCTAssertEqual(controller.errorMessage, "Recording could not start.")
+    XCTAssertEqual(
+      controller.errorDetail, CaptureFakeError.authorizationFailed.localizedDescription)
+
+    await controller.start()
+    XCTAssertEqual(controller.errorMessage, "Recording could not start.")
+    XCTAssertNotNil(controller.errorDetail, "a repeated failure keeps its own detail")
   }
 
   func testInterruptionWriteFailureRetainsPreparedSessionAndBlocksRestart() async {
