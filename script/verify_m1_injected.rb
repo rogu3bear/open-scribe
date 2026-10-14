@@ -85,6 +85,41 @@ def verify_media(root, session, segments, proof_root, synthetic: true)
   end
 end
 
+def storage_critical?(record)
+  record['event_kind'] == 'storage_observed' && record['payload'].is_a?(Hash) &&
+    record['payload']['level'] == 'critical' && record['payload']['reserve_bytes'].to_i.positive?
+end
+
+def storage_stop?(record)
+  record['event_kind'] == 'stop_requested' && record['payload'].is_a?(Hash) && record['payload']['origin'] == 'storage'
+end
+
+# Storage-exhaustion outcome, read from the journal captured before space was
+# freed (before_journal) and the reopened journal (final_journal).
+# Two outcomes pass:
+#   clean stop  - the app stops at its storage reserve before any media write
+#                 fails: a critical storage_observed (reserve_bytes > 0) is
+#                 durable strictly before stop_requested{origin: storage}.
+#   failed write - a real media write fails visibly and closed (write_failed).
+# The reserve release is NOT a journal record: it exists only in the in-memory
+# storage_trace (crates storage_reserve.rs:59) and is asserted by the Rust
+# tests, so it is deliberately not required here.
+# In both outcomes, any storage stop must be preceded by the critical record,
+# and nothing durable before the stop may be lost on reopen.
+def verify_storage_stop(before_journal, final_journal, write_failed)
+  demand(!before_journal.empty?, 'empty pre-free journal')
+  demand(final_journal.length >= before_journal.length &&
+    final_journal.first(before_journal.length) == before_journal,
+    'durable journal records lost or rewritten after the last durable record')
+  critical = before_journal.index { |record| storage_critical?(record) }
+  stop = before_journal.index { |record| storage_stop?(record) }
+  demand(stop.nil? || (critical && critical < stop), 'storage stop not preceded by durable critical storage_observed')
+  return :failed_write if write_failed
+
+  demand(critical && stop, 'clean storage stop lacks critical storage_observed and stop_requested{storage}')
+  :clean_stop
+end
+
 if $PROGRAM_NAME == __FILE__
   begin
     scenario, proof_root, media_root = ARGV
@@ -122,8 +157,7 @@ if $PROGRAM_NAME == __FILE__
       demand(report['scenario'] == scenario && !report.fetch('visible_message').empty?, 'event lacks native visible projection')
       demand(!report.fetch('fallback').empty?, 'no explicit fallback/stop')
       if exhausted
-        demand(report['result'] == 'EXHAUSTION_OBSERVED_REQUIRES_RECOVERY' && report['write_failed'],
-          'real media write did not fail on the dedicated full volume')
+        demand(report['result'] == 'EXHAUSTION_OBSERVED_REQUIRES_RECOVERY', 'exhaustion outcome not reported')
         demand(File.read(File.join(proof_root, 'volume-fill.log')).include?('ENOSPC_OBSERVED'), 'no real filesystem exhaustion')
         # Recovery by itself cannot qualify the failure event. The disk/source
         # failure must also have reached Rust's activity journal.
@@ -135,6 +169,7 @@ if $PROGRAM_NAME == __FILE__
           record['event_id'] == event['id'] && record['session_id'] == session &&
             record['event_kind'] == event['event_kind'] && record['payload'] == JSON.parse(event['payload_json']) } },
           'exhaustion event was not durably logged before freeing space')
+        verify_storage_stop(before_journal, journal, report['write_failed'] == true)
       else
         demand(report['result'] == 'INJECTED_CASE_GREEN', 'app did not pass')
         expected = case scenario

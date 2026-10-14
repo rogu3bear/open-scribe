@@ -10,6 +10,9 @@ source "$script_dir/candidate.sh"
 candidate_load "$2"
 candidate_require_checks
 shift 2
+# Storage-exhaustion image size (hdiutil -size), default 1 GiB.
+image_size="${OPEN_SCRIBE_M1_IMAGE_SIZE:-1024m}"
+[[ "$image_size" =~ ^[1-9][0-9]*[mg]$ ]] || candidate_fail "invalid OPEN_SCRIBE_M1_IMAGE_SIZE: $image_size"
 cases=(storage-warning storage-critical storage-exhaustion microphone-loss system-loss application-loss selected-app-exit sleep-wake kill-preparation kill-recording kill-stop kill-seal kill-processing)
 if [[ "$#" != 0 ]]; then
 	[[ "$#" == 2 && "$1" == --case ]] || candidate_fail 'expected --case CASE'
@@ -81,7 +84,7 @@ run_case() {
 	}
 	if [[ "$scenario" == storage-exhaustion ]]; then
 		mkdir "$proof_root/volume"
-		hdiutil create -size 1536m -fs APFS -type SPARSE -volname OpenScribeM1Proof \
+		hdiutil create -size "$image_size" -fs APFS -type SPARSE -volname OpenScribeM1Proof \
 			"$proof_root/pressure.sparseimage" >"$proof_root/volume.log" 2>&1
 		hdiutil attach -nobrowse -mountpoint "$proof_root/volume" "$proof_root/pressure.sparseimage" \
 			>>"$proof_root/volume.log" 2>&1

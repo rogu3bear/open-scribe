@@ -72,6 +72,40 @@ Dir.mktmpdir('open-scribe-m1-verifier.') do |root|
     demand(!status.success? && error.include?('M1_INJECTED_RED:'), "accepted #{name}")
     restore.call
   end
+  # Storage-exhaustion ordering: critical storage_observed must precede the
+  # storage stop; the reserve release lives only in the in-memory storage_trace
+  # (storage_reserve.rs:59) and is never required in the journal.
+  base = [prepared, { 'event_kind' => 'marker_added', 'payload' => {} }]
+  critical = { 'event_kind' => 'storage_observed', 'payload' => { 'level' => 'critical', 'reserve_bytes' => 536_870_912 } }
+  stop = { 'event_kind' => 'stop_requested', 'payload' => { 'origin' => 'storage' } }
+  sealed = { 'event_kind' => 'segment_sealed', 'payload' => {} }
+  clean = base + [critical, stop, sealed]
+  demand(verify_storage_stop(clean, clean, false) == :clean_stop, 'clean storage stop rejected')
+  demand(verify_storage_stop(base + [critical], base + [critical], true) == :failed_write, 'fail-closed media write rejected')
+  storage_red = [
+    ['stop before critical', base + [stop, critical], false],
+    ['missing critical', base + [stop], false],
+    ['missing stop', base + [critical], false],
+    ['zero reserve', base + [critical.merge('payload' => { 'level' => 'critical', 'reserve_bytes' => 0 }), stop], false],
+    ['warning not critical', base + [critical.merge('payload' => { 'level' => 'warning', 'reserve_bytes' => 1 }), stop], false],
+    ['failed write with unordered stop', base + [stop, critical], true],
+  ]
+  storage_red.each do |name, records, failed|
+    rejected = begin
+      verify_storage_stop(records, records, failed)
+      false
+    rescue RuntimeError
+      true
+    end
+    demand(rejected, "accepted storage #{name}")
+  end
+  lost = begin
+    verify_storage_stop(clean, clean.first(4), false)
+    false
+  rescue RuntimeError
+    true
+  end
+  demand(lost, 'accepted durable records lost after reopen')
   # The fill helper must refuse the host before opening a filler file.
   volume = File.join(root, 'volume')
   Dir.mkdir(volume)
