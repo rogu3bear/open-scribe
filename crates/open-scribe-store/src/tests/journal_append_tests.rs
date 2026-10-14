@@ -482,3 +482,26 @@ fn failed_in_place_slot_write_fails_closed_without_releasing_reserve_first() {
     assert_eq!(*store.storage_trace.borrow(), vec!["reserve_released"]);
     assert_eq!(fs::read(&path).unwrap(), before);
 }
+
+#[test]
+fn malformed_record_before_the_tail_is_still_rejected() {
+    let temp = TempDir::new().unwrap();
+    let mut store = open_store(&temp);
+    let session = store.prepare_session(request()).unwrap().session_id;
+    store
+        .append_session_journal(&session.0, "marker_added", None, json!({}))
+        .unwrap();
+    let path = store
+        .session_directory(&session.0)
+        .unwrap()
+        .join(JOURNAL_NAME);
+    let bytes = fs::read(&path).unwrap();
+    let first_newline = bytes.iter().position(|byte| *byte == b'\n').unwrap();
+    let mut broken = bytes[..first_newline / 2].to_vec();
+    broken.extend_from_slice(&bytes[first_newline..]);
+    fs::write(&path, broken).unwrap();
+    assert!(matches!(
+        validate_journal(&path, &session.0).unwrap(),
+        JournalValidation::Malformed
+    ));
+}

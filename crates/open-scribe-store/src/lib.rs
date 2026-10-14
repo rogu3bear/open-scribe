@@ -3387,12 +3387,20 @@ fn write_journal_record_in_place(
         ));
     }
     let allocated = existing.len();
+    // Bytes a torn earlier slot write left behind are overwritten too, so no
+    // stale fragment can follow the new record.
+    let mut dirty = existing.clone();
+    journal_slack::trim_fill(&mut dirty);
+    strip_torn_slot_tail(&mut existing);
     journal_slack::trim_fill(&mut existing);
     let mut line = serde_json::to_vec(record)?;
     if line.len() > MAX_JOURNAL_RECORD_BYTES {
         return Err(StoreError::JournalRecordTooLarge);
     }
     line.push(b'\n');
+    if line.len() < dirty.len() - existing.len() {
+        line.resize(dirty.len() - existing.len(), b'\n');
+    }
     if existing.len() + line.len() > allocated {
         return Ok(false);
     }
@@ -3405,6 +3413,29 @@ fn write_journal_record_in_place(
     file.write_all_at(&line, existing.len() as u64)?;
     file.sync_all()?;
     Ok(true)
+}
+
+/// Drops a torn last record inside the slot fill: a final line that does not
+/// parse as a record and is still followed by fill (at least two newlines, so
+/// it sat in the slot region). Never drops the only line, and never a line in
+/// the middle of the journal; those stay malformed. Returns whether it cut.
+fn strip_torn_slot_tail(journal: &mut Vec<u8>) -> bool {
+    let mut end = journal.len();
+    while end > 0 && journal[end - 1] == b'\n' {
+        end -= 1;
+    }
+    if end == 0 || journal.len() - end < 2 {
+        return false;
+    }
+    let Some(start) = journal[..end].iter().rposition(|byte| *byte == b'\n') else {
+        return false;
+    };
+    let start = start + 1;
+    if serde_json::from_slice::<JournalRecord>(&journal[start..end]).is_ok() {
+        return false;
+    }
+    journal.truncate(start);
+    true
 }
 
 fn atomic_replace_journal_with_record(
@@ -3440,7 +3471,8 @@ fn atomic_replace_journal_with_records(
         ));
     }
     // A journal committed through the slack carries newline fill; the
-    // replacement copies only its records.
+    // replacement copies only its records, never a torn slot fragment.
+    strip_torn_slot_tail(&mut existing);
     journal_slack::trim_fill(&mut existing);
     let mut replacement = existing;
     for record in records {
@@ -3721,10 +3753,13 @@ fn validate_journal(
     if metadata.file_type().is_symlink() || !metadata.is_file() {
         return Ok(JournalValidation::IntegrityMismatch);
     }
-    let bytes = fs::read(path)?;
+    let mut bytes = fs::read(path)?;
     if bytes.is_empty() || !bytes.ends_with(b"\n") {
         return Ok(JournalValidation::Truncated);
     }
+    // An in-place slot write cut short is a truncated tail, not corruption:
+    // the earlier records and the session's media stay recoverable.
+    strip_torn_slot_tail(&mut bytes);
 
     let mut records = Vec::new();
     let mut expected_sequence = 1_u64;

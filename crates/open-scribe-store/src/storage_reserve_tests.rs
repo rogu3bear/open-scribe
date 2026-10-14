@@ -180,3 +180,83 @@ fn m1_capture_reserves_real_blocks_and_releases_them_before_critical_journaling(
         .unwrap();
     assert!(fs::metadata(&reserve).unwrap().blocks() * 512 >= 16 * 1024 * 1024);
 }
+
+#[test]
+fn torn_slot_write_recovers_as_truncated_tail_at_every_cut() {
+    use std::os::unix::fs::FileExt;
+    for cut in [1_usize, 2, 17, 100, 0, usize::MAX] {
+        let temp = TempDir::new().unwrap();
+        let mut store = SessionStore::open(temp.path()).unwrap();
+        let (session, sources) = recording_pair(&mut store);
+        let session_directory = store.session_directory(&session.0).unwrap();
+        let path = session_directory.join(JOURNAL_NAME);
+        let original = torn_valid_records(&path, &session.0);
+        let media: Vec<_> = sources
+            .iter()
+            .map(|source| fs::read(&source.absolute_path).unwrap())
+            .collect();
+
+        // A slot write cut short: a prefix of the next record over the fill.
+        let record = next_journal_record(
+            &path,
+            &session.0,
+            "storage_observed",
+            None,
+            json!({"level": "critical"}),
+        )
+        .unwrap();
+        let line = serde_json::to_vec(&record).unwrap();
+        let cut = match cut {
+            0 => line.len() / 2,
+            usize::MAX => line.len() - 1,
+            cut => cut,
+        };
+        let mut bytes = fs::read(&path).unwrap();
+        let allocated = bytes.len();
+        journal_slack::trim_fill(&mut bytes);
+        let file = OpenOptions::new().write(true).open(&path).unwrap();
+        file.write_all_at(&line[..cut], bytes.len() as u64).unwrap();
+        file.sync_all().unwrap();
+        drop(file);
+        assert_eq!(fs::metadata(&path).unwrap().len() as usize, allocated);
+
+        // Validation keeps every earlier record; the torn one is dropped.
+        assert_eq!(torn_valid_records(&path, &session.0), original, "cut {cut}");
+        drop(store);
+        let mut store = SessionStore::open(temp.path()).unwrap();
+        assert_eq!(torn_valid_records(&path, &session.0), original, "cut {cut}");
+        for (source, bytes) in sources.iter().zip(&media) {
+            assert_eq!(&fs::read(&source.absolute_path).unwrap(), bytes);
+        }
+        assert!(store.recorder_detail(&session).is_ok());
+
+        // The next critical record overwrites the fragment in place, and an
+        // ordinary append after it keeps a clean chain.
+        let detail = store
+            .recorder_action(
+                session.clone(),
+                RecorderAction::ObserveStorage { available_bytes: 0 },
+            )
+            .unwrap();
+        assert_eq!(detail.storage_level, "critical");
+        store
+            .recorder_action(
+                session.clone(),
+                RecorderAction::RequestStop {
+                    host_time: 0,
+                    origin: "storage".to_owned(),
+                },
+            )
+            .unwrap();
+        let records = torn_valid_records(&path, &session.0);
+        assert_eq!(records.len(), original.len() + 2, "cut {cut}");
+        assert_eq!(records[original.len()].body.event_kind, "storage_observed");
+    }
+}
+
+fn torn_valid_records(path: &Path, session_id: &str) -> Vec<JournalRecord> {
+    match validate_journal(path, session_id).unwrap() {
+        JournalValidation::Valid(records) => records,
+        _ => panic!("a torn slot tail must not invalidate the journal"),
+    }
+}
