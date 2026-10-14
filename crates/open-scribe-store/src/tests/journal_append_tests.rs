@@ -72,11 +72,9 @@ fn valid_records(path: &Path, session_id: &str) -> Vec<JournalRecord> {
 
 fn no_replacement_residue(session_directory: &Path) -> bool {
     fs::read_dir(session_directory).unwrap().all(|entry| {
-        !entry
-            .unwrap()
-            .file_name()
-            .to_string_lossy()
-            .starts_with(".open-scribe-journal-")
+        let name = entry.unwrap().file_name();
+        let name = name.to_string_lossy();
+        name == journal_slack::NAME || !name.starts_with(".open-scribe-journal-")
     })
 }
 

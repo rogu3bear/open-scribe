@@ -333,7 +333,9 @@ fn assert_damage_is_isolated(
 fn truncated_journal_in_one_session_does_not_block_the_library() {
     assert_damage_is_isolated(
         |journal, _| {
-            let bytes = fs::read(journal).unwrap();
+            // Damage the records themselves, not the allocated slot fill.
+            let mut bytes = fs::read(journal).unwrap();
+            crate::journal_slack::trim_fill(&mut bytes);
             fs::write(journal, &bytes[..bytes.len() - 3]).unwrap();
         },
         RecoveryDisposition::TruncatedJournal,

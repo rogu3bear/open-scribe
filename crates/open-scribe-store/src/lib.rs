@@ -1808,7 +1808,7 @@ impl SessionStore {
     /// in place, before any emergency space is released. Only a journal with
     /// no slot room falls back to the ordinary replacement (and its slack).
     /// A failed slot write is returned, never skipped.
-    pub(super) fn append_critical_storage_journal(
+    pub(crate) fn append_critical_storage_journal(
         &self,
         session_id: &str,
         payload: Value,
@@ -3369,7 +3369,7 @@ fn write_journal_record_in_place(
     failure: Option<JournalReplacementFailurePoint>,
 ) -> Result<bool, StoreError> {
     use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
-    let file = OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
@@ -4506,6 +4506,7 @@ mod tests {
             let mut bytes = fs::read(&journal_path).unwrap();
             match disposition {
                 RecoveryDisposition::TruncatedJournal => {
+                    journal_slack::trim_fill(&mut bytes);
                     bytes.pop();
                 }
                 RecoveryDisposition::IntegrityMismatch => {
@@ -5061,6 +5062,7 @@ mod tests {
         let stale = session_directory.join(format!(".open-scribe-journal-{}.tmp", Uuid::now_v7()));
         fs::write(&stale, b"preserve for diagnosis").unwrap();
         let mut journal_bytes = fs::read(&journal_path).unwrap();
+        journal_slack::trim_fill(&mut journal_bytes);
         journal_bytes.pop();
         fs::write(&journal_path, journal_bytes).unwrap();
         drop(store);
