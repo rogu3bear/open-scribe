@@ -1191,9 +1191,13 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         errorMessage = "Recording stopped at the storage reserve. Existing audio is preserved."
       }
     } catch {
-      await stop(origin: .storage)
-      errorMessage = "Storage availability could not be checked. Recording was stopped to preserve audio."
-      errorDetail = error.localizedDescription
+      // Rust could not journal the critical storage record, even in place.
+      // Never a silent storage stop without that record: fail closed with a
+      // visible failed status and a durable interruption.
+      await fail(
+        "Storage ran out and Open Scribe could not record why. Recording was stopped to preserve audio.",
+        detail: error.localizedDescription,
+        code: "storage-observation-failed", interruptionReason: .captureFailed)
     }
   }
 

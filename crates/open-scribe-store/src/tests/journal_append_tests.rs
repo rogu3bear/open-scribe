@@ -1,4 +1,5 @@
 use super::*;
+use std::os::unix::fs::MetadataExt;
 
 #[test]
 fn enospc_append_preserves_complete_canonical_journal_without_replay() {
@@ -132,7 +133,14 @@ fn persistent_enospc_past_retry_commits_record_through_slack_before_reserve_rele
         .unwrap();
     let trimmed = fs::read(&path).unwrap();
     assert!(trimmed.len() < bytes.len());
-    assert!(!trimmed.windows(2).any(|pair| pair == b"\n\n"));
+    let mut records_only = trimmed.clone();
+    journal_slack::trim_fill(&mut records_only);
+    assert!(!records_only.windows(2).any(|pair| pair == b"\n\n"));
+    assert_eq!(
+        trimmed.len() - records_only.len(),
+        JOURNAL_SLOT_FILL_BYTES,
+        "the replacement keeps exactly one allocated in-place slot"
+    );
     assert_eq!(valid_records(&path, &session_id).last().unwrap(), &marker);
     drop(store);
     let _reopened = open_store(&temp);
@@ -215,7 +223,10 @@ fn critical_storage_at_persistent_enospc_is_journaled_then_reserve_released() {
         !reserve_path(&temp).exists(),
         "reserve freed after the commit"
     );
-    assert!(!session_directory.join(journal_slack::NAME).exists());
+    assert!(
+        session_directory.join(journal_slack::NAME).exists(),
+        "the in-place slot committed the record; the slack stays unspent"
+    );
     let records = valid_records(&path, &session.0);
     assert_eq!(records.last().unwrap().body.event_kind, "storage_observed");
     assert_ne!(
@@ -223,7 +234,7 @@ fn critical_storage_at_persistent_enospc_is_journaled_then_reserve_released() {
         "recording"
     );
 
-    // When even the slack cannot take the record, the append fails closed,
+    // When even the in-place slot cannot take the record, the append fails closed,
     // the journal stays complete, and sealing still gets the reserve blocks.
     let other = store.prepare_session(request()).unwrap().session_id;
     let other_path = store
@@ -233,7 +244,7 @@ fn critical_storage_at_persistent_enospc_is_journaled_then_reserve_released() {
     let before = fs::read(&other_path).unwrap();
     assert!(reserve_path(&temp).exists());
     store.injected_journal_failure.set(Some(
-        JournalReplacementFailurePoint::PersistentCreateThenSlackWriteNoSpace,
+        JournalReplacementFailurePoint::InPlaceSlotWriteNoSpace,
     ));
     let error = store
         .recorder_action(
@@ -374,4 +385,100 @@ fn critical_storage_after_cut_replacement_write_is_durable_before_reserve_releas
         .position(|(k, _)| k == "stop_requested")
         .unwrap();
     assert!(critical < stop);
+}
+
+#[test]
+fn critical_storage_commits_in_place_when_no_new_block_can_be_written() {
+    // Same entry point the app's checkStorage reaches through the uniffi
+    // recorder_action passthrough (uniffi recorder.rs -> core -> store).
+    let temp = TempDir::new().unwrap();
+    let mut store = open_store(&temp);
+    let session = store.prepare_session(request()).unwrap().session_id;
+    let session_directory = store.session_directory(&session.0).unwrap();
+    let path = session_directory.join(JOURNAL_NAME);
+    let allocated = fs::metadata(&path).unwrap().len();
+    let inode = fs::metadata(&path).unwrap().ino();
+    assert!(reserve_path(&temp).exists());
+    store.storage_trace.borrow_mut().clear();
+    store
+        .injected_journal_failure
+        .set(Some(JournalReplacementFailurePoint::NewBlocksNoSpace));
+    let detail = store
+        .recorder_action(
+            session.clone(),
+            RecorderAction::ObserveStorage { available_bytes: 0 },
+        )
+        .expect("the allocated slot takes the critical record at ENOSPC");
+    assert_eq!(detail.storage_level, "critical");
+    assert_eq!(
+        *store.storage_trace.borrow(),
+        vec!["critical_storage_journaled", "reserve_released"],
+        "the record is durable before the reserve is released"
+    );
+    let after = fs::metadata(&path).unwrap();
+    assert_eq!(after.len(), allocated, "no byte past the allocated journal");
+    assert_eq!(after.ino(), inode, "written in place, never renamed");
+    assert!(no_replacement_residue(&session_directory));
+    assert!(!reserve_path(&temp).exists());
+
+    store
+        .recorder_action(
+            session.clone(),
+            RecorderAction::RequestStop {
+                host_time: 0,
+                origin: "storage".to_owned(),
+            },
+        )
+        .unwrap();
+    let kinds: Vec<_> = valid_records(&path, &session.0)
+        .into_iter()
+        .map(|r| (r.body.event_kind, r.body.payload["level"].clone()))
+        .collect();
+    let critical = kinds
+        .iter()
+        .position(|(k, l)| k == "storage_observed" && l == "critical")
+        .expect("critical storage_observed is in the canonical journal");
+    let stop = kinds
+        .iter()
+        .position(|(k, _)| k == "stop_requested")
+        .unwrap();
+    assert!(critical < stop);
+
+    // Recovery reads the same canonical journal, slot fill included.
+    drop(store);
+    let reopened = open_store(&temp);
+    assert!(
+        valid_records(&path, &session.0)
+            .iter()
+            .any(|r| r.body.event_kind == "storage_observed"
+                && r.body.payload["level"] == "critical")
+    );
+    drop(reopened);
+}
+
+#[test]
+fn failed_in_place_slot_write_fails_closed_without_releasing_reserve_first() {
+    let temp = TempDir::new().unwrap();
+    let mut store = open_store(&temp);
+    let session = store.prepare_session(request()).unwrap().session_id;
+    let path = store
+        .session_directory(&session.0)
+        .unwrap()
+        .join(JOURNAL_NAME);
+    let before = fs::read(&path).unwrap();
+    store.storage_trace.borrow_mut().clear();
+    store.injected_journal_failure.set(Some(
+        JournalReplacementFailurePoint::InPlaceSlotWriteNoSpace,
+    ));
+    let error = store
+        .recorder_action(
+            session.clone(),
+            RecorderAction::ObserveStorage { available_bytes: 0 },
+        )
+        .unwrap_err();
+    assert!(matches!(error, StoreError::Io(error) if error.raw_os_error() == Some(28)));
+    // The error is returned (the app shows a failed status); the reserve is
+    // freed only after the definitive failure, for sealing, never before it.
+    assert_eq!(*store.storage_trace.borrow(), vec!["reserve_released"]);
+    assert_eq!(fs::read(&path).unwrap(), before);
 }

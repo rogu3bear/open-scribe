@@ -24,17 +24,30 @@ fn m1_real_full_volume_can_release_reserve_and_journal_critical_storage() {
         .create_new(true)
         .open(&filler_path)
         .unwrap();
+    // Like script/m1_fill_volume.rb: a refused 1 MiB write can leave most of
+    // a MiB free, so step down to the 4 KiB APFS block until truly full.
     let block = [0x5a; 1024 * 1024];
+    let mut written: u64 = 0;
     let mut exhausted = false;
-    for _ in 0..2048 {
-        if let Err(error) = filler.write_all(&block) {
-            assert_eq!(error.raw_os_error(), Some(28));
-            exhausted = true;
-            break;
+    for size in [1024 * 1024, 64 * 1024, 4096] {
+        exhausted = false;
+        while written < 2 * 1024 * 1024 * 1024 {
+            match filler.write(&block[..size]) {
+                Ok(0) => break,
+                Ok(count) => written += count as u64,
+                Err(error) => {
+                    assert_eq!(error.raw_os_error(), Some(28));
+                    exhausted = true;
+                    break;
+                }
+            }
         }
     }
     drop(filler);
-    assert!(exhausted, "dedicated volume must reach ENOSPC within 2 GiB");
+    assert!(
+        exhausted,
+        "dedicated volume must reach 4 KiB ENOSPC within 2 GiB"
+    );
     let mut media = OpenOptions::new()
         .append(true)
         .open(&sources[0].absolute_path)
@@ -49,10 +62,19 @@ fn m1_real_full_volume_can_release_reserve_and_journal_critical_storage() {
     }
     assert!(media_exhausted, "real source write must fail");
     drop(media);
+    // The app's checkStorage reaches exactly this call through the uniffi
+    // recorder_action passthrough.
+    store.storage_trace.borrow_mut().clear();
     let result = store.recorder_action(
-        session,
+        session.clone(),
         RecorderAction::ObserveStorage { available_bytes: 0 },
     );
+    if result.is_ok() {
+        assert_eq!(
+            *store.storage_trace.borrow(),
+            vec!["critical_storage_journaled", "reserve_released"]
+        );
+    }
     if let Err(error) = &result {
         eprintln!("critical observation: {error:?}");
         eprintln!(

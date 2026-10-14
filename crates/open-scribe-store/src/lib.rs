@@ -432,7 +432,20 @@ enum JournalReplacementFailurePoint {
     /// in-place slack write is cut short too.
     #[cfg(test)]
     PartialWriteThenSlackWriteNoSpace,
+    /// Every write that needs a new block fails with ENOSPC: no replacement
+    /// can be created and the slack commit is cut short. Only the in-place
+    /// slot inside the canonical journal's allocated fill can still commit.
+    #[cfg(test)]
+    NewBlocksNoSpace,
+    /// The in-place slot write itself fails with ENOSPC.
+    #[cfg(test)]
+    InPlaceSlotWriteNoSpace,
 }
+
+/// Newline fill kept after the last record of every canonical journal. It is
+/// real, already-allocated space: a critical storage record is written over it
+/// in place at ENOSPC, needing no new blocks, no new inode and no rename.
+const JOURNAL_SLOT_FILL_BYTES: usize = 64 * 1024;
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -591,6 +604,10 @@ pub struct SessionStore {
     /// Consumed by the next journal append made through a public action.
     #[cfg(test)]
     injected_journal_failure: std::cell::Cell<Option<JournalReplacementFailurePoint>>,
+    /// Ordered durable storage steps, so tests can prove the critical record
+    /// committed before the emergency reserve was released.
+    #[cfg(test)]
+    storage_trace: std::cell::RefCell<Vec<&'static str>>,
 }
 
 impl SessionStore {
@@ -623,6 +640,8 @@ impl SessionStore {
             media_validation_hook: std::cell::RefCell::default(),
             #[cfg(test)]
             injected_journal_failure: std::cell::Cell::default(),
+            #[cfg(test)]
+            storage_trace: std::cell::RefCell::default(),
         })
     }
 
@@ -1785,6 +1804,38 @@ impl SessionStore {
         self.append_session_journal_inner(session_id, event_kind, relative_path, payload, failure)
     }
 
+    /// Appends a critical storage record into the journal's allocated slot,
+    /// in place, before any emergency space is released. Only a journal with
+    /// no slot room falls back to the ordinary replacement (and its slack).
+    /// A failed slot write is returned, never skipped.
+    pub(super) fn append_critical_storage_journal(
+        &self,
+        session_id: &str,
+        payload: Value,
+    ) -> Result<JournalRecord, StoreError> {
+        #[cfg(test)]
+        let failure = self.injected_journal_failure.take();
+        #[cfg(not(test))]
+        let failure = None;
+        let session_directory = self.session_directory(session_id)?;
+        let journal_path = session_directory.join(JOURNAL_NAME);
+        let record =
+            next_journal_record(&journal_path, session_id, "storage_observed", None, payload)?;
+        if !write_journal_record_in_place(&journal_path, &record, failure)? {
+            atomic_replace_journal_with_record(
+                &journal_path,
+                &session_directory,
+                &record,
+                failure,
+            )?;
+        }
+        #[cfg(test)]
+        self.storage_trace
+            .borrow_mut()
+            .push("critical_storage_journaled");
+        Ok(record)
+    }
+
     fn append_session_journal_inner(
         &self,
         session_id: &str,
@@ -1795,35 +1846,13 @@ impl SessionStore {
     ) -> Result<JournalRecord, StoreError> {
         let session_directory = self.session_directory(session_id)?;
         let journal_path = session_directory.join(JOURNAL_NAME);
-        let records = match validate_journal(&journal_path, session_id)? {
-            JournalValidation::Valid(records) if !records.is_empty() => records,
-            _ => {
-                return Err(StoreError::IntegrityMismatch(
-                    "session journal is not a valid append target",
-                ));
-            }
-        };
-        let previous = records.last().expect("validated non-empty journal");
-        let body = JournalBody {
-            version: JOURNAL_VERSION,
-            sequence: previous.body.sequence + 1,
-            event_id: Uuid::now_v7().to_string(),
-            session_id: session_id.to_owned(),
-            event_kind: event_kind.to_owned(),
-            session_nanoseconds: payload
-                .get("session_nanoseconds")
-                .or_else(|| payload.get("first_sample_session_nanoseconds"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0),
-            wall_time_milliseconds: wall_time_milliseconds(),
-            relative_path: relative_path.map(str::to_owned),
+        let record = next_journal_record(
+            &journal_path,
+            session_id,
+            event_kind,
+            relative_path,
             payload,
-            prior_digest: Some(previous.record_digest.clone()),
-        };
-        let record = JournalRecord {
-            record_digest: digest_json(&body)?,
-            body,
-        };
+        )?;
         // Never extend the canonical inode: a short write or crash must leave
         // a complete old/new journal, and errors after rename must not replay.
         atomic_replace_journal_with_record(&journal_path, &session_directory, &record, failure)?;
@@ -3289,6 +3318,95 @@ fn append_journal_record(file: &mut impl Write, record: &JournalRecord) -> Resul
     Ok(())
 }
 
+/// The next chained record for a validated, non-empty canonical journal.
+fn next_journal_record(
+    journal_path: &Path,
+    session_id: &str,
+    event_kind: &str,
+    relative_path: Option<&str>,
+    payload: Value,
+) -> Result<JournalRecord, StoreError> {
+    let records = match validate_journal(journal_path, session_id)? {
+        JournalValidation::Valid(records) if !records.is_empty() => records,
+        _ => {
+            return Err(StoreError::IntegrityMismatch(
+                "session journal is not a valid append target",
+            ));
+        }
+    };
+    let previous = records.last().expect("validated non-empty journal");
+    let body = JournalBody {
+        version: JOURNAL_VERSION,
+        sequence: previous.body.sequence + 1,
+        event_id: Uuid::now_v7().to_string(),
+        session_id: session_id.to_owned(),
+        event_kind: event_kind.to_owned(),
+        session_nanoseconds: payload
+            .get("session_nanoseconds")
+            .or_else(|| payload.get("first_sample_session_nanoseconds"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
+        wall_time_milliseconds: wall_time_milliseconds(),
+        relative_path: relative_path.map(str::to_owned),
+        payload,
+        prior_digest: Some(previous.record_digest.clone()),
+    };
+    Ok(JournalRecord {
+        record_digest: digest_json(&body)?,
+        body,
+    })
+}
+
+/// Commits `record` over the canonical journal's newline fill, in place.
+/// Returns `Ok(false)` without writing when the journal has no room in its
+/// fill (a journal written before slots existed); the caller then uses the
+/// ordinary replacement. The write lands only in blocks the file already
+/// owns, never past its length, so it needs no new allocation at ENOSPC. Any
+/// error is returned as is: the caller fails closed and never skips the record.
+fn write_journal_record_in_place(
+    journal_path: &Path,
+    record: &JournalRecord,
+    failure: Option<JournalReplacementFailurePoint>,
+) -> Result<bool, StoreError> {
+    use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(journal_path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(StoreError::IntegrityMismatch(
+            "session journal is not an owned in-place append target",
+        ));
+    }
+    let mut existing = fs::read(journal_path)?;
+    if existing.len() as u64 != metadata.len() || !existing.ends_with(b"\n") {
+        return Err(StoreError::IntegrityMismatch(
+            "session journal is not a complete append target",
+        ));
+    }
+    let allocated = existing.len();
+    journal_slack::trim_fill(&mut existing);
+    let mut line = serde_json::to_vec(record)?;
+    if line.len() > MAX_JOURNAL_RECORD_BYTES {
+        return Err(StoreError::JournalRecordTooLarge);
+    }
+    line.push(b'\n');
+    if existing.len() + line.len() > allocated {
+        return Ok(false);
+    }
+    #[cfg(test)]
+    if failure == Some(JournalReplacementFailurePoint::InPlaceSlotWriteNoSpace) {
+        return Err(std::io::Error::from_raw_os_error(28).into());
+    }
+    #[cfg(not(test))]
+    let _ = failure;
+    file.write_all_at(&line, existing.len() as u64)?;
+    file.sync_all()?;
+    Ok(true)
+}
+
 fn atomic_replace_journal_with_record(
     journal_path: &Path,
     session_directory: &Path,
@@ -3328,6 +3446,8 @@ fn atomic_replace_journal_with_records(
     for record in records {
         append_journal_record(&mut replacement, record)?;
     }
+    // Keep allocated fill after the records for one in-place critical slot.
+    replacement.resize(replacement.len() + JOURNAL_SLOT_FILL_BYTES, b'\n');
     let temporary_name = format!(".open-scribe-journal-{}.tmp", Uuid::now_v7());
     let _live = journal_replacement::LiveReplacement::begin(temporary_name.clone());
     let temporary_path = session_directory.join(&temporary_name);
@@ -3335,7 +3455,8 @@ fn atomic_replace_journal_with_records(
         #[cfg(test)]
         Some(
             JournalReplacementFailurePoint::PersistentCreateNoSpace
-            | JournalReplacementFailurePoint::PersistentCreateThenSlackWriteNoSpace,
+            | JournalReplacementFailurePoint::PersistentCreateThenSlackWriteNoSpace
+            | JournalReplacementFailurePoint::NewBlocksNoSpace,
         ) => Err(std::io::Error::from_raw_os_error(28)),
         _ => journal_replacement::create_temporary(&temporary_path),
     };
@@ -3347,8 +3468,13 @@ fn atomic_replace_journal_with_records(
             // without allocating; without usable slack the error stands and
             // the canonical journal is still complete.
             #[cfg(test)]
-            let fail_write = failure
-                == Some(JournalReplacementFailurePoint::PersistentCreateThenSlackWriteNoSpace);
+            let fail_write = matches!(
+                failure,
+                Some(
+                    JournalReplacementFailurePoint::PersistentCreateThenSlackWriteNoSpace
+                        | JournalReplacementFailurePoint::NewBlocksNoSpace
+                )
+            );
             #[cfg(not(test))]
             let fail_write = false;
             return journal_slack::commit_journal(

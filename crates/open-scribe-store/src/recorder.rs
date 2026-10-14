@@ -319,7 +319,11 @@ impl SessionStore {
                 )
             }
         };
-        let appended = self.append_session_journal(&session.0, kind, None, payload);
+        let appended = if release_reserve_after_journal {
+            self.append_critical_storage_journal(&session.0, payload)
+        } else {
+            self.append_session_journal(&session.0, kind, None, payload)
+        };
         if release_reserve_after_journal {
             // Sealing and recovery need the blocks whether or not the record
             // committed; a failed append already left a complete journal.
@@ -370,10 +374,10 @@ impl SessionStore {
             "preflight_bytes": preflight_bytes,
             "session_nanoseconds": captured_nanoseconds,
         });
-        let appended = self.append_session_journal(&session.0, "storage_observed", None, payload);
-        // Free emergency blocks only after the record's rename and directory
-        // sync, or after the append failed with a complete journal; sealing
-        // needs them either way.
+        // The record is written in place into the journal's allocated slot
+        // and synced first. Emergency blocks are freed only after that, or
+        // after a definitive failure the caller must surface as failed.
+        let appended = self.append_critical_storage_journal(&session.0, payload);
         self.release_storage_reserve()?;
         let record = appended?;
         self.project_recorder_event(&session.0, &record, true)?;

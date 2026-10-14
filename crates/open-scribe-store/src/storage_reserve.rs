@@ -55,6 +55,8 @@ impl SessionStore {
             fd_fs::unlinkat(&root, NAME, fd_fs::AtFlags::empty()).map_err(std::io::Error::from)?;
             drop(file);
             fd_fs::fsync(&root).map_err(std::io::Error::from)?;
+            #[cfg(test)]
+            self.storage_trace.borrow_mut().push("reserve_released");
         }
         Ok(())
     }

@@ -156,6 +156,9 @@ impl SessionStore {
             .open(&journal_path)?;
         let record = new_journal_record(&session_id, now)?;
         append_journal_record(&mut journal, &record)?;
+        // Allocated newline fill: the in-place slot a critical storage record
+        // commits into while the volume is full.
+        std::io::Write::write_all(&mut journal, &[b'\n'; super::JOURNAL_SLOT_FILL_BYTES])?;
         journal.sync_all()?;
         sync_directory(&session_directory)?;
         interrupt_if(failure, FailurePoint::JournalSync)?;

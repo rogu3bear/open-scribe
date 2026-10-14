@@ -99,7 +99,7 @@ if $PROGRAM_NAME == __FILE__
     sessions = query(database, 'SELECT id, lifecycle FROM sessions;')
     demand(sessions.length == 1 && sessions[0]['id'] == session, 'unexpected session set')
     events = query(database, "SELECT id, sequence, event_kind, payload_json FROM session_events WHERE session_id = '#{session}' ORDER BY sequence;")
-    journal = File.readlines(File.join(media_root, 'Sessions', session, 'recovery.jsonl')).map { |line| JSON.parse(line) }
+    journal = File.readlines(File.join(media_root, 'Sessions', session, 'recovery.jsonl')).reject { |line| line.strip.empty? }.map { |line| JSON.parse(line) }
     demand(!journal.empty?, 'empty activity journal')
     verify_activity(events, journal, session, sessions[0]['lifecycle'])
     kinds = events.map { |event| event['event_kind'] }
@@ -130,7 +130,7 @@ if $PROGRAM_NAME == __FILE__
         before_events = read_json(File.join(proof_root, 'events-before-recovery.json'))
         failures = before_events.select { |event| ['source_failed', 'session_interrupted'].include?(event['event_kind']) ||
           (event['event_kind'] == 'storage_observed' && JSON.parse(event['payload_json'])['level'] == 'critical') }
-        before_journal = File.readlines(File.join(proof_root, 'journal-before-free.jsonl')).map { |line| JSON.parse(line) }
+        before_journal = File.readlines(File.join(proof_root, 'journal-before-free.jsonl')).reject { |line| line.strip.empty? }.map { |line| JSON.parse(line) }
         demand(!failures.empty? && failures.all? { |event| before_journal.any? { |record|
           record['event_id'] == event['id'] && record['session_id'] == session &&
             record['event_kind'] == event['event_kind'] && record['payload'] == JSON.parse(event['payload_json']) } },
