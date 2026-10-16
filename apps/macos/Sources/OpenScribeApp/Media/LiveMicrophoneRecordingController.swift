@@ -294,11 +294,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   var statusText: String {
     switch phase {
     case .idle: readinessText
-    case .requestingPermission: "Requesting microphone access…"
-    case .preparing: "Preparing to record…"
-    case .starting:
-      Self.startingText(
-        recordedAudio: captureSelection.recordedAudio, resumingAfterSourceLoss: !failedSources.isEmpty)
+    case .requestingPermission, .preparing, .starting:
+      Self.preConversationText(
+        phase, recordedAudio: captureSelection.recordedAudio,
+        resumingAfterSourceLoss: !failedSources.isEmpty) ?? readinessText
     case .capturing:
       if !failedSources.isEmpty {
         "Recording continues with remaining audio"
@@ -317,8 +316,26 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
 
   /// The one "Starting …" wording, read by the menu bar, compact view and
   /// the main window's empty state.
-  static func startingText(recordedAudio: String, resumingAfterSourceLoss: Bool) -> String {
+  nonisolated static func startingText(recordedAudio: String, resumingAfterSourceLoss: Bool) -> String {
     resumingAfterSourceLoss ? "Starting the remaining audio…" : "Starting \(recordedAudio)…"
+  }
+
+  /// The phases between Record and the conversation existing, each with its
+  /// one status line; every other phase returns nil.
+  nonisolated static let preConversationPhases: [LiveMicrophoneRecordingPhase] = [
+    .requestingPermission, .preparing, .starting,
+  ]
+
+  nonisolated static func preConversationText(
+    _ phase: LiveMicrophoneRecordingPhase, recordedAudio: String, resumingAfterSourceLoss: Bool
+  ) -> String? {
+    switch phase {
+    case .requestingPermission: "Requesting microphone access…"
+    case .preparing: "Preparing to record…"
+    case .starting:
+      startingText(recordedAudio: recordedAudio, resumingAfterSourceLoss: resumingAfterSourceLoss)
+    default: nil
+    }
   }
 
   func start(resuming: Bool = false) async {

@@ -133,27 +133,44 @@ final class CaptureFirstFrameTests: XCTestCase {
       "recovered")
   }
 
-  /// Critique R11a: during Starting with no conversation yet, the empty main
-  /// window carries the recorder's exact "Starting …" line, never blank.
-  func testR11aEmptyWindowIsLabeledStartingBeforeTheConversationExists() {
-    let starting = LiveMicrophoneRecordingController.startingText(
-      recordedAudio: RecorderCaptureSelection.system.recordedAudio, resumingAfterSourceLoss: false)
-    XCTAssertTrue(starting.hasPrefix("Starting "))
-    XCTAssertTrue(starting.hasSuffix("…"))
-    XCTAssertEqual(
-      MainWorkspaceActions.emptyStateStartingText(
-        liveIsStarting: true, liveStatusText: starting, currentSessionId: nil),
-      starting)
-    // Stop is hidden exactly while this label is shown, and returns with the conversation.
-    XCTAssertFalse(
-      MainWorkspaceActions.showsStopAndSave(
-        liveCanStop: true, liveIsStarting: true, currentSessionId: nil))
-    XCTAssertNil(
-      MainWorkspaceActions.emptyStateStartingText(
-        liveIsStarting: true, liveStatusText: starting, currentSessionId: "s"))
-    XCTAssertNil(
-      MainWorkspaceActions.emptyStateStartingText(
-        liveIsStarting: false, liveStatusText: "Ready", currentSessionId: nil))
+  /// Critique R11a/R11b: every phase between Record and the conversation
+  /// existing labels the empty main window with that phase's exact status
+  /// line, and Stop stays hidden. Idle keeps the plain empty state.
+  func testR11bEveryPreConversationPhaseLabelsTheEmptyWindow() {
+    let audio = RecorderCaptureSelection.system.recordedAudio
+    let expected: [LiveMicrophoneRecordingPhase: String] = [
+      .requestingPermission: "Requesting microphone access…",
+      .preparing: "Preparing to record…",
+      .starting: LiveMicrophoneRecordingController.startingText(
+        recordedAudio: audio, resumingAfterSourceLoss: false),
+    ]
+    XCTAssertEqual(Set(LiveMicrophoneRecordingController.preConversationPhases), Set(expected.keys))
+    for phase in LiveMicrophoneRecordingController.preConversationPhases {
+      let text = LiveMicrophoneRecordingController.preConversationText(
+        phase, recordedAudio: audio, resumingAfterSourceLoss: false)
+      XCTAssertEqual(text, expected[phase], "\(phase)")
+      let label = MainWorkspaceActions.emptyStateStatusText(
+        livePhase: phase, liveStatusText: text ?? "", currentSessionId: nil)
+      XCTAssertEqual(label, expected[phase], "\(phase)")
+      XCTAssertFalse(label?.isEmpty ?? true, "\(phase) is blank")
+      XCTAssertFalse(
+        MainWorkspaceActions.showsStopAndSave(
+          liveCanStop: phase == .starting, liveIsStarting: phase == .starting,
+          currentSessionId: nil),
+        "Stop shown in \(phase)")
+      XCTAssertNil(
+        MainWorkspaceActions.emptyStateStatusText(
+          livePhase: phase, liveStatusText: text ?? "", currentSessionId: "s"))
+    }
+    XCTAssertTrue(
+      LiveMicrophoneRecordingController.startingText(
+        recordedAudio: audio, resumingAfterSourceLoss: false).hasPrefix("Starting "))
+    for phase in [LiveMicrophoneRecordingPhase.idle, .saved, .failed] {
+      XCTAssertNil(
+        MainWorkspaceActions.emptyStateStatusText(
+          livePhase: phase, liveStatusText: "Ready to record", currentSessionId: nil),
+        "\(phase) must keep the plain empty state")
+    }
   }
 
   /// Critique R12a: "Recovered and ready" drops the sidebar's attention marker,

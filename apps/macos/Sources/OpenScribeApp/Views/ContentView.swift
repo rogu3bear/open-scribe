@@ -269,8 +269,8 @@ struct ContentView: View {
           onRecord: startRecording,
           onImport: importedMediaAuthority.chooseAndImport,
           onOpenPackage: openPackageAction,
-          startingText: MainWorkspaceActions.emptyStateStartingText(
-            liveIsStarting: liveRecording.phase == .starting,
+          startingText: MainWorkspaceActions.emptyStateStatusText(
+            livePhase: liveRecording.phase,
             liveStatusText: liveRecording.statusText,
             currentSessionId: store.currentSession?.sessionId
           )
@@ -593,12 +593,14 @@ enum MainWorkspaceActions {
     liveCanStop && (!liveIsStarting || currentSessionId != nil)
   }
 
-  /// While Stop waits for the conversation, the empty window carries the
-  /// recorder's own "Starting …" line so it is never unlabeled.
-  static func emptyStateStartingText(
-    liveIsStarting: Bool, liveStatusText: String, currentSessionId: String?
+  /// From Record until the conversation exists, the empty window carries the
+  /// recorder's own status line for each phase, so it is never unlabeled.
+  /// Idle keeps the plain empty state.
+  static func emptyStateStatusText(
+    livePhase: LiveMicrophoneRecordingPhase, liveStatusText: String, currentSessionId: String?
   ) -> String? {
-    liveIsStarting && currentSessionId == nil ? liveStatusText : nil
+    LiveMicrophoneRecordingController.preConversationPhases.contains(livePhase)
+      && currentSessionId == nil ? liveStatusText : nil
   }
 }
 
