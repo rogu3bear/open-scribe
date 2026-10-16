@@ -69,7 +69,11 @@ struct MenuBarContent: View {
       .disabled(!recordActionEnabled)
       .keyboardShortcut("r", modifiers: [.command, .shift])
     }
-    if liveRecording.canStop {
+    if MainWorkspaceActions.showsStopAndSave(
+      liveCanStop: liveRecording.canStop,
+      liveIsStarting: liveRecording.phase == .starting,
+      currentSessionId: store.currentSession?.sessionId
+    ) {
       Button("Stop and Save") {
         Task {
           await liveRecording.stop(origin: .user)

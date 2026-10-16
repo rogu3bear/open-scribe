@@ -53,6 +53,11 @@ final class RuntimeLibraryStore: ObservableObject {
   typealias PackageImportProvider = @Sendable (String) throws -> NativePackageImportReceipt
 
   @Published private(set) var currentSession: RuntimeSessionPresentation?
+  /// The last snapshot as read, before the recorder's live facts are applied.
+  private var snapshotCurrentSession: RuntimeSessionPresentation?
+  /// The session whose source failure the recorder has journaled. Applied in
+  /// the same main-actor turn as the recorder's notice.
+  private var liveSourceLossSessionId: String?
   @Published private(set) var savedSessions: [RuntimeSessionPresentation] = []
   @Published private(set) var isSnapshotStale = false
   @Published private(set) var errorMessage: String?
@@ -178,6 +183,15 @@ final class RuntimeLibraryStore: ObservableObject {
   deinit {
     pollingTask?.cancel()
     refreshTask?.cancel()
+  }
+
+  /// Called by the recorder right after Rust journals a source failure, in
+  /// the same turn that publishes the notice.
+  func noteLiveSourceLoss(sessionId: String?) {
+    guard liveSourceLossSessionId != sessionId else { return }
+    liveSourceLossSessionId = sessionId
+    let next = snapshotCurrentSession?.reconciled(liveSourceLossSessionId: sessionId)
+    if currentSession != next { currentSession = next }
   }
 
   func refresh() {
@@ -318,9 +332,13 @@ final class RuntimeLibraryStore: ObservableObject {
       }
       switch result {
       case .success(let native):
-        let nextCurrent =
+        let snapshotCurrent =
           readDuringRecovery || isLaunchRecoveryPending()
           ? nil : native.currentSession.map(RuntimeSessionPresentation.init(native:))
+        if snapshotCurrent?.sessionId != liveSourceLossSessionId { liveSourceLossSessionId = nil }
+        snapshotCurrentSession = snapshotCurrent
+        let nextCurrent = snapshotCurrent?.reconciled(
+          liveSourceLossSessionId: liveSourceLossSessionId)
         let nextSaved = native.savedSessions.map(RuntimeSessionPresentation.init(native:))
         let announcements = captureAnnouncements.update(current: nextCurrent, saved: nextSaved)
         // Identical snapshots must not invalidate SwiftUI. The one-second poll
@@ -341,6 +359,7 @@ final class RuntimeLibraryStore: ObservableObject {
         break
       case .failure:
         let alreadyFailed = isSnapshotStale && errorMessage != nil
+        snapshotCurrentSession = nil
         currentSession = nil
         isSnapshotStale = true
         errorMessage =

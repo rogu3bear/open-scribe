@@ -212,6 +212,9 @@ struct OpenScribeApp: App {
       ?? LiveMicrophoneRecordingController(managedRoot: nil)
     AppDelegate.liveRecording = controller
     let runtime = RuntimeLibraryStore(managedRoot: managedRoot)
+    controller.onLiveSourceLoss = { [weak runtime] sessionId in
+      runtime?.noteLiveSourceLoss(sessionId: sessionId)
+    }
     let recovery = RecoveredSessionController(managedRoot: managedRoot)
     let importAuthority = ImportedMediaAuthorityAdapter(
       canBeginImport: { controller.canStart },

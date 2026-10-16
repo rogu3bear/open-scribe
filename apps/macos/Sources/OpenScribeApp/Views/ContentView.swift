@@ -314,7 +314,11 @@ struct ContentView: View {
 
   private var captureButton: some View {
     Group {
-      if liveRecording.canStop {
+      if MainWorkspaceActions.showsStopAndSave(
+        liveCanStop: liveRecording.canStop,
+        liveIsStarting: liveRecording.phase == .starting,
+        currentSessionId: store.currentSession?.sessionId
+      ) {
         Button("Stop and Save", systemImage: "stop.fill") {
           Task {
             await liveRecording.stop(origin: .user)
@@ -572,6 +576,16 @@ enum MainWorkspaceSelection {
 enum MainWorkspaceActions {
   static func canRecord(liveCanStart: Bool, importIsBusy: Bool) -> Bool {
     liveCanStart && !importIsBusy
+  }
+
+  /// Stop and Save belongs to a conversation the window already shows. While
+  /// the recorder is still starting and the library has no current session,
+  /// the window reads "No conversation is open", so the stop action waits for
+  /// that session instead of appearing over the empty state.
+  static func showsStopAndSave(
+    liveCanStop: Bool, liveIsStarting: Bool, currentSessionId: String?
+  ) -> Bool {
+    liveCanStop && (!liveIsStarting || currentSessionId != nil)
   }
 }
 

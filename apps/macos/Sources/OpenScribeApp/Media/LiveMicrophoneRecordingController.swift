@@ -267,6 +267,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     phase == .starting || phase == .capturing || phase == .paused
   }
 
+  /// Receives the session id once Rust has journaled a source failure, before
+  /// the notice is published, so the library projection moves with it.
+  var onLiveSourceLoss: (@MainActor (String?) -> Void)?
+
   var canPause: Bool { segmentedCapture && phase == .capturing }
   var canResume: Bool { segmentedCapture && phase == .paused }
   var canMark: Bool { segmentedCapture && (phase == .capturing || phase == .paused) }
@@ -924,6 +928,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       if segmentedCapture {
         recorderDetail = try preparation.recorderDetail(sessionId: activeSessionId)
       }
+      onLiveSourceLoss?(activeSessionId)
       errorMessage =
         reason == .permissionRevoked
         ? "\(Self.displayName(for: source)) permission was withdrawn. Remaining audio is still recording."
