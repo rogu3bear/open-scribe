@@ -179,6 +179,12 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
     interruptionReason == "capture_start_failed"
   }
 
+  /// A recovered recording keeps the way to its preserved audio even once it
+  /// reads "Recovered and ready", where the sidebar no longer marks it.
+  func offersReviewPreservedAudio(hasPreservedAudio: Bool) -> Bool {
+    hasPreservedAudio && (needsAttention || recovered)
+  }
+
   func offersStartNewRecording(hasPreservedAudio: Bool) -> Bool {
     lifecycle == "interrupted" || (captureStartFailed && !hasPreservedAudio)
   }

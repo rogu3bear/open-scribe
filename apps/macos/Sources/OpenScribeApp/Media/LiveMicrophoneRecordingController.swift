@@ -297,8 +297,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     case .requestingPermission: "Requesting microphone access…"
     case .preparing: "Preparing to record…"
     case .starting:
-      failedSources.isEmpty
-        ? "Starting \(captureSelection.recordedAudio)…" : "Starting the remaining audio…"
+      Self.startingText(
+        recordedAudio: captureSelection.recordedAudio, resumingAfterSourceLoss: !failedSources.isEmpty)
     case .capturing:
       if !failedSources.isEmpty {
         "Recording continues with remaining audio"
@@ -313,6 +313,12 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     case .saved: mixdownStatus ?? "Recording saved"
     case .failed: "Conversation capture failed"
     }
+  }
+
+  /// The one "Starting …" wording, read by the menu bar, compact view and
+  /// the main window's empty state.
+  static func startingText(recordedAudio: String, resumingAfterSourceLoss: Bool) -> String {
+    resumingAfterSourceLoss ? "Starting the remaining audio…" : "Starting \(recordedAudio)…"
   }
 
   func start(resuming: Bool = false) async {

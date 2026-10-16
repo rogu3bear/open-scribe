@@ -39,6 +39,11 @@ struct ConversationWorkspaceView: View {
               proxy.scrollTo("audio-details", anchor: .top)
             }
             sourceSection
+          } else if session.offersReviewPreservedAudio(hasPreservedAudio: hasPreservedAudio) {
+            Button("Review Preserved Audio", systemImage: "waveform") {
+              showsAudioDetails = true
+              proxy.scrollTo("audio-details", anchor: .top)
+            }
           }
           // One Play action stays with the header; the transcript is the
           // document, so it comes before every disclosure.

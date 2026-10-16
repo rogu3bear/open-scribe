@@ -133,6 +133,51 @@ final class CaptureFirstFrameTests: XCTestCase {
       "recovered")
   }
 
+  /// Critique R11a: during Starting with no conversation yet, the empty main
+  /// window carries the recorder's exact "Starting …" line, never blank.
+  func testR11aEmptyWindowIsLabeledStartingBeforeTheConversationExists() {
+    let starting = LiveMicrophoneRecordingController.startingText(
+      recordedAudio: RecorderCaptureSelection.system.recordedAudio, resumingAfterSourceLoss: false)
+    XCTAssertTrue(starting.hasPrefix("Starting "))
+    XCTAssertTrue(starting.hasSuffix("…"))
+    XCTAssertEqual(
+      MainWorkspaceActions.emptyStateStartingText(
+        liveIsStarting: true, liveStatusText: starting, currentSessionId: nil),
+      starting)
+    // Stop is hidden exactly while this label is shown, and returns with the conversation.
+    XCTAssertFalse(
+      MainWorkspaceActions.showsStopAndSave(
+        liveCanStop: true, liveIsStarting: true, currentSessionId: nil))
+    XCTAssertNil(
+      MainWorkspaceActions.emptyStateStartingText(
+        liveIsStarting: true, liveStatusText: starting, currentSessionId: "s"))
+    XCTAssertNil(
+      MainWorkspaceActions.emptyStateStartingText(
+        liveIsStarting: false, liveStatusText: "Ready", currentSessionId: nil))
+  }
+
+  /// Critique R12a: "Recovered and ready" drops the sidebar's attention marker,
+  /// so the main window keeps Review Preserved Audio for that session.
+  func testR12aRecoveredAndReadyKeepsReviewPreservedAudioInTheMainWindow() {
+    let session = RuntimeSessionPresentation(
+      native: NativeRuntimeSessionSnapshot(
+        sessionId: "recovered", title: "Meeting", lifecycle: "ready_for_review",
+        health: "healthy", elapsedSeconds: 30, journalDurable: true, mediaFilesOpen: false,
+        interruptionReason: nil, recovered: true, hasCaptureTimeline: true,
+        sources: [], playableMedia: nil))
+    XCTAssertEqual(session.statusText, "Recovered and ready")
+    XCTAssertFalse(session.needsAttention, "sidebar marker is gone at Recovered and ready")
+    XCTAssertTrue(session.offersReviewPreservedAudio(hasPreservedAudio: true))
+    XCTAssertFalse(session.offersReviewPreservedAudio(hasPreservedAudio: false))
+    let saved = RuntimeSessionPresentation(
+      native: NativeRuntimeSessionSnapshot(
+        sessionId: "saved", title: "Meeting", lifecycle: "ready_for_review",
+        health: "healthy", elapsedSeconds: 30, journalDurable: true, mediaFilesOpen: false,
+        interruptionReason: nil, recovered: false, hasCaptureTimeline: true,
+        sources: [], playableMedia: nil))
+    XCTAssertFalse(saved.offersReviewPreservedAudio(hasPreservedAudio: true))
+  }
+
   private func waitFor(_ predicate: () -> Bool) async throws {
     for _ in 0..<500 {
       if predicate() { return }

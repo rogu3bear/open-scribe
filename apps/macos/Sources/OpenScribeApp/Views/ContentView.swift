@@ -268,7 +268,12 @@ struct ContentView: View {
           importIsBusy: importedMediaAuthority.isBusy,
           onRecord: startRecording,
           onImport: importedMediaAuthority.chooseAndImport,
-          onOpenPackage: openPackageAction
+          onOpenPackage: openPackageAction,
+          startingText: MainWorkspaceActions.emptyStateStartingText(
+            liveIsStarting: liveRecording.phase == .starting,
+            liveStatusText: liveRecording.statusText,
+            currentSessionId: store.currentSession?.sessionId
+          )
         )
       }
     }
@@ -587,6 +592,14 @@ enum MainWorkspaceActions {
   ) -> Bool {
     liveCanStop && (!liveIsStarting || currentSessionId != nil)
   }
+
+  /// While Stop waits for the conversation, the empty window carries the
+  /// recorder's own "Starting …" line so it is never unlabeled.
+  static func emptyStateStartingText(
+    liveIsStarting: Bool, liveStatusText: String, currentSessionId: String?
+  ) -> String? {
+    liveIsStarting && currentSessionId == nil ? liveStatusText : nil
+  }
 }
 
 enum MainWorkspacePlaybackNotice {
@@ -690,6 +703,7 @@ private struct EmptyConversationWorkspace: View {
   let onRecord: () -> Void
   let onImport: () -> Void
   let onOpenPackage: (() -> Void)?
+  var startingText: String? = nil
 
   var body: some View {
     VStack(spacing: 16) {
@@ -697,7 +711,8 @@ private struct EmptyConversationWorkspace: View {
         .font(.title.weight(.semibold))
         .accessibilityAddTraits(.isHeader)
       Text(
-        "Record microphone and computer audio, import local CAF or M4A audio, or open a portable package from another Mac. The source stays on this Mac."
+        startingText
+          ?? "Record microphone and computer audio, import local CAF or M4A audio, or open a portable package from another Mac. The source stays on this Mac."
       )
       .foregroundStyle(.secondary)
       .multilineTextAlignment(.center)
