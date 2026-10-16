@@ -108,7 +108,7 @@ struct RecoveredTrackPresentation: Identifiable {
 struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
   let sessionId: String
   let title: String
-  let lifecycle: String
+  private(set) var lifecycle: String
   private(set) var health: String
   let elapsedSeconds: UInt64
   let journalDurable: Bool
@@ -155,11 +155,15 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
   /// The recorder journals a source failure before the next library snapshot
   /// can show it. Every surface reads the session through this one projection,
   /// so the header, sidebar, menu bar and the source-lost notice agree from
-  /// the first frame instead of waiting for the next poll.
+  /// the first frame instead of waiting for the next poll. The recorder only
+  /// reports a loss while it is capturing, so a snapshot still reading
+  /// "preparing" is behind it and is shown as the degraded recording too.
   func reconciled(liveSourceLossSessionId: String?) -> RuntimeSessionPresentation {
-    guard liveSourceLossSessionId == sessionId, lifecycle == "recording", health == "healthy"
+    guard liveSourceLossSessionId == sessionId,
+      lifecycle == "recording" || lifecycle == "preparing", health == "healthy"
     else { return self }
     var reconciled = self
+    reconciled.lifecycle = "recording"
     reconciled.health = "degraded"
     return reconciled
   }

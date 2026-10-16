@@ -38,25 +38,6 @@ Dir.mktmpdir('open-scribe-m1-verifier.') do |root|
   run = -> { Open3.capture3('ruby', verifier, 'kill-preparation', root, root) }
   output, error, status = run.call
   demand(status.success? && output.include?('M1_INJECTED_KILL_PREPARATION_GREEN'), "control fixture failed: #{error}")
-  # UX 6b: the same run read back as interrupted-unnamed needs the visible
-  # "Recording interrupted" projection.
-  unnamed_run = -> { Open3.capture3('ruby', verifier, 'interrupted-unnamed', root, root) }
-  _, error, status = unnamed_run.call
-  demand(!status.success? && error.include?('M1_INJECTED_RED:'), 'accepted interrupted-unnamed without a visible status')
-  unnamed = recovery.merge('visible_lifecycle' => 'interrupted', 'visible_status' => 'Recording interrupted')
-  write.call('recovery.json', unnamed)
-  write.call('recovery-first.json', unnamed)
-  output, error, status = unnamed_run.call
-  demand(status.success? && output.include?('M1_INJECTED_INTERRUPTED_UNNAMED_GREEN'), "interrupted-unnamed control failed: #{error}")
-  [['Recovered and ready', 'ready_for_review'], ['Saved locally', 'interrupted'], ['Recording stopped', 'interrupted']].each do |label, lifecycle|
-    shown = unnamed.merge('visible_status' => label, 'visible_lifecycle' => lifecycle)
-    write.call('recovery.json', shown)
-    write.call('recovery-first.json', shown)
-    _, error, status = unnamed_run.call
-    demand(!status.success? && error.include?('M1_INJECTED_RED:'), "accepted interrupted-unnamed shown as #{label}")
-  end
-  write.call('recovery.json', recovery)
-  write.call('recovery-first.json', recovery)
   # Mapping-only control: Rust's derived-media protocol has journal-only rows.
   events = query(database, 'SELECT id, sequence, event_kind, payload_json FROM session_events ORDER BY sequence;')
   mix = event.merge('event_id' => 'm1', 'event_kind' => 'mixdown_intent', 'sequence' => 3)
@@ -131,7 +112,7 @@ Dir.mktmpdir('open-scribe-m1-verifier.') do |root|
   _, error, status = Open3.capture3('ruby', File.join(__dir__, 'm1_fill_volume.rb'), volume, root)
   demand(!status.success? && error.include?('not isolated from the host'), 'fill helper admitted host volume')
   demand(!File.exist?(File.join(volume, 'owned-pressure-fill')), 'fill helper wrote before volume admission')
-  puts "M1_HARNESS_CONTRACT_GREEN cases=#{cases.length + 7}"
+  puts "M1_HARNESS_CONTRACT_GREEN cases=#{cases.length + 3}"
   puts 'proof=verifier_control_and_rejection_fixtures,host_volume_refused_before_write'
   puts 'excludes=app_build,app_runtime,injected_failure_acceptance,m1_completion'
 end

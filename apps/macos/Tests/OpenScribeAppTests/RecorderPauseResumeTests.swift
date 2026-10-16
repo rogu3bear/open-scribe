@@ -1,3 +1,4 @@
+import Combine
 import AVFoundation
 import Darwin
 import XCTest
@@ -725,6 +726,131 @@ final class RecorderPauseResumeTests: XCTestCase {
   private func settle() async {
     for _ in 0..<30 { await Task.yield() }
   }
+
+  // MARK: Source loss: first notice frame (UX Proof d33e791 row 1a, rulings A/4)
+
+  private enum LostSource { case microphone, systemAudio }
+
+  private struct NoticeFrame {
+    let phase: LiveMicrophoneRecordingPhase
+    let stopAndSave: Bool
+    let pause: Bool
+    let marker: Bool
+    let sources: String
+    let status: String?
+  }
+
+  /// Wires the store the way OpenScribeApp does, holds the library on a stale
+  /// "preparing" snapshot, loses one source, and records every control at the
+  /// moment the notice is published and again after the loss settles.
+  private func loseSourceWithStalePreparingSnapshot(
+    _ lost: LostSource, revoked: Bool
+  ) async throws -> (notice: NoticeFrame, after: NoticeFrame, message: String?, reasons: [String]) {
+    let harness = try PauseHarness()
+    defer { harness.removeFiles() }
+    await harness.controller.start()
+    let microphone = try XCTUnwrap(harness.captures.microphones.last)
+    let system = try XCTUnwrap(harness.captures.systems.last)
+    let sessionId = microphone.writer.authorization.sessionId
+    try await harness.capture()
+    XCTAssertEqual(harness.controller.phase, .capturing)
+
+    let stale = NativeRuntimeSessionSnapshot(
+      sessionId: sessionId, title: "Meeting", lifecycle: "preparing", health: "healthy",
+      elapsedSeconds: 0, journalDurable: true, mediaFilesOpen: false,
+      interruptionReason: nil, recovered: false, hasCaptureTimeline: false,
+      sources: [], playableMedia: nil)
+    let store = RuntimeLibraryStore(
+      snapshotProvider: { NativeRuntimeLibrarySnapshot(currentSession: stale, savedSessions: []) },
+      announce: { _ in }, startsPolling: false)
+    for _ in 0..<200 where store.appliedRead < 1 { try await Task.sleep(for: .milliseconds(5)) }
+    XCTAssertEqual(store.currentSession?.statusText, "Preparing to record…")
+    harness.controller.onLiveSourceLoss = { [weak store] in store?.noteLiveSourceLoss(sessionId: $0) }
+
+    let controller = harness.controller
+    func frame() -> NoticeFrame {
+      NoticeFrame(
+        phase: controller.phase,
+        stopAndSave: MainWorkspaceActions.showsStopAndSave(
+          liveCanStop: controller.canStop, liveIsStarting: controller.phase == .starting,
+          currentSessionId: store.currentSession?.sessionId),
+        pause: controller.canPause, marker: controller.canMark,
+        sources: controller.sourceSelectionPresentation.summary,
+        status: store.currentSession?.statusText)
+    }
+    var notice: NoticeFrame?
+    let watch = controller.$errorMessage.dropFirst().sink { message in
+      // willSet of the notice: the frame in which it first appears.
+      if message != nil, notice == nil { notice = frame() }
+    }
+    defer { watch.cancel() }
+
+    if revoked { harness.permission.currentState = .denied }
+    switch lost {
+    case .microphone: microphone.failMicrophone()
+    case .systemAudio: system.fail(revoked ? .permissionDenied : .streamStopped)
+    }
+    await settle()
+    let after = frame()
+    // The journaled source_failed reason, read back from the session's
+    // durable activity journal.
+    let journal = harness.root.appendingPathComponent("Sessions/\(sessionId)/recovery.jsonl")
+    let reasons = try String(contentsOf: journal, encoding: .utf8)
+      .split(separator: "\n")
+      .compactMap { try JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+      .filter { $0["event_kind"] as? String == "source_failed" }
+      .compactMap { ($0["payload"] as? [String: Any])?["reason"] as? String }
+    return (try XCTUnwrap(notice, "no notice was published"), after, controller.errorMessage, reasons)
+  }
+
+  private func assertDegradedWithAllControls(_ frame: NoticeFrame, _ label: String) {
+    XCTAssertEqual(frame.phase, .capturing, label)
+    XCTAssertEqual(frame.status, "Recording — degraded", label)
+    XCTAssertTrue(frame.stopAndSave, "\(label): Stop and Save hidden")
+    XCTAssertTrue(frame.pause, "\(label): Pause hidden")
+    XCTAssertTrue(frame.marker, "\(label): Add Marker hidden")
+    XCTAssertFalse(frame.sources.isEmpty, "\(label): Sources missing")
+  }
+
+  func testMicrophoneLossOverStalePreparingReadsDegradedWithEveryControlFromTheNoticeFrame()
+    async throws
+  {
+    let result = try await loseSourceWithStalePreparingSnapshot(.microphone, revoked: false)
+    assertDegradedWithAllControls(result.notice, "mic notice frame")
+    assertDegradedWithAllControls(result.after, "mic after")
+    XCTAssertEqual(result.message, "Mac microphone stopped. Remaining audio is still recording.")
+  }
+
+  func testSystemAudioLossOverStalePreparingReadsDegradedWithEveryControlFromTheNoticeFrame()
+    async throws
+  {
+    let result = try await loseSourceWithStalePreparingSnapshot(.systemAudio, revoked: false)
+    assertDegradedWithAllControls(result.notice, "system notice frame")
+    assertDegradedWithAllControls(result.after, "system after")
+    XCTAssertEqual(result.message, "Mac system audio stopped. Remaining audio is still recording.")
+  }
+
+  /// capture_failed and permission_revoked stay distinct while the other
+  /// source keeps recording: both degrade and continue, with different notices
+  /// and different journaled reasons.
+  func testPermissionRevokedAndCaptureFailedStayDistinctWhileRecordingContinues() async throws {
+    for lost in [LostSource.microphone, .systemAudio] {
+      let failed = try await loseSourceWithStalePreparingSnapshot(lost, revoked: false)
+      let revoked = try await loseSourceWithStalePreparingSnapshot(lost, revoked: true)
+      for (result, label) in [(failed, "capture_failed \(lost)"), (revoked, "permission_revoked \(lost)")] {
+        assertDegradedWithAllControls(result.notice, label)
+        assertDegradedWithAllControls(result.after, label)
+        XCTAssertEqual(result.reasons.count, 1, label)
+      }
+      XCTAssertTrue(failed.message?.hasSuffix("stopped. Remaining audio is still recording.") == true)
+      XCTAssertTrue(
+        revoked.message?.hasSuffix("permission was withdrawn. Remaining audio is still recording.")
+          == true)
+      XCTAssertNotEqual(failed.message, revoked.message)
+      XCTAssertEqual(failed.reasons, ["capture_failed"], "\(lost)")
+      XCTAssertEqual(revoked.reasons, ["permission_revoked"], "\(lost)")
+    }
+  }
 }
 
 @MainActor
@@ -813,6 +939,8 @@ private final class PauseSource: MicrophoneCapturing, SystemAudioCapturing, @unc
     }
   }
   func repeatFirstCallback() { if let first { firstHandler?(first) } }
+  /// Delivers the adapter's failure callback, as a live device loss does.
+  func failMicrophone() { deliverWriteFailure?(PauseSourceError.drain) }
   func stop() -> UInt64? { try? drain() }
   func stop() async throws -> UInt64? { try drain() }
   private func drain() throws -> UInt64? {

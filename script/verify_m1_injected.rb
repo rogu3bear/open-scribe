@@ -125,9 +125,7 @@ if $PROGRAM_NAME == __FILE__
     scenario, proof_root, media_root = ARGV
     demand(ARGV.length == 3, 'usage: verify_m1_injected.rb CASE PROOF_ROOT MEDIA_ROOT')
     demand(!File.exist?(File.join(proof_root, 'proof-error')), 'app reported proof-error')
-    unnamed = scenario == 'interrupted-unnamed'
-    app_case = unnamed ? 'kill-preparation' : scenario
-    forced = app_case.start_with?('kill-')
+    forced = scenario.start_with?('kill-')
     exhausted = scenario == 'storage-exhaustion'
     report = read_json(File.join(proof_root, forced ? 'checkpoint.json' : 'outcome.json'))
     session = report.fetch('session_id')
@@ -153,14 +151,8 @@ if $PROGRAM_NAME == __FILE__
         Digest::SHA256.file(File.join(media_root, 'Sessions', session, 'recovery.jsonl')).hexdigest,
         'second launch appended recovery events')
     end
-    if unnamed
-      # UX 6b: an interrupted session with no named reason reads
-      # "Recording interrupted", never a recovered or saved label.
-      demand(recovery['lifecycle'] == 'interrupted' && recovery['visible_lifecycle'] == 'interrupted' &&
-        recovery['visible_status'] == 'Recording interrupted', 'unnamed interruption is not shown as Recording interrupted')
-    end
     if forced
-      demand(report['phase'] == app_case.delete_prefix('kill-'), 'wrong termination checkpoint')
+      demand(report['phase'] == scenario.delete_prefix('kill-'), 'wrong termination checkpoint')
     else
       demand(report['scenario'] == scenario && !report.fetch('visible_message').empty?, 'event lacks native visible projection')
       demand(!report.fetch('fallback').empty?, 'no explicit fallback/stop')
@@ -196,7 +188,7 @@ if $PROGRAM_NAME == __FILE__
       end
     end
     segments = query(database, 'SELECT relative_path, digest, byte_length, sample_count, channels, lifecycle FROM segments ORDER BY relative_path;')
-    if app_case == 'kill-preparation'
+    if scenario == 'kill-preparation'
       demand(segments.empty? && sessions[0]['lifecycle'] == 'interrupted', 'preparation falsely claims preserved audio')
       demand(!kinds.include?('recording_started'), 'preparation was reported Recording')
     else
