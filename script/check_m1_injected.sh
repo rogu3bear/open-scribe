@@ -13,7 +13,7 @@ shift 2
 # Storage-exhaustion image size (hdiutil -size), default 1 GiB.
 image_size="${OPEN_SCRIBE_M1_IMAGE_SIZE:-1024m}"
 [[ "$image_size" =~ ^[1-9][0-9]*[mg]$ ]] || candidate_fail "invalid OPEN_SCRIBE_M1_IMAGE_SIZE: $image_size"
-cases=(storage-warning storage-critical storage-exhaustion microphone-loss system-loss application-loss selected-app-exit sleep-wake kill-preparation kill-recording kill-stop kill-seal kill-processing)
+cases=(storage-warning storage-critical storage-exhaustion microphone-loss system-loss application-loss selected-app-exit sleep-wake kill-preparation kill-recording kill-stop kill-seal kill-processing interrupted-unnamed)
 if [[ "$#" != 0 ]]; then
 	[[ "$#" == 2 && "$1" == --case ]] || candidate_fail 'expected --case CASE'
 	selected="$2"
@@ -30,7 +30,10 @@ fi
 
 run_case() {
 	local scenario="$1" proof_root="$2" media_root="$2/media" app_pid='' mounted=0
-	local phase session journal status
+	local phase session journal status app_case="$scenario"
+	# interrupted-unnamed: the app's kill-preparation run, read back as the
+	# interrupted session with no named reason ("Recording interrupted").
+	[[ "$scenario" != interrupted-unnamed ]] || app_case=kill-preparation
 	# shellcheck disable=SC2329 # Invoked by the EXIT trap in this case's subshell.
 	cleanup_case() {
 		if [[ -n "$app_pid" ]] && kill -0 "$app_pid" 2>/dev/null; then
@@ -93,11 +96,11 @@ run_case() {
 	fi
 	candidate_assert
 	OPEN_SCRIBE_M1_PROOF_DIAGNOSTICS=1 "$app_binary" --m1-injected-proof-root "$proof_root" --m1-proof-media-root "$media_root" \
-		--m1-injected-case "$scenario" >"$proof_root/app.log" 2>&1 &
+		--m1-injected-case "$app_case" >"$proof_root/app.log" 2>&1 &
 	app_pid=$!
-	if [[ "$scenario" == kill-* ]]; then
+	if [[ "$app_case" == kill-* ]]; then
 		wait_file checkpoint.json
-		phase="${scenario#kill-}"
+		phase="${app_case#kill-}"
 		jq -e --arg phase "$phase" --argjson pid "$app_pid" '.phase == $phase and .pid == $pid' \
 			"$proof_root/checkpoint.json" >/dev/null || fail_case 'wrong checkpoint/process'
 		# The checkpoint file is written immediately before SIGSTOP. Wait for
@@ -135,7 +138,7 @@ run_case() {
 		wait_file outcome.json
 		wait_exit
 	fi
-	if [[ "$scenario" == kill-* || "$scenario" == storage-exhaustion ]]; then
+	if [[ "$app_case" == kill-* || "$scenario" == storage-exhaustion ]]; then
 		launch_recovery
 		cp "$proof_root/recovery.json" "$proof_root/recovery-first.json"
 		mv "$proof_root/recovery.json" "$proof_root/recovery-previous.json"

@@ -73,6 +73,66 @@ final class CaptureFirstFrameTests: XCTestCase {
         liveCanStop: false, liveIsStarting: false, currentSessionId: "s"))
   }
 
+  /// Critique R11: Stop appears on the first frame the conversation exists,
+  /// in the same turn the library publishes it, with no extra wait.
+  func testF2StopAppearsInTheSameTurnTheConversationIsPublished() async throws {
+    let snapshot = NativeRuntimeSessionSnapshot(
+      sessionId: "starting", title: "Meeting", lifecycle: "preparing", health: "healthy",
+      elapsedSeconds: 0, journalDurable: true, mediaFilesOpen: false,
+      interruptionReason: nil, recovered: false, hasCaptureTimeline: false,
+      sources: [], playableMedia: nil)
+    let published = SnapshotSwitch()
+    let store = RuntimeLibraryStore(
+      snapshotProvider: {
+        NativeRuntimeLibrarySnapshot(
+          currentSession: published.isOn ? snapshot : nil, savedSessions: [])
+      },
+      announce: { _ in }, startsPolling: false)
+    try await waitFor { store.appliedRead >= 1 }
+    let shows = {
+      MainWorkspaceActions.showsStopAndSave(
+        liveCanStop: true, liveIsStarting: true,
+        currentSessionId: store.currentSession?.sessionId)
+    }
+    XCTAssertFalse(shows())
+    published.turnOn()
+    let read = store.requestFreshSnapshot()
+    try await waitFor { store.appliedRead >= read }
+    XCTAssertEqual(store.currentSession?.sessionId, "starting")
+    XCTAssertTrue(shows())
+    // The conversation it appears over is labeled, never blank.
+    XCTAssertEqual(store.currentSession?.statusText, "Preparing to record…")
+  }
+
+  /// Critique R12: a fully recovered session keeps "Recovered and ready" and
+  /// Review Preserved Audio stays reachable from the menu bar handoff.
+  func testFullyRecoveredSessionKeepsReviewPreservedAudioReachable() {
+    let session = RuntimeSessionPresentation(
+      native: NativeRuntimeSessionSnapshot(
+        sessionId: "recovered", title: "Meeting", lifecycle: "ready_for_review",
+        health: "healthy", elapsedSeconds: 30, journalDurable: true, mediaFilesOpen: false,
+        interruptionReason: nil, recovered: true, hasCaptureTimeline: true,
+        sources: [
+          NativeRuntimeSourceSnapshot(
+            kind: .microphone, displayName: "Mac microphone", lifecycle: "sealed"),
+          NativeRuntimeSourceSnapshot(
+            kind: .systemAudio, displayName: "Mac system audio", lifecycle: "sealed"),
+        ], playableMedia: nil))
+    let media = NativeRecoveredPlayableSession(
+      sessionId: "recovered", sourceId: "source-mic", trackId: "track-mic",
+      sourceKind: .microphone, sourceDisplayName: "Mac microphone", segmentId: "seg",
+      relativePath: "audio/seg.caf", sampleCount: 48_000,
+      durationNanoseconds: 1_000_000_000, byteLength: 96_068,
+      digestSha256: String(repeating: "a", count: 64), mediaPreserved: true,
+      readyForReview: true, recordingStarted: false, lastJournalSequence: 12)
+    XCTAssertEqual(session.statusText, "Recovered and ready")
+    XCTAssertEqual(session.recoveryText, "Recovered")
+    XCTAssertTrue(session.hasVerifiedPreservedAudio(from: [media]))
+    XCTAssertEqual(
+      MenuBarContent.preservedConversation(in: [session], media: [media])?.sessionId,
+      "recovered")
+  }
+
   private func waitFor(_ predicate: () -> Bool) async throws {
     for _ in 0..<500 {
       if predicate() { return }
@@ -80,4 +140,11 @@ final class CaptureFirstFrameTests: XCTestCase {
     }
     XCTFail("condition timed out")
   }
+}
+
+private final class SnapshotSwitch: @unchecked Sendable {
+  private let lock = NSLock()
+  private var on = false
+  var isOn: Bool { lock.withLock { on } }
+  func turnOn() { lock.withLock { on = true } }
 }
