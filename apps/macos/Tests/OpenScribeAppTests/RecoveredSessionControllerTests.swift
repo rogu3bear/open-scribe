@@ -379,6 +379,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   }
 
   func testUnconfirmedRecoveryNeverBecomesPlayable() async {
+    DiagnosticJournal.shared.resetForTest()
     let preparation = RecoveryPreparationFake()
     preparation.recovered = [recoveredSession(mediaPreserved: false)]
     let player = RecoveredAudioPlayerFake()
@@ -393,6 +394,32 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     XCTAssertTrue(controller.sessions.isEmpty)
     XCTAssertNil(player.recoveredReceipt)
     XCTAssertTrue(controller.errorMessage?.contains("Original files were not changed") == true)
+    // T13
+    let unconfirmed = recordedDiagnostics("recovery_unconfirmed")
+    XCTAssertEqual(unconfirmed.count, 1)
+    XCTAssertTrue(unconfirmed.first?.contains("level=error lane=recovery") == true)
+    XCTAssertTrue(unconfirmed.first?.contains("failure_code=invalid_evidence") == true)
+    XCTAssertTrue(recordedDiagnostics("recovery_scan_failed").isEmpty)
+  }
+
+  func testRecoveryScanFailureKeepsItsCause() async {
+    DiagnosticJournal.shared.resetForTest()
+    let preparation = RecoveryPreparationFake()
+    preparation.recoveryError = POSIXError(.EIO)
+    let controller = RecoveredSessionController(
+      recoveryFactory: { preparation },
+      player: RecoveredAudioPlayerFake()
+    )
+
+    controller.recoverOnLaunch()
+
+    await assertEventually { controller.phase == .failed }
+    let failed = recordedDiagnostics("recovery_scan_failed")
+    XCTAssertEqual(failed.count, 1)
+    XCTAssertTrue(failed.first?.contains("cause=posix-5") == true)
+    XCTAssertTrue(
+      recordedDiagnostics("recovery_unconfirmed").first?.contains("failure_code=unavailable")
+        == true)
   }
 
   /// F15: launch recovery leaves the main actor free. The call returns while the
@@ -467,10 +494,18 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       timelineProvider: { try reopened.playbackTimeline(sessionId: $0) }
     )
 
+    DiagnosticJournal.shared.resetForTest()
     controller.recoverOnLaunch()
     await assertEventually { controller.phase != .scanning }
     XCTAssertEqual(controller.phase, .available)
     XCTAssertNil(controller.errorMessage)
+    // T12: every finding is logged with its disposition; none is an error.
+    let findings = recordedDiagnostics("recovery_finding")
+    XCTAssertFalse(findings.isEmpty)
+    XCTAssertTrue(findings.allSatisfy { $0.contains("level=info") && $0.contains(" disposition=") })
+    XCTAssertTrue(
+      findings.contains { $0.contains("session_id=\(sessionId.lowercased())") }, "\(findings)")
+    XCTAssertTrue(recordedDiagnostics("recovery_unconfirmed").isEmpty)
     let rows = controller.sessions
     XCTAssertEqual(rows.map(\.sessionId), [sessionId, sessionId])
     XCTAssertEqual(Set(rows.map(\.sourceKind)), [.microphone, .systemAudio])

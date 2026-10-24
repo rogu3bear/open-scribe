@@ -111,10 +111,12 @@ final class RuntimeLibraryStore: ObservableObject {
     isLaunchRecoveryPending: @escaping @MainActor () -> Bool = { false },
     refreshesImmediately: Bool = true
   ) {
-    let controller = try? managedRoot.map {
-      try NativeRecordingPreparation.open(managedRoot: $0.path)
+    let controller = Self.openLogged("recording") {
+      try managedRoot.map { try NativeRecordingPreparation.open(managedRoot: $0.path) }
     }
-    let library = try? managedRoot.map { try NativeTranscriptLibrary.open(managedRoot: $0.path) }
+    let library = Self.openLogged("transcript") {
+      try managedRoot.map { try NativeTranscriptLibrary.open(managedRoot: $0.path) }
+    }
     self.init(
       snapshotProvider: {
         guard let controller else {
@@ -400,6 +402,21 @@ final class RuntimeLibraryStore: ObservableObject {
     if refreshQueued || generation != refreshGeneration {
       refreshQueued = false
       startRefresh(generation: refreshGeneration)
+    }
+  }
+
+  /// Opens a store; a failure stays `nil` exactly as before, but is logged once as
+  /// `library_open_failed` with its closed cause (SPEC.md v3 §1.2).
+  static func openLogged<T>(_ operation: String, _ open: () throws -> T?) -> T? {
+    do {
+      return try open()
+    } catch {
+      _ = AppTelemetry.diagnostic(
+        DiagnosticEntry(
+          lane: .capture, level: .error, code: "library_open_failed",
+          cause: DiagnosticCause.token(error),
+          context: [DiagnosticField("operation", operation)]))
+      return nil
     }
   }
 }

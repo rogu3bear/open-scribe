@@ -181,6 +181,21 @@ final class DiagnosticFileSinkTests: XCTestCase {
     XCTAssertEqual(Set(sequences), Set(1...200))
   }
 
+  @MainActor
+  func testLibraryOpenFailureIsLoggedAndStillDegradesToNil() throws {
+    DiagnosticJournal.shared.resetForTest()
+    defer { DiagnosticJournal.shared.resetForTest() }
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try Data("not a library".utf8).write(to: file)
+    defer { try? FileManager.default.removeItem(at: file) }
+
+    _ = RuntimeLibraryStore(managedRoot: file, refreshesImmediately: false)
+
+    let failed = recordedDiagnostics("library_open_failed")
+    XCTAssertFalse(failed.isEmpty)
+    XCTAssertTrue(failed.allSatisfy { $0.contains("level=error") && !$0.contains("cause=none") })
+  }
+
   func testCausesAreClosedTokens() {
     XCTAssertEqual(DiagnosticCause.token(ManagedCAFWriterError.storagePressure), "storagePressure")
     XCTAssertEqual(DiagnosticCause.token(POSIXError(.ENOSPC)), "posix-28")

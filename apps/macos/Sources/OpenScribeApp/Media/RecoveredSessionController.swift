@@ -272,6 +272,7 @@ final class RecoveredSessionController: ObservableObject {
       }
       sessions = recovered
       recoveryFindings = result.findings
+      Self.logFindings(result.findings)
       captureSafetyComplete = true
       phase = recovered.isEmpty ? .none : .available
       AppTelemetry.recoveryProof(
@@ -288,11 +289,37 @@ final class RecoveredSessionController: ObservableObject {
     } catch RecoveredSessionError.invalidEvidence {
       publishRecoveryFailure(code: "invalid_evidence", milliseconds: milliseconds)
     } catch {
+      _ = AppTelemetry.diagnostic(
+        DiagnosticEntry(
+          lane: .recovery, level: .error, code: "recovery_scan_failed",
+          cause: DiagnosticCause.token(error)))
       publishRecoveryFailure(code: "unavailable", milliseconds: milliseconds)
     }
   }
 
+  /// Dispositions that mean preserved audio could not be verified.
+  private static let unverifiedDispositions: Set<NativeRecoveryDisposition> = [
+    .importFailed, .missingMediaFile, .invalidMediaFile, .missingDirectory, .missingJournal,
+    .truncatedJournal, .malformedJournal, .integrityMismatch, .unsupportedJournalVersion,
+  ]
+
+  /// One `recovery_finding` per finding (SPEC.md v3 §1.2); never changes routing.
+  private static func logFindings(_ findings: [NativeRecoveryFinding]) {
+    for finding in findings {
+      _ = AppTelemetry.diagnostic(
+        DiagnosticEntry(
+          lane: .recovery,
+          level: unverifiedDispositions.contains(finding.disposition) ? .error : .info,
+          code: "recovery_finding", sessionId: finding.sessionId,
+          context: [DiagnosticField("disposition", String(describing: finding.disposition))]))
+    }
+  }
+
   private func publishRecoveryFailure(code: String, milliseconds: Int) {
+    _ = AppTelemetry.diagnostic(
+      DiagnosticEntry(
+        lane: .recovery, level: .error, code: "recovery_unconfirmed",
+        context: [DiagnosticField("failure_code", code)]))
     sessions = []
     errorMessage =
       "Recovery could not confirm playable local media. Original files were not changed."
