@@ -376,7 +376,7 @@ enum DiagnosticPrivacy {
     "lane", "level", "seq", "session_id", "run_id", "attempt_seq", "recording_continues",
     "journal_seq", "cause", "failure_code", "writer_generation", "segment_id", "storage_level",
     "available_bytes", "action", "notice_id", "disposition", "track_id", "chunks_done",
-    "chunks_total", "model_id", "sink_dropped",
+    "chunks_total", "model_id", "sink_dropped", "notice_code",
   ]
   // This is a log vocabulary, not a substring blacklist. Free text and unknown
   // upstream values have no diagnostic standing, even when short and path-free.
@@ -438,7 +438,7 @@ enum DiagnosticPrivacy {
   /// and `storage_level`. Swift failure codes stay for tests and log as `failure_code`.
   private static let diagnosticVocabulary: Set<String> = [
     "capture", "recovery", "transcript", "proof", "info", "error",
-    "retry", "restore", "export_diagnostics", "open_system_settings",
+    "retry", "restore", "export_diagnostics", "open_system_settings", "dismiss",
     "normal", "warning", "critical", "unchecked", "unclassified",
     // Swift failure codes that the phase line used to redact.
     "permission-revoked", "capture-route-interrupted", "application-exited",

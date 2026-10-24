@@ -415,6 +415,7 @@ final class RecorderPauseResumeTests: XCTestCase {
   /// with Resume and Stop available and an explanation, and Rust must stay paused.
   func testStorageWarningIsLoggedOnceAndRecordingContinues() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     defer { DiagnosticJournal.shared.resetForTest() }
     let harness = try PauseHarness()
     defer { harness.removeFiles() }
@@ -433,13 +434,23 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertTrue(warnings.first?.contains("level=degraded") == true)
     XCTAssertTrue(warnings.first?.contains("recording_continues=true") == true)
     XCTAssertTrue(recordedDiagnostics("storage_reserve_stop").isEmpty)
+    let notice = try XCTUnwrap(raisedNotice("storage_warning"))
+    XCTAssertEqual(notice.message, DiagnosticNoticeCopy.storageWarning)
+    XCTAssertEqual(notice.action, .exportDiagnostics)
+    XCTAssertFalse(notice.isFailure)
+    // Space comes back: the state resolves the banner; it is not an act.
     harness.storage.set(nil)
+    await harness.controller.checkStorage()
+    XCTAssertNil(raisedNotice("storage_warning"))
+    XCTAssertEqual(recordedDiagnostics("resolved_by_state").count, 1)
+    XCTAssertTrue(recordedDiagnostics("notice_acted").isEmpty)
     await harness.controller.stop()
     XCTAssertEqual(harness.controller.phase, .saved)
   }
 
   func testStorageReserveDuringCaptureStopsWithItsOwnCode() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     defer { DiagnosticJournal.shared.resetForTest() }
     let harness = try PauseHarness()
     defer { harness.removeFiles() }
@@ -456,10 +467,13 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(reserve.count, 1)
     XCTAssertTrue(reserve.first?.contains("storage_level=critical") == true)
     XCTAssertFalse(reserve.first?.contains("run_id=none") ?? true)
+    XCTAssertEqual(
+      raisedNotice("storage_reserve_stop")?.action, .restore, "the stop saved the audio")
   }
 
   func testPowerJournalFailureIsLoggedAndSleepStillPauses() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     defer { DiagnosticJournal.shared.resetForTest() }
     let harness = try PauseHarness(rotationInjection: true)
     defer { harness.removeFiles() }
@@ -476,10 +490,12 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(entries.count, 2)
     XCTAssertTrue(
       entries.allSatisfy { $0.contains("level=error") && $0.contains("cause=unclassified") })
+    XCTAssertEqual(raisedNotice("power_journal_failed")?.action, .exportDiagnostics)
   }
 
   func testResumeBelowStorageReserveReturnsToPausedWithControls() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     defer { DiagnosticJournal.shared.resetForTest() }
     let harness = try PauseHarness()
     defer { harness.removeFiles() }

@@ -463,6 +463,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
   func testRevokedPermissionOwnsTheRouteInterruptionReason() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let fixture = try await permissionFixture()
     fixture.permission.currentState = .denied
     let writer = try XCTUnwrap(fixture.writers.writer(for: .microphone))
@@ -480,11 +481,15 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertTrue(revoked.contains("level=degraded"))
     XCTAssertTrue(revoked.contains("source=microphone recording_continues=true"))
     XCTAssertTrue(recordedDiagnostics("capture_failed").isEmpty)
+    let notice = try XCTUnwrap(raisedNotice("permission_revoked"))
+    XCTAssertEqual(notice.action, .openSystemSettings)
+    XCTAssertEqual(notice.style, .degraded)
     await fixture.controller.stop()
   }
 
   func testRevokingTheLastSourceInterruptsWithoutCallbacksOrAutomaticRestoration() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let fixture = try await permissionFixture(dualSource: false)
     fixture.permission.currentState = .denied
     await waitForPermissionResult { fixture.controller.phase == .failed }
@@ -749,6 +754,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     async throws
   {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecordingPreparationFake(requiredSources: [.microphone, .systemAudio])
     let writers = SegmentWriterMap()
     let microphone = MicrophoneCaptureFake()
@@ -801,6 +807,10 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertTrue(degraded[0].contains("failure_code=system-audio-writerFailed"))
     XCTAssertFalse(degraded[0].contains("run_id=none"))
     XCTAssertTrue(recordedDiagnostics("capture_failed").isEmpty)
+    let notice = try XCTUnwrap(raisedNotice("recording_degraded"))
+    XCTAssertEqual(notice.action, .exportDiagnostics, "never Retry while recording continues")
+    XCTAssertFalse(notice.isFailure)
+    XCTAssertEqual(notice.source, "system_audio")
 
     systemAudio.emitFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<10 {
@@ -894,6 +904,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
   func testFailureOfLastContinuingSourceInterruptsTheDegradedSession() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecordingPreparationFake(requiredSources: [.microphone, .systemAudio])
     let writers = SegmentWriterMap()
     let microphone = MicrophoneCaptureFake()
@@ -995,6 +1006,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
   func testDualSourceStopWithoutSystemSamplePreservesRecoveryAndSealsNothing() async {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecordingPreparationFake(requiredSources: [.microphone, .systemAudio])
     let microphone = MicrophoneCaptureFake()
     let systemAudio = SystemAudioCaptureFake()
@@ -1023,6 +1035,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
   func testSystemAudioStopFailureInterruptsPostRecordingSessionAndSealsNothing() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecordingPreparationFake(requiredSources: [.microphone, .systemAudio])
     let writers = SegmentWriterMap()
     let microphone = MicrophoneCaptureFake()
@@ -1104,6 +1117,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
   func testCurrentGenerationRouteInterruptionDurablyFailsOnlyTheMicrophone() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecordingPreparationFake(requiredSources: [.microphone, .systemAudio])
     let writers = SegmentWriterMap()
     let microphone = MicrophoneCaptureFake()
@@ -1278,6 +1292,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
   func testStaleGenerationAndStoppedCaptureCannotMutateHealthOrTelemetry() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecordingPreparationFake()
     let writerHolder = SegmentWriterHolder()
     let capture = MicrophoneCaptureFake()
@@ -1511,6 +1526,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
   func testCaptureStartFailureDoesNotClaimCapture() async {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecordingPreparationFake()
     let capture = MicrophoneCaptureFake()
     capture.startError = CaptureFakeError.startFailed
@@ -1535,10 +1551,15 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertFalse(entries.first?.contains("run_id=none") ?? true)
     XCTAssertTrue(recordedDiagnostics("capture_failed").isEmpty)
     XCTAssertTrue(recordedDiagnostics("recording_degraded").isEmpty)
+    let notice = raisedNotice("capture_start_failed")
+    XCTAssertEqual(notice?.action, .retry)
+    XCTAssertEqual(notice?.isFailure, true)
+    XCTAssertEqual(notice?.actionLabel, "Start New Recording")
   }
 
   func testPermissionDeniedBeforeStartLogsItsOwnCode() async {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecordingPreparationFake()
     let controller = LiveMicrophoneRecordingController(
       permission: AuthorizedMicrophonePermission(currentState: .denied),
@@ -1557,10 +1578,12 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertTrue(entries.first?.contains("failure_code=permission-denied") == true)
     XCTAssertTrue(recordedDiagnostics("permission_revoked").isEmpty)
     XCTAssertTrue(recordedDiagnostics("capture_start_failed").isEmpty)
+    XCTAssertEqual(raisedNotice("capture_permission_denied")?.action, .openSystemSettings)
   }
 
   func testRouteInterruptionOfTheLastSourceLogsCaptureFailed() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecordingPreparationFake()
     let writerHolder = SegmentWriterHolder()
     let capture = MicrophoneCaptureFake()
@@ -1595,6 +1618,9 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertTrue(failed.contains("source=microphone recording_continues=false"))
     XCTAssertTrue(failed.contains("failure_code=capture-route-interrupted"))
     XCTAssertTrue(recordedDiagnostics("recording_degraded").isEmpty)
+    let notice = try XCTUnwrap(raisedNotice("capture_failed"))
+    XCTAssertEqual(notice.action, .restore, "the interrupted session kept its audio")
+    XCTAssertTrue(notice.isFailure)
   }
 
   func testPostPreparationSetupFailureRecordsInterruptedState() async {
@@ -1710,6 +1736,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
   func testSealFailureRecordsInterruptedState() async throws {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecordingPreparationFake()
     preparation.sealError = CaptureFakeError.sealFailed
     let writerHolder = SegmentWriterHolder()

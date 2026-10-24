@@ -416,6 +416,9 @@ final class RuntimeLibraryStore: ObservableObject {
           lane: .capture, level: .error, code: "library_open_failed",
           cause: DiagnosticCause.token(error),
           context: [DiagnosticField("operation", operation)]))
+      DiagnosticNoticeCenter.shared.raise(
+        code: "library_open_failed", sessionId: "none", runId: "none",
+        message: DiagnosticNoticeCopy.relaunchMessage(code: "library_open_failed") ?? "Retry")
       return nil
     }
   }

@@ -1,0 +1,197 @@
+import Foundation
+
+/// One persistent banner with exactly one action (SPEC.md v3 §2). A notice stays
+/// until its action runs, it is dismissed, or the state it reports resolves.
+struct DiagnosticNotice: Identifiable, Equatable, Sendable {
+  enum Action: String, Sendable {
+    case retry
+    case restore
+    case exportDiagnostics = "export_diagnostics"
+    case openSystemSettings = "open_system_settings"
+  }
+
+  enum Style: String, Sendable {
+    case failure
+    case degraded
+  }
+
+  /// The `notice_id` written to the JSONL, a lowercase UUID.
+  let id: String
+  let code: String
+  let sessionId: String
+  let runId: String
+  let source: String?
+  let message: String
+  let action: Action
+  let style: Style
+  var acknowledged = false
+
+  var isFailure: Bool { style == .failure }
+
+  /// Existing or ruled labels only (SPEC.md v3 §2 and the 8:22 PM copy ruling).
+  var actionLabel: String {
+    switch action {
+    case .retry:
+      switch code {
+      case "diagnostics_export_failed": "Export Diagnostics…"
+      case "recovery_scan_failed", "library_open_failed": "Retry"
+      default: "Start New Recording"
+      }
+    case .restore: "Review Preserved Audio"
+    case .exportDiagnostics: "Export Diagnostics…"
+    case .openSystemSettings: "Open System Settings"
+    }
+  }
+}
+
+/// Ruled copy, verbatim, plus existing static strings used when a notice is
+/// rebuilt at launch. Free text never reaches the JSONL, so a rebuilt notice
+/// whose code has neither falls back to its action label.
+enum DiagnosticNoticeCopy {
+  static let storageWarning =
+    "Storage is running low. Recording continues; free up space to keep recording."
+  static let recoveryFindings =
+    "Some preserved audio could not be verified. Original files were not changed."
+  static let exportFailed =
+    "Diagnostics could not be exported. Nothing was changed; try Export Diagnostics… again."
+
+  static func relaunchMessage(code: String) -> String? {
+    switch code {
+    case "storage_warning": storageWarning
+    case "recovery_finding": recoveryFindings
+    case "diagnostics_export_failed": exportFailed
+    case "storage_reserve_stop":
+      "Recording stopped at the storage reserve. Existing audio is preserved."
+    case "storage_check_failed":
+      "Storage availability could not be checked. Recording was stopped to preserve audio."
+    case "library_open_failed":
+      "Live recording state is unavailable. The saved list is last known; recorded media was not changed."
+    case "recovery_unconfirmed", "recovery_scan_failed":
+      "Recovery could not confirm playable local media. Original files were not changed."
+    default: nil
+    }
+  }
+}
+
+@MainActor
+final class DiagnosticNoticeCenter: ObservableObject {
+  static let shared = DiagnosticNoticeCenter()
+
+  @Published private(set) var notices: [DiagnosticNotice] = []
+
+  /// The one action for a code (SPEC.md v3 §2, rulings Q1 and Q2). `nil` means
+  /// the code never raises a banner.
+  nonisolated static func policy(
+    code: String, journalDurable: Bool?, recordingContinues: Bool?
+  ) -> (DiagnosticNotice.Action, DiagnosticNotice.Style)? {
+    switch code {
+    case "capture_start_failed", "storage_check_failed", "library_open_failed",
+      "recovery_scan_failed", "diagnostics_export_failed":
+      return (.retry, .failure)
+    case "capture_permission_denied":
+      return (.openSystemSettings, .failure)
+    case "permission_revoked" where recordingContinues == true:
+      return (.openSystemSettings, .degraded)
+    case "recording_degraded", "storage_warning":
+      // Retry would stop a live recording.
+      return (.exportDiagnostics, .degraded)
+    case "recovery_unconfirmed", "segment_abandon_failed", "power_journal_failed",
+      "recovery_finding":
+      return (.exportDiagnostics, .failure)
+    case "capture_failed", "permission_revoked", "first_sample_rejected",
+      "stop_without_durable_sample", "segment_seal_failed", "storage_reserve_stop":
+      return (journalDurable == true ? .restore : .exportDiagnostics, .failure)
+    default:
+      return nil
+    }
+  }
+
+  /// Raises a notice and logs `notice_raised`. The same code for the same
+  /// session and run is raised once.
+  @discardableResult
+  func raise(
+    code: String, sessionId: String, runId: String, source: String? = nil, message: String,
+    journalDurable: Bool? = nil, recordingContinues: Bool? = nil
+  ) -> DiagnosticNotice? {
+    guard
+      let (action, style) = Self.policy(
+        code: code, journalDurable: journalDurable, recordingContinues: recordingContinues)
+    else { return nil }
+    let session = sessionId.lowercased()
+    let run = runId.lowercased()
+    if let open = notices.first(where: {
+      $0.code == code && $0.sessionId == session && $0.runId == run
+    }) {
+      return open
+    }
+    let notice = DiagnosticNotice(
+      id: UUID().uuidString.lowercased(), code: code, sessionId: session, runId: run,
+      source: source, message: message, action: action, style: style)
+    notices.append(notice)
+    log("notice_raised", notice, action: action.rawValue)
+    return notice
+  }
+
+  /// The notice's action ran. Logs `notice_acted`; the notice is gone for good.
+  func act(_ id: String) { close(id, code: "notice_acted", action: nil) }
+
+  /// Dismissed without running the action. Logged as acted.
+  func dismiss(_ id: String) { close(id, code: "notice_acted", action: "dismiss") }
+
+  /// The reported state no longer holds. Logs `resolved_by_state`, which is not
+  /// an act; the notice never comes back.
+  func resolveByState(code: String, sessionId: String? = nil) {
+    for notice in notices
+    where notice.code == code && (sessionId == nil || notice.sessionId == sessionId?.lowercased()) {
+      close(notice.id, code: "resolved_by_state", action: nil)
+    }
+  }
+
+  /// Rebuilds unacted notices recorded by the JSONL sink before this launch.
+  func rebuild(from records: [[String: Any]]) {
+    for record in records {
+      guard let id = record["notice_id"] as? String, id != "redacted",
+        let code = record["notice_code"] as? String,
+        let actionName = record["action"] as? String,
+        let action = DiagnosticNotice.Action(rawValue: actionName),
+        !notices.contains(where: { $0.id == id })
+      else { continue }
+      let style: DiagnosticNotice.Style =
+        ["recording_degraded", "storage_warning"].contains(code)
+          || (code == "permission_revoked" && action == .openSystemSettings)
+        ? .degraded : .failure
+      let sessionId = record["session_id"] as? String ?? "none"
+      let runId = record["run_id"] as? String ?? "none"
+      let source = record["source"] as? String
+      let label = DiagnosticNotice(
+        id: id, code: code, sessionId: sessionId, runId: runId, source: source, message: "",
+        action: action, style: style
+      ).actionLabel
+      let notice = DiagnosticNotice(
+        id: id, code: code, sessionId: sessionId, runId: runId, source: source,
+        message: DiagnosticNoticeCopy.relaunchMessage(code: code) ?? label, action: action,
+        style: style)
+      notices.append(notice)
+    }
+  }
+
+  func resetForTest() { notices = [] }
+
+  private func close(_ id: String, code: String, action: String?) {
+    guard let index = notices.firstIndex(where: { $0.id == id }) else { return }
+    var notice = notices.remove(at: index)
+    notice.acknowledged = code == "notice_acted"
+    log(code, notice, action: action ?? notice.action.rawValue)
+  }
+
+  private func log(_ code: String, _ notice: DiagnosticNotice, action: String) {
+    AppTelemetry.diagnostic(
+      DiagnosticEntry(
+        lane: notice.code.hasPrefix("recovery_") ? .recovery : .capture, level: .info, code: code,
+        sessionId: notice.sessionId, runId: notice.runId, source: notice.source,
+        context: [
+          DiagnosticField("notice_id", notice.id), DiagnosticField("notice_code", notice.code),
+          DiagnosticField("action", action),
+        ]))
+  }
+}

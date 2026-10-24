@@ -53,6 +53,8 @@ private enum RecoveredSessionError: Error {
 
 @MainActor
 final class RecoveredSessionController: ObservableObject {
+  /// Persistent banners (SPEC.md v3 §2). Tests swap in their own center.
+  var noticeCenter = DiagnosticNoticeCenter.shared
   private static let maximumRecoveredPlaybackStartupRecords = 8
 
   typealias RecoveryFactory = @Sendable () throws -> PlayableSessionRecovering
@@ -273,6 +275,12 @@ final class RecoveredSessionController: ObservableObject {
       sessions = recovered
       recoveryFindings = result.findings
       Self.logFindings(result.findings)
+      for finding in result.findings where Self.unverifiedDispositions.contains(finding.disposition)
+      {
+        noticeCenter.raise(
+          code: "recovery_finding", sessionId: finding.sessionId, runId: "none",
+          message: DiagnosticNoticeCopy.recoveryFindings)
+      }
       captureSafetyComplete = true
       phase = recovered.isEmpty ? .none : .available
       AppTelemetry.recoveryProof(
@@ -320,6 +328,12 @@ final class RecoveredSessionController: ObservableObject {
       DiagnosticEntry(
         lane: .recovery, level: .error, code: "recovery_unconfirmed",
         context: [DiagnosticField("failure_code", code)]))
+    // A failed scan is safe to retry; evidence that would not verify is exported.
+    noticeCenter.raise(
+      code: code == "unavailable" ? "recovery_scan_failed" : "recovery_unconfirmed",
+      sessionId: "none", runId: "none",
+      message:
+        "Recovery could not confirm playable local media. Original files were not changed.")
     sessions = []
     errorMessage =
       "Recovery could not confirm playable local media. Original files were not changed."

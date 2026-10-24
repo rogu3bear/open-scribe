@@ -380,6 +380,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
 
   func testUnconfirmedRecoveryNeverBecomesPlayable() async {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecoveryPreparationFake()
     preparation.recovered = [recoveredSession(mediaPreserved: false)]
     let player = RecoveredAudioPlayerFake()
@@ -400,10 +401,13 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     XCTAssertTrue(unconfirmed.first?.contains("level=error lane=recovery") == true)
     XCTAssertTrue(unconfirmed.first?.contains("failure_code=invalid_evidence") == true)
     XCTAssertTrue(recordedDiagnostics("recovery_scan_failed").isEmpty)
+    XCTAssertEqual(raisedNotice("recovery_unconfirmed")?.action, .exportDiagnostics)
+    XCTAssertNil(raisedNotice("recovery_scan_failed"))
   }
 
   func testRecoveryScanFailureKeepsItsCause() async {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecoveryPreparationFake()
     preparation.recoveryError = POSIXError(.EIO)
     let controller = RecoveredSessionController(
@@ -420,6 +424,8 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     XCTAssertTrue(
       recordedDiagnostics("recovery_unconfirmed").first?.contains("failure_code=unavailable")
         == true)
+    XCTAssertEqual(raisedNotice("recovery_scan_failed")?.action, .retry)
+    XCTAssertEqual(raisedNotice("recovery_scan_failed")?.actionLabel, "Retry")
   }
 
   /// F15: launch recovery leaves the main actor free. The call returns while the
@@ -447,6 +453,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
 
   func testCancelledRecoveryScanDoesNotClaimMediaFailure() async {
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     let preparation = RecoveryPreparationFake()
     preparation.recoveryError = CancellationError()
     let controller = RecoveredSessionController(
@@ -495,6 +502,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     )
 
     DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
     controller.recoverOnLaunch()
     await assertEventually { controller.phase != .scanning }
     XCTAssertEqual(controller.phase, .available)
@@ -506,6 +514,8 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     XCTAssertTrue(
       findings.contains { $0.contains("session_id=\(sessionId.lowercased())") }, "\(findings)")
     XCTAssertTrue(recordedDiagnostics("recovery_unconfirmed").isEmpty)
+    XCTAssertTrue(
+      DiagnosticNoticeCenter.shared.notices.isEmpty, "no error notice when all playable")
     let rows = controller.sessions
     XCTAssertEqual(rows.map(\.sessionId), [sessionId, sessionId])
     XCTAssertEqual(Set(rows.map(\.sourceKind)), [.microphone, .systemAudio])
