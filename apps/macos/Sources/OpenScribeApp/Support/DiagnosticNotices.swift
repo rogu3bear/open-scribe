@@ -193,6 +193,20 @@ final class DiagnosticNoticeCenter: ObservableObject {
     }
   }
 
+  /// The launch path: attaches the rolling file in `directory` and rebuilds
+  /// the banners nobody acted on. Acted and `resolved_by_state` notices never
+  /// come back. Tests pass a temporary directory.
+  @discardableResult
+  func attachSinkAtLaunch(
+    directory: URL, journal: DiagnosticJournal = .shared,
+    maximumFileBytes: Int = DiagnosticFileSink.maximumFileBytes
+  ) -> DiagnosticFileSink {
+    let sink = DiagnosticFileSink(directory: directory, maximumFileBytes: maximumFileBytes)
+    journal.attach(sink)
+    rebuild(from: sink.unresolvedNotices())
+    return sink
+  }
+
   /// Rebuilds unacted notices recorded by the JSONL sink before this launch.
   func rebuild(from records: [[String: Any]]) {
     for record in records {

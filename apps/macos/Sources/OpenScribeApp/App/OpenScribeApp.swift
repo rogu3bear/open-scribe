@@ -181,13 +181,9 @@ struct OpenScribeApp: App {
     // The rolling diagnostics file lives beside Sessions, never inside it.
     // The XCTest host attaches its own temporary sink per test.
     if configuration.mode != .testHost {
-      let sink = DiagnosticFileSink(
+      DiagnosticNoticeCenter.shared.attachSinkAtLaunch(
         directory: configuration.libraryRoot.appendingPathComponent(
           DiagnosticFileSink.directoryName, isDirectory: true))
-      DiagnosticJournal.shared.attach(sink)
-      // Unacted banners from earlier launches come back; acted and
-      // resolved_by_state ones never do.
-      DiagnosticNoticeCenter.shared.rebuild(from: sink.unresolvedNotices())
     }
     #if DEBUG
       ProofLaunchRunner.configurePresentation(configuration)
