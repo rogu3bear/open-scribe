@@ -160,6 +160,22 @@ final class DiagnosticFileSinkTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: sink.fileURL(0).path))
   }
 
+  func testConcurrentRecordsStayBoundedAndSequenced() throws {
+    let sink = DiagnosticFileSink(directory: directory)
+    DiagnosticJournal.shared.attach(sink)
+    DispatchQueue.concurrentPerform(iterations: 400) { index in
+      if index.isMultiple(of: 2) {
+        AppTelemetry.diagnostic(
+          DiagnosticEntry(lane: .capture, level: .info, code: "recovery_finding"))
+      } else {
+        DiagnosticJournal.shared.record(category: "Performance", message: "milliseconds=\(index)")
+      }
+    }
+    XCTAssertEqual(DiagnosticJournal.shared.recent().count, DiagnosticJournal.limit)
+    let sequences = try lines(sink).compactMap { $0["seq"] as? Int }
+    XCTAssertEqual(Set(sequences), Set(1...200))
+  }
+
   func testCausesAreClosedTokens() {
     XCTAssertEqual(DiagnosticCause.token(ManagedCAFWriterError.storagePressure), "storagePressure")
     XCTAssertEqual(DiagnosticCause.token(POSIXError(.ENOSPC)), "posix-28")

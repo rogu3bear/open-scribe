@@ -78,6 +78,7 @@ final class DiagnosticJournal: @unchecked Sendable {
   }
 
   private func append(_ event: DiagnosticEvent) {
+    lock.lock()
     events.append(event)
     if events.count > Self.limit {
       events.removeFirst(events.count - Self.limit)
