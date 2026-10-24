@@ -161,10 +161,13 @@ struct DiagnosticField: Equatable, Sendable {
 enum DiagnosticCause {
   static func token(_ error: Error) -> String {
     switch error {
-    case let error as ManagedCAFWriterError: return String(describing: error)
-    case let error as MicrophoneCaptureAdapterError: return String(describing: error)
-    case let error as SystemAudioCaptureAdapterError: return String(describing: error)
-    case let error as NativeStorageError: return "rust-\(String(describing: error))"
+    case let error as ManagedCAFWriterError: return caseName(error)
+    case MicrophoneCaptureAdapterError.writerFailed(let cause): return cause
+    case SystemAudioCaptureAdapterError.writerFailed(let cause): return cause
+    case SystemAudioCaptureAdapterError.streamStopped(let cause): return cause
+    case let error as MicrophoneCaptureAdapterError: return error.description
+    case let error as SystemAudioCaptureAdapterError: return error.description
+    case let error as NativeStorageError: return "rust-\(caseName(error))"
     case let error as POSIXError: return "posix-\(error.code.rawValue)"
     default: break
     }
@@ -179,6 +182,11 @@ enum DiagnosticCause {
       return "posix-\(underlying.code)"
     }
     return "unclassified"
+  }
+
+  /// The enum case without its associated values, which may carry text.
+  private static func caseName(_ value: Any) -> String {
+    String(String(describing: value).prefix { $0 != "(" })
   }
 }
 

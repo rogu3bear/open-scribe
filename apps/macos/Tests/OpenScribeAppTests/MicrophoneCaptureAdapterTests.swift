@@ -90,13 +90,13 @@ private final class ProgressCapturedWriter: CapturedAudioWriting, @unchecked Sen
 
 private final class FailingCapturedWriter: CapturedAudioWriting, @unchecked Sendable {
   func writeCapturedBuffer(_: AVAudioPCMBuffer) throws -> AVAudioFrameCount {
-    throw MicrophoneCaptureAdapterError.writerFailed
+    throw ManagedCAFWriterError.storagePressure
   }
 
   func firstSampleReceipt(hostTime _: UInt64, frameCount _: UInt64) throws
     -> NativeFirstSampleReceipt
   {
-    throw MicrophoneCaptureAdapterError.writerFailed
+    throw ManagedCAFWriterError.storagePressure
   }
 }
 
@@ -121,7 +121,7 @@ private final class BlockingCapturedWriter: CapturedAudioWriting, @unchecked Sen
   func firstSampleReceipt(hostTime _: UInt64, frameCount _: UInt64) throws
     -> NativeFirstSampleReceipt
   {
-    throw MicrophoneCaptureAdapterError.writerFailed
+    throw ManagedCAFWriterError.storagePressure
   }
 }
 
@@ -435,7 +435,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
     try adapter.start(
       onFirstSample: { _ in XCTFail("failed writer produced a receipt") },
       onFailure: { error in
-        XCTAssertEqual(error, .writerFailed)
+        XCTAssertEqual(error, .writerFailed(cause: "storagePressure"))
         failed.fulfill()
       }
     )
@@ -743,7 +743,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
         }
       },
       onFailure: { failure in
-        XCTAssertEqual(failure, .writerFailed)
+        XCTAssertEqual(failure, .writerFailed(cause: "storagePressure"))
         failureReported.fulfill()
       }
     )

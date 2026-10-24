@@ -80,7 +80,7 @@ final class M1ProofSource: MicrophoneCapturing, SystemAudioCapturing, @unchecked
     onFailure: @escaping MicrophoneFailureHandler
   ) throws {
     firstSample = onFirstSample
-    failure = { onFailure(.writerFailed) }
+    failure = { onFailure(.writerFailed(cause: "unclassified")) }
   }
 
   func start(
@@ -88,7 +88,7 @@ final class M1ProofSource: MicrophoneCapturing, SystemAudioCapturing, @unchecked
     onFailure: @escaping SystemAudioFailureHandler
   ) async throws {
     firstSample = onFirstSample
-    failure = { onFailure(.streamStopped) }
+    failure = { onFailure(.streamStopped(cause: "unclassified")) }
   }
 
   func emit(at host: UInt64, frames: AVAudioFrameCount = 48_000) throws {

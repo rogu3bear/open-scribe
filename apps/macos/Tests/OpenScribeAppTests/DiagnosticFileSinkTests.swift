@@ -184,6 +184,16 @@ final class DiagnosticFileSinkTests: XCTestCase {
   func testCausesAreClosedTokens() {
     XCTAssertEqual(DiagnosticCause.token(ManagedCAFWriterError.storagePressure), "storagePressure")
     XCTAssertEqual(DiagnosticCause.token(POSIXError(.ENOSPC)), "posix-28")
+    // §1.3: the adapter keeps the writer's cause and the stream's code.
+    XCTAssertEqual(
+      DiagnosticCause.token(MicrophoneCaptureAdapterError.writerFailed(cause: "posix-28")),
+      "posix-28")
+    XCTAssertEqual(
+      DiagnosticCause.token(SystemAudioCaptureAdapterError.streamStopped(cause: "scstream-3821")),
+      "scstream-3821")
+    XCTAssertEqual(
+      String(describing: SystemAudioCaptureAdapterError.writerFailed(cause: "posix-28")),
+      "writerFailed", "failure codes keep the case name")
     XCTAssertEqual(
       DiagnosticCause.token(
         NSError(domain: "com.apple.ScreenCaptureKit.SCStreamErrorDomain", code: -3821)),

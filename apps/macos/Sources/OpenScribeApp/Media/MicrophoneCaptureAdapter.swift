@@ -1,7 +1,7 @@
 @preconcurrency import AVFoundation
 import Foundation
 
-enum MicrophoneCaptureAdapterError: Error, Equatable {
+enum MicrophoneCaptureAdapterError: Error, Equatable, CustomStringConvertible {
   case invalidInputFormat
   case alreadyStarted
   case bufferPoolExhausted
@@ -9,7 +9,22 @@ enum MicrophoneCaptureAdapterError: Error, Equatable {
   case bufferLayoutMismatch
   case bufferByteSizeMismatch
   case missingHostTime
-  case writerFailed
+  /// `cause` is the closed `DiagnosticCause` token of the writer error.
+  case writerFailed(cause: String)
+
+  /// The case name only, so failure codes stay stable; the cause is logged apart.
+  var description: String {
+    switch self {
+    case .invalidInputFormat: "invalidInputFormat"
+    case .alreadyStarted: "alreadyStarted"
+    case .bufferPoolExhausted: "bufferPoolExhausted"
+    case .bufferFrameCapacityExceeded: "bufferFrameCapacityExceeded"
+    case .bufferLayoutMismatch: "bufferLayoutMismatch"
+    case .bufferByteSizeMismatch: "bufferByteSizeMismatch"
+    case .missingHostTime: "missingHostTime"
+    case .writerFailed: "writerFailed"
+    }
+  }
 }
 
 enum MicrophoneRouteEvent: String, Equatable, Sendable {
@@ -416,7 +431,8 @@ final class MicrophoneCaptureAdapter: @unchecked Sendable {
           }
         } catch {
           self.recordImmediateObservation(.writerFailed)
-          self.reportFailure(.writerFailed, handler: onFailure)
+          self.reportFailure(
+            .writerFailed(cause: DiagnosticCause.token(error)), handler: onFailure)
         }
       }
     }

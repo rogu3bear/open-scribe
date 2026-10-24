@@ -100,7 +100,7 @@ private final class SystemWriterFake: CapturedAudioWriting, @unchecked Sendable 
     if first { writeEntered.fulfill() }
     if let writeGate {
       guard writeGate.wait(timeout: .now() + 5) == .success else {
-        throw SystemAudioCaptureAdapterError.writerFailed
+        throw ManagedCAFWriterError.storagePressure
       }
     }
     return input.frameLength
@@ -166,7 +166,7 @@ final class SystemAudioCaptureAdapterTests: XCTestCase {
     try await adapter.start(
       onFirstSample: { _ in },
       onFailure: { error in
-        XCTAssertEqual(error, .streamStopped)
+        XCTAssertEqual(error, .streamStopped(cause: "scstream-3806"))
         failure.fulfill()
       })
     backend.emit(try sample())

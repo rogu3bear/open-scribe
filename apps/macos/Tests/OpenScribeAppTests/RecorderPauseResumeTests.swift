@@ -350,7 +350,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     let sessionId = microphone.writer.authorization.sessionId
     try await harness.capture()
 
-    system.fail(.streamStopped)
+    system.fail(.streamStopped(cause: "scstream-3821"))
     await settle()
     XCTAssertEqual(harness.controller.phase, .capturing)
     XCTAssertEqual(harness.controller.statusText, "Recording continues with remaining audio")
@@ -644,7 +644,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     let system = try XCTUnwrap(harness.captures.systems.last)
     let sessionId = microphone.writer.authorization.sessionId
     try await harness.capture()
-    system.fail(.streamStopped)
+    system.fail(.streamStopped(cause: "scstream-3821"))
     await settle()
     XCTAssertEqual(harness.controller.phase, .capturing)
     await harness.controller.stop(pausing: true)
@@ -928,7 +928,7 @@ private final class PauseSource: MicrophoneCapturing, SystemAudioCapturing, @unc
   ) throws {
     firstHandler = onFirstSample
     observationHandler = onObservation
-    deliverWriteFailure = { _ in onFailure(.writerFailed) }
+    deliverWriteFailure = { _ in onFailure(.writerFailed(cause: "posix-28")) }
   }
   /// Delivers one health observation the way the production adapter does: with
   /// the identity it bound when capture started.
@@ -947,7 +947,7 @@ private final class PauseSource: MicrophoneCapturing, SystemAudioCapturing, @unc
     if failStart { throw PauseSourceError.startup }
     firstHandler = onFirstSample
     systemFailureHandler = onFailure
-    deliverWriteFailure = { _ in onFailure(.streamStopped) }
+    deliverWriteFailure = { _ in onFailure(.streamStopped(cause: "scstream-3821")) }
   }
   /// Reports a system-audio stream failure the way the adapter does.
   func fail(_ error: SystemAudioCaptureAdapterError) { systemFailureHandler?(error) }

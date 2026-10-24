@@ -3,15 +3,31 @@ import CoreMedia
 import Foundation
 @preconcurrency import ScreenCaptureKit
 
-enum SystemAudioCaptureAdapterError: Error, Equatable {
+enum SystemAudioCaptureAdapterError: Error, Equatable, CustomStringConvertible {
   case noDisplayAvailable
   case alreadyStarted
   case outputRegistrationFailed
   case invalidSampleBuffer
-  case writerFailed
-  case streamStopped
+  /// `cause` is the closed `DiagnosticCause` token of the writer error.
+  case writerFailed(cause: String)
+  /// `cause` is `scstream-<code>` or another closed `DiagnosticCause` token.
+  case streamStopped(cause: String)
   case userStopped
   case permissionDenied
+
+  /// The case name only, so failure codes stay stable; the cause is logged apart.
+  var description: String {
+    switch self {
+    case .noDisplayAvailable: "noDisplayAvailable"
+    case .alreadyStarted: "alreadyStarted"
+    case .outputRegistrationFailed: "outputRegistrationFailed"
+    case .invalidSampleBuffer: "invalidSampleBuffer"
+    case .writerFailed: "writerFailed"
+    case .streamStopped: "streamStopped"
+    case .userStopped: "userStopped"
+    case .permissionDenied: "permissionDenied"
+    }
+  }
 }
 
 /// The same adapter and writer queue are exercised without opening a device in tests.
@@ -307,7 +323,7 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
         handler?(try writer.firstSampleReceipt(hostTime: hostTime, frameCount: UInt64(written)))
       }
     } catch {
-      reportFailure(.writerFailed)
+      reportFailure(.writerFailed(cause: DiagnosticCause.token(error)))
     }
   }
 
@@ -327,7 +343,7 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
     {
       failure = .permissionDenied
     } else {
-      failure = .streamStopped
+      failure = .streamStopped(cause: DiagnosticCause.token(error))
     }
     writerQueue.async { self.reportFailure(failure) }
   }

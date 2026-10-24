@@ -630,11 +630,11 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(controller.phase, .failed)
     await controller.start()
     XCTAssertEqual(controller.phase, .starting)
-    oldFailure(.writerFailed)
+    oldFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<20 { await Task.yield() }
     XCTAssertEqual(controller.phase, .starting)
     XCTAssertNil(controller.errorMessage)
-    capture.emitFailure(.writerFailed)
+    capture.emitFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<100 where controller.phase != .failed { await Task.yield() }
     XCTAssertEqual(controller.phase, .failed)
   }
@@ -780,7 +780,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     }
     XCTAssertEqual(controller.phase, .capturing)
 
-    systemAudio.emitFailure(.writerFailed)
+    systemAudio.emitFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<10 where preparation.failedSources.isEmpty {
       await Task.yield()
     }
@@ -797,12 +797,12 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(degraded.count, 1)
     XCTAssertTrue(degraded[0].contains("level=degraded"))
     XCTAssertTrue(degraded[0].contains("source=system_audio recording_continues=true"))
-    XCTAssertTrue(degraded[0].contains("cause=writerFailed"))
+    XCTAssertTrue(degraded[0].contains("cause=posix-28"))
     XCTAssertTrue(degraded[0].contains("failure_code=system-audio-writerFailed"))
     XCTAssertFalse(degraded[0].contains("run_id=none"))
     XCTAssertTrue(recordedDiagnostics("capture_failed").isEmpty)
 
-    systemAudio.emitFailure(.writerFailed)
+    systemAudio.emitFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<10 {
       await Task.yield()
     }
@@ -863,7 +863,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
       await Task.yield()
     }
     XCTAssertEqual(controller.phase, .capturing)
-    systemAudio.emitFailure(.writerFailed)
+    systemAudio.emitFailure(.writerFailed(cause: "posix-28"))
     await fulfillment(of: [gate.entered], timeout: 3)
 
     let stopTask: Task<Void, Never>?
@@ -871,7 +871,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
       stopTask = Task { @MainActor in await controller.stop() }
     } else {
       stopTask = nil
-      microphone.emitFailure(.writerFailed)
+      microphone.emitFailure(.writerFailed(cause: "posix-28"))
     }
     for _ in 0..<20 { await Task.yield() }
     XCTAssertEqual(systemAudio.stopCount, 1)
@@ -924,11 +924,11 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
       await Task.yield()
     }
 
-    systemAudio.emitFailure(.writerFailed)
+    systemAudio.emitFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<10 where preparation.failedSources.isEmpty {
       await Task.yield()
     }
-    microphone.emitFailure(.writerFailed)
+    microphone.emitFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<10 where controller.phase != .failed {
       await Task.yield()
     }
@@ -942,7 +942,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(recordedDiagnostics("recording_degraded").count, 1)
     let failed = try XCTUnwrap(recordedDiagnostics("capture_failed").first)
     XCTAssertTrue(failed.contains("source=microphone recording_continues=false"))
-    XCTAssertTrue(failed.contains("cause=writerFailed"))
+    XCTAssertTrue(failed.contains("cause=posix-28"))
   }
 
   func testInvalidSourceFailureEvidenceFallsBackToFullInterruption() async throws {
@@ -977,7 +977,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
       await Task.yield()
     }
 
-    systemAudio.emitFailure(.writerFailed)
+    systemAudio.emitFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<10 where controller.phase != .failed {
       await Task.yield()
     }
@@ -1197,7 +1197,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(systemAudio.stopCount, 0)
     XCTAssertEqual(telemetry.snapshot().map(\.observation.event), [.routeInterrupted])
 
-    microphone.emitFailure(.writerFailed)
+    microphone.emitFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<10 {
       await Task.yield()
     }
@@ -1248,7 +1248,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
       await Task.yield()
     }
 
-    microphone.emitFailure(.writerFailed)
+    microphone.emitFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<20 where preparation.failedSources.isEmpty {
       await Task.yield()
     }
@@ -1652,7 +1652,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     await controller.start()
     XCTAssertEqual(controller.phase, .starting)
 
-    capture.emitFailure(.writerFailed)
+    capture.emitFailure(.writerFailed(cause: "posix-28"))
     for _ in 0..<10 where controller.phase != .failed {
       await Task.yield()
     }
