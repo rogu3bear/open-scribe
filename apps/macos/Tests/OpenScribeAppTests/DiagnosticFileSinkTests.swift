@@ -2,6 +2,11 @@ import XCTest
 
 @testable import OpenScribeApp
 
+/// Ring lines for one structured code, recorded since the last reset.
+func recordedDiagnostics(_ code: String) -> [String] {
+  DiagnosticJournal.shared.recent().map(\.message).filter { $0.hasPrefix("code=\(code) ") }
+}
+
 final class DiagnosticFileSinkTests: XCTestCase {
   private var directory: URL!
 

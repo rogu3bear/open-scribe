@@ -116,6 +116,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   /// names the session. Titles and paths are never stored here.
   private var diagnosticSessionId: String?
   private var activeAttempt: UUID?
+  private var lastLoggedStorageWarning: UUID?
   /// Identity the microphone adapter binds when capture starts. Segment
   /// generations advance on every rotation, so observations are matched
   /// against this snapshot, never against the current segment.
@@ -278,6 +279,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     let previousSavedPaths = savedPaths
     let attempt = UUID()
     activeAttempt = attempt
+    // A new attempt observes storage afresh before anything is written.
+    DiagnosticJournal.shared.setStorageCritical(false)
     lastSavedSessionId = nil
     mixdownStatus = nil
     if !resuming { recorderDetail = nil }
@@ -335,6 +338,13 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
           // journaled the resume, so it is still paused; restore the paused
           // session exactly as a denied permission does and explain why. Resume
           // and Stop stay available.
+          if recorderDetail?.storageLevel == "critical" {
+            logStorageReserveStop(cause: DiagnosticCause.token(error))
+          } else {
+            diagnostic(
+              "capture_start_failed", level: .error, recordingContinues: false,
+              cause: DiagnosticCause.token(error), sessionId: sessionId)
+          }
           self.preparation = preparation
           writers = previousWriters
           rememberSession(previousSession)
@@ -463,14 +473,19 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
                 String(describing: error),
                 code: "system-audio-\(String(describing: error))",
                 source: audioSource,
-                interruptionReason: error == .permissionDenied ? .permissionRevoked : .captureFailed
+                interruptionReason: error == .permissionDenied ? .permissionRevoked : .captureFailed,
+                cause: DiagnosticCause.token(error)
               )
             }
           }
         )
         guard activeAttempt == attempt, activeSessionId == sessionId, phase == .starting
         else {
-          _ = try? await systemCapture.stop()
+          do { _ = try await systemCapture.stop() } catch {
+            diagnostic(
+              "capture_stop_failed", level: .error, source: audioSource,
+              cause: DiagnosticCause.token(error))
+          }
           return
         }
         guard await checkMicrophonePermission() else { return }
@@ -499,7 +514,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
               String(describing: error),
               code: "capture-\(String(describing: error))",
               source: .microphone,
-              interruptionReason: .captureFailed
+              interruptionReason: .captureFailed,
+              cause: DiagnosticCause.token(error)
             )
           }
         }
@@ -509,7 +525,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       await fail(
         error.localizedDescription,
         code: Self.failureCode(for: error),
-        interruptionReason: .captureStartFailed
+        interruptionReason: .captureStartFailed,
+        cause: DiagnosticCause.token(error)
       )
     }
   }
@@ -555,7 +572,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         "System audio could not be stopped safely. Recovery state was preserved.",
         code: "system-audio-stop",
         stopCapture: false,
-        interruptionReason: .captureFailed
+        interruptionReason: .captureFailed,
+        cause: DiagnosticCause.token(error)
       )
       return
     }
@@ -611,7 +629,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       await fail(
         error.localizedDescription,
         code: "segment-seal",
-        interruptionReason: .segmentSealFailed
+        interruptionReason: .segmentSealFailed,
+        cause: DiagnosticCause.token(error)
       )
     }
   }
@@ -708,7 +727,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       CaptureSourceHealthTelemetryRecord(
         observation: observation,
         rustSourceState: rustSourceState,
-        visibleState: phase.rawValue
+        visibleState: phase.rawValue,
+        runId: activeAttempt?.uuidString
       )
     )
     guard await checkMicrophonePermission() else { return }
@@ -726,7 +746,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     _ message: String,
     code: String,
     source: NativeMediaSourceKind? = nil,
-    interruptionReason: NativeSessionInterruptionReason
+    interruptionReason: NativeSessionInterruptionReason,
+    cause: String? = nil
   ) async {
     let failedSessionId = activeSessionId
     let failedAttempt = activeAttempt
@@ -746,6 +767,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         recorderDetail = try preparation.recorderAction(
           sessionId: activeSessionId, action: .observeStorage(availableBytes: availableBytes(path)))
         if recorderDetail?.storageLevel == "critical" {
+          logStorageReserveStop(source: source, cause: cause)
           await stop()
           errorMessage =
             "Recording stopped because storage reached its reserve. Existing audio was preserved."
@@ -754,7 +776,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       } catch {
         await fail(
           "Storage availability could not be checked. Recording was stopped to preserve audio.",
-          code: "storage-observation-failed", interruptionReason: interruptionReason)
+          code: "storage-observation-failed", interruptionReason: interruptionReason,
+          source: source, cause: DiagnosticCause.token(error))
         return
       }
     }
@@ -767,7 +790,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         let task = Task { @MainActor in
           await self.degradeCaptureAfterSourceFailure(
             source: source, message: message, code: code,
-            reason: interruptionReason == .permissionRevoked ? .permissionRevoked : .captureFailed)
+            reason: interruptionReason == .permissionRevoked ? .permissionRevoked : .captureFailed,
+            cause: cause)
           self.sourceFailureTask = nil
         }
         sourceFailureTask = task
@@ -775,19 +799,22 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         return
       }
     }
-    await fail(message, code: code, interruptionReason: interruptionReason)
+    await fail(
+      message, code: code, interruptionReason: interruptionReason, source: source, cause: cause)
   }
 
   private func degradeCaptureAfterSourceFailure(
     source: NativeMediaSourceKind,
     message: String,
     code: String,
-    reason: NativeSourceFailureReason
+    reason: NativeSourceFailureReason,
+    cause: String? = nil
   ) async {
     let interruptionReason: NativeSessionInterruptionReason =
       reason == .permissionRevoked ? .permissionRevoked : .captureFailed
     guard let preparation, let activeSessionId, let writer = writers[source] else {
-      await fail(message, code: code, interruptionReason: interruptionReason)
+      await fail(
+        message, code: code, interruptionReason: interruptionReason, source: source, cause: cause)
       return
     }
     var sourceWasSealed = false
@@ -806,7 +833,14 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         // A rotation sealed the predecessor, then the successor failed before
         // its first sample and never became a real segment. Rust abandons it,
         // leaving the source on its sealed media as a seal would.
-        try preparation.abandonReservedSegment(sessionId: activeSessionId, segmentId: segmentId)
+        do {
+          try preparation.abandonReservedSegment(sessionId: activeSessionId, segmentId: segmentId)
+        } catch {
+          diagnostic(
+            "segment_abandon_failed", level: .error, source: source,
+            cause: DiagnosticCause.token(error), failureCode: code)
+          throw error
+        }
       } else {
         guard let finalSampleHostTime else {
           throw LiveMicrophoneRecordingError.missingFailedSourceSample
@@ -846,6 +880,12 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         : "\(Self.displayName(for: source)) stopped. Remaining audio is still recording. \(message)"
       failureCode = code
       phase = .capturing
+      // Degraded, not failed: recording_continues is Rust's evidence, never inferred.
+      diagnostic(
+        reason == .permissionRevoked ? "permission_revoked" : "recording_degraded",
+        level: .degraded, source: source, recordingContinues: failure.recordingContinues,
+        journalDurable: failure.journalDurable, journalSeq: failure.lastJournalSequence,
+        cause: cause, failureCode: code)
     } catch {
       let failureContext =
         sourceWasSealed
@@ -854,7 +894,9 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       await fail(
         "\(failureContext) \(error.localizedDescription)",
         code: code,
-        interruptionReason: interruptionReason
+        interruptionReason: interruptionReason,
+        source: source,
+        cause: cause ?? DiagnosticCause.token(error)
       )
     }
   }
@@ -863,30 +905,48 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     _ message: String,
     code: String,
     stopCapture: Bool = true,
-    interruptionReason: NativeSessionInterruptionReason? = nil
+    interruptionReason: NativeSessionInterruptionReason? = nil,
+    source: NativeMediaSourceKind? = nil,
+    cause: String? = nil
   ) async {
+    let failedSessionId = activeSessionId ?? diagnosticSessionId
+    let failedAttempt = activeAttempt
     phase = .stopping
     if stopCapture {
       _ = microphoneCapture?.stop()
-      _ = try? await systemCapture?.stop()
+      do { _ = try await systemCapture?.stop() } catch {
+        diagnostic(
+          "capture_stop_failed", level: .error, cause: DiagnosticCause.token(error),
+          sessionId: failedSessionId, runId: failedAttempt)
+      }
     }
     var operatorMessage = message
     var interruptionConfirmed = interruptionReason == nil || activeSessionId == nil
+    var journalDurable: Bool?
+    var journalSeq: UInt64?
     if let interruptionReason, let preparation, let activeSessionId {
       do {
         let evidence = try preparation.interruptSession(
           sessionId: activeSessionId,
           reason: interruptionReason
         )
+        journalDurable = evidence.journalDurable
+        journalSeq = evidence.lastJournalSequence
         interruptionConfirmed =
           evidence.journalDurable && evidence.sessionInterrupted && !evidence.recordingStarted
         if !interruptionConfirmed {
           operatorMessage += " Recovery state could not be confirmed."
         }
       } catch {
+        journalDurable = false
         operatorMessage += " Recovery state could not be confirmed."
       }
     }
+    diagnostic(
+      Self.diagnosticCode(failureCode: code, reason: interruptionReason), level: .error,
+      source: source, recordingContinues: false, journalDurable: journalDurable,
+      journalSeq: journalSeq, cause: cause, failureCode: code, sessionId: failedSessionId,
+      runId: failedAttempt)
     if interruptionConfirmed {
       resetActiveSession()
     }
@@ -903,6 +963,67 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       return "capture-\(String(describing: captureError))"
     }
     return "capture-start-or-setup"
+  }
+
+  /// The Rust snake_case reason is the code of record (SPEC.md v3 §1.2).
+  /// The Swift code stays in `failure_code`.
+  nonisolated static func diagnosticCode(
+    failureCode: String, reason: NativeSessionInterruptionReason?
+  ) -> String {
+    if failureCode == "storage-observation-failed" { return "storage_check_failed" }
+    switch reason {
+    case .captureStartFailed: return "capture_start_failed"
+    case .captureFailed: return "capture_failed"
+    case .permissionRevoked: return "permission_revoked"
+    case .firstSampleRejected: return "first_sample_rejected"
+    case .stopWithoutDurableSample: return "stop_without_durable_sample"
+    case .segmentSealFailed: return "segment_seal_failed"
+    case nil:
+      return failureCode.hasPrefix("permission-") ? "capture_permission_denied" : "capture_failed"
+    }
+  }
+
+  nonisolated static func diagnosticSource(_ source: NativeMediaSourceKind) -> String {
+    switch source {
+    case .microphone: "microphone"
+    case .systemAudio: "system_audio"
+    case .applicationAudio: "application_audio"
+    }
+  }
+
+  /// One capture entry keyed on the start-bound attempt and session
+  /// (SPEC.md v3 §0.4). Writer generation is context, never the key.
+  private func diagnostic(
+    _ code: String, level: DiagnosticEntry.Level, source: NativeMediaSourceKind? = nil,
+    recordingContinues: Bool? = nil, journalDurable: Bool? = nil, journalSeq: UInt64? = nil,
+    cause: String? = nil, failureCode: String? = nil, context: [DiagnosticField] = [],
+    sessionId: String? = nil, runId: UUID? = nil
+  ) {
+    var fields = context
+    if let failureCode { fields.insert(DiagnosticField("failure_code", failureCode), at: 0) }
+    AppTelemetry.diagnostic(
+      DiagnosticEntry(
+        lane: .capture, level: level, code: code,
+        sessionId: sessionId ?? activeSessionId ?? diagnosticSessionId ?? "none",
+        runId: (runId ?? activeAttempt)?.uuidString ?? "none",
+        source: source.map(Self.diagnosticSource), recordingContinues: recordingContinues,
+        journalDurable: journalDurable, journalSeq: journalSeq, cause: cause, context: fields))
+  }
+
+  private func logStorageReserveStop(source: NativeMediaSourceKind? = nil, cause: String? = nil) {
+    DiagnosticJournal.shared.setStorageCritical(true)
+    diagnostic(
+      "storage_reserve_stop", level: .error, source: source, cause: cause,
+      context: [DiagnosticField("storage_level", "critical")])
+  }
+
+  private func observeStorageLevel(_ level: String?) {
+    DiagnosticJournal.shared.setStorageCritical(level == "critical")
+    guard level == "warning", lastLoggedStorageWarning != activeAttempt else { return }
+    lastLoggedStorageWarning = activeAttempt
+    diagnostic(
+      "storage_warning", level: .degraded, recordingContinues: true,
+      context: [DiagnosticField("storage_level", "warning")])
   }
 
   nonisolated private static func sessionTitle() -> String {
@@ -963,6 +1084,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     guard segmentedCapture else { return }
     guard let storagePath = savedPaths.first else {
       mixdownStatus = "Source tracks saved; stereo mix unavailable"
+      diagnostic("mixdown_unavailable", level: .degraded, sessionId: sessionId)
       return
     }
     lastSavedSessionId = sessionId
@@ -970,6 +1092,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     let proofCheckpoint = proofCheckpoint
     Task.detached(priority: .utility) { [weak self] in
       let verified: Bool
+      var cause: String?
       do {
         _ = try ValidatedMixdownBuilder.buildIfNeeded(
           preparation: preparation, sessionId: sessionId,
@@ -978,12 +1101,20 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         verified = true
       } catch {
         verified = false
+        cause = DiagnosticCause.token(error)
       }
+      let failureCause = cause
       await MainActor.run {
         AppTelemetry.captureProof(
           stage: "mixdown",
           detail: "\(verified ? "verified" : "unavailable") session=\(DiagnosticPrivacy.token(sessionId))"
         )
+        if !verified {
+          AppTelemetry.diagnostic(
+            DiagnosticEntry(
+              lane: .capture, level: .degraded, code: "mixdown_unavailable", sessionId: sessionId,
+              cause: failureCause))
+        }
         guard let self, self.lastSavedSessionId == sessionId, self.phase == .saved else { return }
         self.mixdownStatus = verified
           ? "Recording saved with verified stereo mix"
@@ -1025,9 +1156,11 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   /// path, so recorded audio is kept. Wake is logged and never resumes.
   func systemWillSleep() async {
     guard let preparation, let activeSessionId else { return }
-    if let detail = try? preparation.recorderAction(sessionId: activeSessionId,
-      action: .observeSystemPower(hostTime: hostTime(), asleep: true)) {
-      recorderDetail = detail
+    do {
+      recorderDetail = try preparation.recorderAction(sessionId: activeSessionId,
+        action: .observeSystemPower(hostTime: hostTime(), asleep: true))
+    } catch {
+      diagnostic("power_journal_failed", level: .error, cause: DiagnosticCause.token(error))
     }
     guard canPause else { return }
     await stop(pausing: true)
@@ -1038,9 +1171,11 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
 
   func systemDidWake() {
     guard let preparation, let activeSessionId else { return }
-    if let detail = try? preparation.recorderAction(sessionId: activeSessionId,
-      action: .observeSystemPower(hostTime: hostTime(), asleep: false)) {
-      recorderDetail = detail
+    do {
+      recorderDetail = try preparation.recorderAction(sessionId: activeSessionId,
+        action: .observeSystemPower(hostTime: hostTime(), asleep: false))
+    } catch {
+      diagnostic("power_journal_failed", level: .error, cause: DiagnosticCause.token(error))
     }
   }
 
@@ -1127,10 +1262,14 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       recorderDetail = try preparation.recorderAction(sessionId: sessionId,
         action: .observeStorage(availableBytes: availableBytes(path)))
       if recorderDetail?.storageLevel == "critical" {
+        logStorageReserveStop()
         await stop()
         errorMessage = "Recording stopped at the storage reserve. Existing audio is preserved."
+      } else {
+        observeStorageLevel(recorderDetail?.storageLevel)
       }
     } catch {
+      diagnostic("storage_check_failed", level: .error, cause: DiagnosticCause.token(error))
       await stop()
       errorMessage = "Storage availability could not be checked. Recording was stopped to preserve audio."
     }

@@ -167,8 +167,17 @@ final class SegmentedCAFWriter: ManagedSegmentWriting, @unchecked Sendable {
       // durably so the predecessor stays the active segment and a later seal can
       // finalize the session. Rust owns the lifecycle; the original error still
       // degrades or stops this source.
-      try? preparation.abandonReservedSegment(
-        sessionId: authorization.sessionId, segmentId: next.segmentId)
+      do {
+        try preparation.abandonReservedSegment(
+          sessionId: authorization.sessionId, segmentId: next.segmentId)
+      } catch let abandonError {
+        // Logged with its own cause; the rotation error still owns routing.
+        AppTelemetry.diagnostic(
+          DiagnosticEntry(
+            lane: .capture, level: .error, code: "segment_abandon_failed",
+            sessionId: authorization.sessionId, cause: DiagnosticCause.token(abandonError),
+            context: [DiagnosticField("segment_id", next.segmentId)]))
+      }
       throw error
     }
   }

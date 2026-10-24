@@ -413,7 +413,74 @@ final class RecorderPauseResumeTests: XCTestCase {
 
   /// F6: a resume that fails its storage-reserve preflight must return to Paused
   /// with Resume and Stop available and an explanation, and Rust must stay paused.
+  func testStorageWarningIsLoggedOnceAndRecordingContinues() async throws {
+    DiagnosticJournal.shared.resetForTest()
+    defer { DiagnosticJournal.shared.resetForTest() }
+    let harness = try PauseHarness()
+    defer { harness.removeFiles() }
+    await harness.controller.start()
+    try await harness.capture()
+    harness.storage.set(800 * 1024 * 1024)
+
+    await harness.controller.checkStorage()
+    await harness.controller.checkStorage()
+
+    // T7
+    XCTAssertEqual(harness.controller.phase, .capturing)
+    XCTAssertEqual(harness.controller.recorderDetail?.storageLevel, "warning")
+    let warnings = recordedDiagnostics("storage_warning")
+    XCTAssertEqual(warnings.count, 1)
+    XCTAssertTrue(warnings.first?.contains("level=degraded") == true)
+    XCTAssertTrue(warnings.first?.contains("recording_continues=true") == true)
+    XCTAssertTrue(recordedDiagnostics("storage_reserve_stop").isEmpty)
+    harness.storage.set(nil)
+    await harness.controller.stop()
+    XCTAssertEqual(harness.controller.phase, .saved)
+  }
+
+  func testStorageReserveDuringCaptureStopsWithItsOwnCode() async throws {
+    DiagnosticJournal.shared.resetForTest()
+    defer { DiagnosticJournal.shared.resetForTest() }
+    let harness = try PauseHarness()
+    defer { harness.removeFiles() }
+    await harness.controller.start()
+    try await harness.capture()
+    harness.storage.set(64 * 1024 * 1024)
+
+    await harness.controller.checkStorage()
+
+    // T8
+    XCTAssertNotEqual(harness.controller.phase, .capturing)
+    XCTAssertTrue(harness.controller.errorMessage?.contains("storage reserve") == true)
+    let reserve = recordedDiagnostics("storage_reserve_stop")
+    XCTAssertEqual(reserve.count, 1)
+    XCTAssertTrue(reserve.first?.contains("storage_level=critical") == true)
+    XCTAssertFalse(reserve.first?.contains("run_id=none") ?? true)
+  }
+
+  func testPowerJournalFailureIsLoggedAndSleepStillPauses() async throws {
+    DiagnosticJournal.shared.resetForTest()
+    defer { DiagnosticJournal.shared.resetForTest() }
+    let harness = try PauseHarness(rotationInjection: true)
+    defer { harness.removeFiles() }
+    await harness.controller.start()
+    try await harness.capture()
+    harness.rotationInjector!.failPowerObservations()
+
+    await harness.controller.systemWillSleep()
+    harness.controller.systemDidWake()
+
+    // T15
+    XCTAssertEqual(harness.controller.phase, .paused)
+    let entries = recordedDiagnostics("power_journal_failed")
+    XCTAssertEqual(entries.count, 2)
+    XCTAssertTrue(
+      entries.allSatisfy { $0.contains("level=error") && $0.contains("cause=unclassified") })
+  }
+
   func testResumeBelowStorageReserveReturnsToPausedWithControls() async throws {
+    DiagnosticJournal.shared.resetForTest()
+    defer { DiagnosticJournal.shared.resetForTest() }
     let harness = try PauseHarness()
     defer { harness.removeFiles() }
     try await harness.captureAndPause()
@@ -435,6 +502,11 @@ final class RecorderPauseResumeTests: XCTestCase {
       harness.controller.errorMessage?.contains("Not enough free space") == true,
       harness.controller.errorMessage ?? "no message")
     XCTAssertEqual(harness.captures.microphones.count, 1, "no new span started")
+    // T8: the reserve refusal is its own code, never a normal save.
+    let reserve = try XCTUnwrap(recordedDiagnostics("storage_reserve_stop").first)
+    XCTAssertTrue(reserve.contains("level=error"))
+    XCTAssertTrue(reserve.contains("session_id=\(sessionId.lowercased())"))
+    XCTAssertTrue(recordedDiagnostics("capture_start_failed").isEmpty)
     XCTAssertEqual(try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, "paused")
     XCTAssertFalse(
       try harness.preparation.recorderDetail(sessionId: sessionId).events.contains {
@@ -458,7 +530,9 @@ final class RecorderPauseResumeTests: XCTestCase {
   /// remaining source keeps recording and Stop still finalizes; the UI never
   /// shows Saved before Rust reaches ready_for_review.
   func testRotationStepFailureDegradesAndStopStillFinalizes() async throws {
+    defer { DiagnosticJournal.shared.resetForTest() }
     for step in RotationFailureStep.allCases {
+      DiagnosticJournal.shared.resetForTest()
       let harness = try PauseHarness(rotationInjection: true)
       defer { harness.removeFiles() }
       await harness.controller.start()
@@ -481,6 +555,13 @@ final class RecorderPauseResumeTests: XCTestCase {
       )
       XCTAssertEqual(
         harness.controller.statusText, "Recording continues with remaining audio", "\(step)")
+      // T9: degraded with the rotation's cause preserved, recording continues.
+      let degraded = recordedDiagnostics("recording_degraded")
+      XCTAssertEqual(degraded.count, 1, "\(step)")
+      XCTAssertTrue(
+        degraded.first?.contains("source=microphone recording_continues=true") == true, "\(step)")
+      XCTAssertFalse(degraded.first?.contains("cause=none") ?? true, "\(step)")
+      XCTAssertTrue(recordedDiagnostics("segment_abandon_failed").isEmpty, "\(step)")
       XCTAssertEqual(microphone.stopCount, 1, "\(step)")
       XCTAssertEqual(system.stopCount, 0, "\(step)")
       XCTAssertEqual(
@@ -1009,6 +1090,8 @@ private final class RotationFailureInjectingPreparation: NativeRecordingPreparat
   private let lock = NSLock()
   private var armed: RotationFailureStep?
   private var rejectsNextFirstSample = false
+  private var failsPowerObservations = false
+  func failPowerObservations() { lock.withLock { failsPowerObservations = true } }
   init(base: NativeRecordingPreparation) { self.base = base }
   func arm(_ step: RotationFailureStep) { lock.withLock { armed = step } }
   /// One-shot: the next first sample (a rotated successor's) is rejected after
@@ -1119,7 +1202,10 @@ private final class RotationFailureInjectingPreparation: NativeRecordingPreparat
   func recorderAction(sessionId: String, action: NativeRecorderAction) throws
     -> NativeRecorderDetail
   {
-    try base.recorderAction(sessionId: sessionId, action: action)
+    if case .observeSystemPower = action, lock.withLock({ failsPowerObservations }) {
+      throw RotationInjectedError.seal
+    }
+    return try base.recorderAction(sessionId: sessionId, action: action)
   }
   func recorderDetail(sessionId: String) throws -> NativeRecorderDetail {
     try base.recorderDetail(sessionId: sessionId)

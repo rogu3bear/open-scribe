@@ -5,19 +5,30 @@ struct CaptureSourceHealthTelemetryRecord: Equatable, Sendable {
   let observation: MicrophoneSourceHealthObservation
   let rustSourceState: String
   let visibleState: String
+  /// The start-bound attempt. With the session and `seq` it is the join key;
+  /// the writer generation is context only (SPEC.md v3 §0.4).
+  var runId: String?
 
   var privacySafeMessage: String {
-    let message = [
-      "source=microphone",
-      "generation=\(observation.identity.writerGeneration)",
-      "sequence=\(observation.sequence)",
-      "event=\(observation.event.rawValue)",
-      "callbacks=\(observation.callbackCount)",
-      "written_frames=\(observation.successfullyWrittenFrameCount)",
-      "last_progress_uptime_ns=\(observation.lastProgressMonotonicNanoseconds)",
-      "rust_state=\(rustSourceState)",
-      "visible_state=\(visibleState)",
-    ].joined(separator: " ")
+    let key =
+      runId.map {
+        [
+          "session_id=\(observation.identity.sessionId.lowercased())",
+          "run_id=\($0.lowercased())", "seq=\(observation.sequence)",
+        ]
+      } ?? []
+    let message =
+      (key + [
+        "source=microphone",
+        "generation=\(observation.identity.writerGeneration)",
+        "sequence=\(observation.sequence)",
+        "event=\(observation.event.rawValue)",
+        "callbacks=\(observation.callbackCount)",
+        "written_frames=\(observation.successfullyWrittenFrameCount)",
+        "last_progress_uptime_ns=\(observation.lastProgressMonotonicNanoseconds)",
+        "rust_state=\(rustSourceState)",
+        "visible_state=\(visibleState)",
+      ]).joined(separator: " ")
     return DiagnosticPrivacy.sanitize(category: "CaptureProof", message: message).message
   }
 }

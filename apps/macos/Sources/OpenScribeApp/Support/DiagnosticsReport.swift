@@ -180,8 +180,6 @@ enum DiagnosticCause {
     }
     return "unclassified"
   }
-
-  static func token(_ error: Error?) -> String? { error.map { token($0) } }
 }
 
 /// The rolling JSONL sink: four files of at most 1 MiB, written on one serial
