@@ -59,8 +59,8 @@ final class DiagnosticJournal: @unchecked Sendable {
     let sink = self.sink
     let critical = storageCritical
     lock.unlock()
-    let category = entry.lane == .transcript ? "Transcription" : "Capture"
-    let safe = DiagnosticPrivacy.sanitize(category: category, message: entry.message(seq: sequence))
+    let safe = DiagnosticPrivacy.sanitize(
+      category: entry.category, message: entry.message(seq: sequence))
     append(DiagnosticEvent(category: safe.category, message: safe.message, recordedAt: date))
     if let sink {
       if critical {
@@ -128,6 +128,16 @@ struct DiagnosticEntry: Equatable, Sendable {
   /// Context only (`failure_code`, `writer_generation`, `segment_id`,
   /// `storage_level`, `available_bytes`, `action`, `notice_id`, `disposition`).
   var context: [DiagnosticField] = []
+
+  /// The os_log category for the lane: the existing `CaptureProof` and
+  /// `RecoveryProof`, plus `Transcript`, the only new one (SPEC.md v4 §1.1).
+  var category: String {
+    switch lane {
+    case .transcript: "Transcript"
+    case .recovery: "RecoveryProof"
+    case .capture, .proof: "CaptureProof"
+    }
+  }
 
   func message(seq: UInt64) -> String {
     var parts = [
@@ -363,7 +373,7 @@ enum DiagnosticPrivacy {
 
   private static let categories: Set<String> = [
     "Scenes", "Commands", "CaptureProof", "RecoveryProof", "Launch", "Library", "Performance",
-    "Capture", "Transcription", "Transcript", "redacted",
+    "Transcript", "redacted",
   ]
   private static let keys: Set<String> = [
     "scene", "rust_core_version", "fixture", "lifecycle", "presentation", "journal_durable",

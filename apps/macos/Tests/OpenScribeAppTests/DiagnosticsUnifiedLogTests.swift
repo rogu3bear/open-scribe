@@ -132,9 +132,9 @@ final class DiagnosticsUnifiedLogTests: XCTestCase {
           "scene=redacted runtime_session=none lifecycle=idle journal_durable=false media_files_open=false"
       ),
       .init(category: "Launch", message: "admitted microphone=redacted screen_capture=redacted"),
-      .init(category: "Capture", message: failed.message, messageType: "Error"),
-      .init(category: "Capture", message: degraded.message, messageType: "Default"),
-      .init(category: "Transcription", message: resumed.message, messageType: "Info"),
+      .init(category: "CaptureProof", message: failed.message, messageType: "Error"),
+      .init(category: "CaptureProof", message: degraded.message, messageType: "Default"),
+      .init(category: "Transcript", message: resumed.message, messageType: "Info"),
     ]
     let journal = DiagnosticJournal.shared.recent()
     for line in expected {

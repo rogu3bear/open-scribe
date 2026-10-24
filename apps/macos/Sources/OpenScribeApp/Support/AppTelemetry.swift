@@ -42,8 +42,9 @@ enum AppTelemetry {
   private static let launch = Logger(subsystem: subsystem, category: "Launch")
   private static let library = Logger(subsystem: subsystem, category: "Library")
   private static let performance = Logger(subsystem: subsystem, category: "Performance")
-  static let captureLane = Logger(subsystem: subsystem, category: "Capture")
-  static let transcriptionLane = Logger(subsystem: subsystem, category: "Transcription")
+  /// The one new category (SPEC.md v4 §1.1). Capture and recovery entries use
+  /// the existing `CaptureProof` and `RecoveryProof` categories.
+  private static let transcript = Logger(subsystem: subsystem, category: "Transcript")
   static let signposter = OSSignposter(subsystem: subsystem, category: "Performance")
 
   /// Both sinks consume the same validated record. No raw Error, path or
@@ -66,7 +67,12 @@ enum AppTelemetry {
   @discardableResult
   static func diagnostic(_ entry: DiagnosticEntry) -> DiagnosticEvent {
     let event = DiagnosticJournal.shared.record(entry)
-    let logger = entry.lane == .transcript ? transcriptionLane : captureLane
+    let logger =
+      switch entry.lane {
+      case .transcript: transcript
+      case .recovery: recovery
+      case .capture, .proof: capture
+      }
     switch entry.level {
     case .error: logger.error("\(event.message, privacy: .public)")
     case .degraded: logger.notice("\(event.message, privacy: .public)")

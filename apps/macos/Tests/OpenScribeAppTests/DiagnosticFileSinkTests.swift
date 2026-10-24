@@ -52,7 +52,7 @@ final class DiagnosticFileSinkTests: XCTestCase {
     XCTAssertEqual(line["cause"] as? String, "scstream-3821")
     XCTAssertNotNil(line["ts"] as? String)
     let ring = try XCTUnwrap(DiagnosticJournal.shared.recent().last)
-    XCTAssertEqual(ring.category, "Capture")
+    XCTAssertEqual(ring.category, "CaptureProof")
     XCTAssertTrue(ring.message.hasPrefix("code=recording_degraded level=degraded lane=capture"))
   }
 
@@ -70,7 +70,7 @@ final class DiagnosticFileSinkTests: XCTestCase {
     XCTAssertEqual(written.map { $0["seq"] as? Int }, [1, 2])
     XCTAssertEqual(written.map { $0["attempt_seq"] as? Int }, [1, 2])
     XCTAssertEqual(Set(written.compactMap { $0["run_id"] as? String }), [run.lowercased()])
-    XCTAssertEqual(DiagnosticJournal.shared.recent().last?.category, "Transcription")
+    XCTAssertEqual(DiagnosticJournal.shared.recent().last?.category, "Transcript")
   }
 
   func testPrivateValuesNeverReachTheFile() throws {

@@ -281,14 +281,14 @@ final class DiagnosticsReportTests: XCTestCase {
           journalDurable: true, mediaFilesOpen: false)
       ],
       models: [],
-      events: [DiagnosticEvent(category: "Capture", message: "label=\(label)")])
+      events: [DiagnosticEvent(category: "CaptureProof", message: "label=\(label)")])
     let output = DiagnosticsBundle.make(
       DiagnosticsBundle.Input(
         report: report, sinkDirectory: sinkDirectory, sinkDropped: 2,
         unifiedLog: {
           [
             [
-              "ts": "2026-10-23T01:02:03.004Z", "category": "Capture", "level": "error",
+              "ts": "2026-10-23T01:02:03.004Z", "category": "CaptureProof", "level": "error",
               "message": "code=capture_failed title=\(title)",
             ],
             ["ts": title, "category": transcript, "level": label, "message": transcript],
@@ -404,9 +404,9 @@ final class DiagnosticsReportTests: XCTestCase {
 
   func testEveryDiagnosticCodeSurvivesSanitizingInBothLanes() {
     let lanes = [
-      ("Capture", DiagnosticPrivacy.captureCodes),
-      ("Transcription", DiagnosticPrivacy.transcriptionCodes),
-      ("Capture", DiagnosticPrivacy.noticeCodes),
+      ("CaptureProof", DiagnosticPrivacy.captureCodes),
+      ("Transcript", DiagnosticPrivacy.transcriptionCodes),
+      ("CaptureProof", DiagnosticPrivacy.noticeCodes),
     ]
     for (category, codes) in lanes {
       for code in codes {
@@ -437,12 +437,12 @@ final class DiagnosticsReportTests: XCTestCase {
     let message =
       "code=capture_failed level=error lane=capture session_id=\(id) run_id=\(id) seq=7 attempt_seq=2 recording_continues=true journal_seq=12 cause=posix-28 failure_code=capture-route-interrupted"
     XCTAssertEqual(
-      DiagnosticPrivacy.sanitize(category: "Capture", message: message).message, message)
+      DiagnosticPrivacy.sanitize(category: "CaptureProof", message: message).message, message)
     let canary = "FICTIONAL_PRIVATE_CANARY_6C27"
     let hostile =
       "code=capture_failed session_id=\(canary) seq=-1 recording_continues=maybe cause=\(canary) model_id=\(canary)"
     XCTAssertEqual(
-      DiagnosticPrivacy.sanitize(category: "Capture", message: hostile).message,
+      DiagnosticPrivacy.sanitize(category: "CaptureProof", message: hostile).message,
       "code=capture_failed session_id=redacted seq=redacted recording_continues=redacted cause=redacted model_id=redacted"
     )
   }
@@ -466,7 +466,7 @@ final class DiagnosticsReportTests: XCTestCase {
     let long = Array(repeating: "seq=1", count: 100).joined(separator: " ")
     XCTAssertGreaterThan(long.utf8.count, DiagnosticPrivacy.maximumMessageLength)
     XCTAssertEqual(
-      DiagnosticPrivacy.sanitize(category: "Capture", message: long).message,
+      DiagnosticPrivacy.sanitize(category: "CaptureProof", message: long).message,
       DiagnosticPrivacy.redactedMessage)
   }
 

@@ -152,7 +152,7 @@ enum DiagnosticsBundle {
           continue
         }
         let fragment = "\(key)=\(scalar(value))"
-        let checked = DiagnosticPrivacy.sanitize(category: "Capture", message: fragment).message
+        let checked = DiagnosticPrivacy.sanitize(category: "CaptureProof", message: fragment).message
         if checked == fragment {
           safe[key] = value
         } else if checked == "\(key)=redacted" {
