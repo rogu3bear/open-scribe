@@ -136,12 +136,67 @@ final class DiagnosticNoticeTests: XCTestCase {
     center.resolveByState(code: "storage_warning", sessionId: session)
     XCTAssertTrue(center.notices.isEmpty)
     let acted = recordedDiagnostics("notice_acted")
-    XCTAssertEqual(acted.count, 2)
+    XCTAssertEqual(acted.count, 1, "a dismissal is not an act")
     XCTAssertTrue(acted[0].contains("notice_id=\(first.id)") && acted[0].contains("action=retry"))
-    XCTAssertTrue(acted[1].contains("action=dismiss"))
+    XCTAssertFalse(
+      DiagnosticJournal.shared.recent().contains {
+        $0.message.contains(second.id) && !$0.message.hasPrefix("code=notice_raised ")
+      }, "a dismissal writes nothing")
     let resolved = recordedDiagnostics("resolved_by_state")
     XCTAssertEqual(resolved.count, 1)
     XCTAssertTrue(resolved[0].contains("notice_id=\(warning.id)"))
+  }
+
+  /// Continuity ruling 3, 9:07 PM: Dismiss hides a banner for this launch
+  /// only, is not logged as acted, and the notice comes back at relaunch.
+  func testDismissHidesForThisLaunchOnlyAndTheNoticeComesBackAtRelaunch() throws {
+    let sink = DiagnosticFileSink(directory: directory)
+    DiagnosticJournal.shared.attach(sink)
+    let center = DiagnosticNoticeCenter.shared
+    let session = UUID().uuidString
+    let run = UUID().uuidString
+    let notice = try XCTUnwrap(
+      center.raise(
+        code: "recovery_unconfirmed", sessionId: session, runId: run, message: "x"))
+    center.dismiss(notice.id)
+    XCTAssertTrue(center.notices.isEmpty)
+    // The same failure in this launch stays hidden; nothing new is logged.
+    XCTAssertNil(
+      center.raise(code: "recovery_unconfirmed", sessionId: session, runId: run, message: "x"))
+    XCTAssertTrue(center.notices.isEmpty)
+    XCTAssertEqual(recordedDiagnostics("notice_raised").count, 1)
+    XCTAssertTrue(recordedDiagnostics("notice_acted").isEmpty)
+    XCTAssertTrue(recordedDiagnostics("resolved_by_state").isEmpty)
+    sink.flush()
+    DiagnosticJournal.shared.attach(nil)
+
+    let relaunched = DiagnosticFileSink(directory: directory)
+    let rebuilt = DiagnosticNoticeCenter()
+    rebuilt.rebuild(from: relaunched.unresolvedNotices())
+    XCTAssertEqual(rebuilt.notices.map(\.id), [notice.id])
+    XCTAssertEqual(rebuilt.notices.first?.action, .exportDiagnostics)
+    XCTAssertEqual(rebuilt.notices.first?.acknowledged, false)
+  }
+
+  /// A dismissed notice whose state resolves later in the launch is closed by
+  /// `resolved_by_state`, so it does not come back at relaunch either.
+  func testDismissedNoticeStillClosesWhenItsStateResolves() throws {
+    let sink = DiagnosticFileSink(directory: directory)
+    DiagnosticJournal.shared.attach(sink)
+    let center = DiagnosticNoticeCenter.shared
+    let session = UUID().uuidString
+    let notice = try XCTUnwrap(
+      center.raise(
+        code: "storage_warning", sessionId: session, runId: "none",
+        message: DiagnosticNoticeCopy.storageWarning, recordingContinues: true))
+    center.dismiss(notice.id)
+    center.resolveByState(code: "storage_warning", sessionId: session)
+    XCTAssertEqual(recordedDiagnostics("resolved_by_state").count, 1)
+    XCTAssertTrue(recordedDiagnostics("notice_acted").isEmpty)
+    sink.flush()
+    DiagnosticJournal.shared.attach(nil)
+    let relaunched = DiagnosticFileSink(directory: directory)
+    XCTAssertTrue(relaunched.unresolvedNotices().isEmpty)
   }
 
   func testUnactedNoticesComeBackAtLaunchAndResolvedOnesDoNot() throws {

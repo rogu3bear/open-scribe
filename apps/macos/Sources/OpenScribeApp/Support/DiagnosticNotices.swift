@@ -95,6 +95,9 @@ final class DiagnosticNoticeCenter: ObservableObject {
   static let shared = DiagnosticNoticeCenter()
 
   @Published private(set) var notices: [DiagnosticNotice] = []
+  /// Notices dismissed in this launch. Nothing about a dismissal is written,
+  /// so an unacted notice comes back at relaunch; its state can still resolve.
+  private var dismissed: [DiagnosticNotice] = []
   /// The transcript scheduler's Retry: a same-identity request, never a
   /// recording. Unset, a transcript Retry does nothing.
   var transcriptRetry: (@MainActor (DiagnosticNotice) -> Void)?
@@ -152,6 +155,11 @@ final class DiagnosticNoticeCenter: ObservableObject {
     else { return nil }
     let session = sessionId.lowercased()
     let run = runId.lowercased()
+    guard
+      !dismissed.contains(where: {
+        $0.code == code && $0.sessionId == session && $0.runId == run
+      })
+    else { return nil }
     if let open = notices.first(where: {
       $0.code == code && $0.sessionId == session && $0.runId == run
     }) {
@@ -168,13 +176,18 @@ final class DiagnosticNoticeCenter: ObservableObject {
   /// The notice's action ran. Logs `notice_acted`; the notice is gone for good.
   func act(_ id: String) { close(id, code: "notice_acted", action: nil) }
 
-  /// Dismissed without running the action. Logged as acted.
-  func dismiss(_ id: String) { close(id, code: "notice_acted", action: "dismiss") }
+  /// Hidden for this launch only, without running the action. A dismissal is
+  /// not an act and is not logged, so the notice comes back at relaunch
+  /// (Continuity ruling 3, 9:07 PM CT).
+  func dismiss(_ id: String) {
+    guard let index = notices.firstIndex(where: { $0.id == id }) else { return }
+    dismissed.append(notices.remove(at: index))
+  }
 
   /// The reported state no longer holds. Logs `resolved_by_state`, which is not
   /// an act; the notice never comes back.
   func resolveByState(code: String, sessionId: String? = nil) {
-    for notice in notices
+    for notice in notices + dismissed
     where notice.code == code && (sessionId == nil || notice.sessionId == sessionId?.lowercased()) {
       close(notice.id, code: "resolved_by_state", action: nil)
     }
@@ -208,11 +221,20 @@ final class DiagnosticNoticeCenter: ObservableObject {
     }
   }
 
-  func resetForTest() { notices = [] }
+  func resetForTest() {
+    notices = []
+    dismissed = []
+  }
 
   private func close(_ id: String, code: String, action: String?) {
-    guard let index = notices.firstIndex(where: { $0.id == id }) else { return }
-    var notice = notices.remove(at: index)
+    var notice: DiagnosticNotice
+    if let index = notices.firstIndex(where: { $0.id == id }) {
+      notice = notices.remove(at: index)
+    } else if let index = dismissed.firstIndex(where: { $0.id == id }) {
+      notice = dismissed.remove(at: index)
+    } else {
+      return
+    }
     notice.acknowledged = code == "notice_acted"
     log(code, notice, action: action ?? notice.action.rawValue)
   }
