@@ -19,6 +19,9 @@ final class TranscriptionSchedulerTests: XCTestCase {
     var readiness: NativeModelReadiness = .ready
     var started: [NativeTranscriptionWork] = []
     var continuation: CheckedContinuation<NativeWorkOutcome, Never>?
+    /// Injected stored run facts; nil reads the production coordinator.
+    let facts = RunFactsBox()
+    var clock: Date?
     lazy var scheduler = TranscriptionScheduler(
       coordinator: coordinator,
       runner: { [weak self] entry in
@@ -41,7 +44,11 @@ final class TranscriptionSchedulerTests: XCTestCase {
       stop: { [weak self] preempt in
         self?.finish(preempt ? .capturePreempted : .userCancelled)
       },
-      defaults: defaults)
+      defaults: defaults,
+      runFacts: { [facts = self.facts, coordinator = self.coordinator] session in
+        try facts.read(session) ?? coordinator.transcriptionRunFacts(sessionId: session)
+      },
+      now: { [weak self] in self?.clock ?? Date() })
 
     init() throws {
       root = FileManager.default.temporaryDirectory.appendingPathComponent("scheduler-\(UUID())")
@@ -82,6 +89,395 @@ final class TranscriptionSchedulerTests: XCTestCase {
       try? await Task.sleep(for: .milliseconds(10))
     }
     XCTFail("The isolated scheduler did not reach the expected state.")
+  }
+
+  // MARK: - OS-DIAG-1 transcript rows 18–28 (SPEC-reconcile R12)
+
+  /// Thread-safe injected run facts for the read-only diagnostics FFI.
+  final class RunFactsBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var provider: ((String?) -> [NativeTranscriptionRunFacts])?
+    func set(_ provider: ((String?) -> [NativeTranscriptionRunFacts])?) {
+      lock.lock()
+      self.provider = provider
+      lock.unlock()
+    }
+    func read(_ session: String?) -> [NativeTranscriptionRunFacts]? {
+      lock.lock()
+      defer { lock.unlock() }
+      return provider?(session)
+    }
+  }
+
+  /// A mutable flag a facts provider can flip while the box lock is held.
+  final class Flag: @unchecked Sendable { var value = false }
+
+  private var sinkDirectory: URL!
+  private var sink: DiagnosticFileSink!
+
+  override func setUp() async throws {
+    DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
+    sinkDirectory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("scheduler-diagnostics-\(UUID().uuidString)", isDirectory: true)
+    sink = DiagnosticFileSink(directory: sinkDirectory)
+    DiagnosticJournal.shared.attach(sink)
+  }
+
+  override func tearDown() async throws {
+    DiagnosticJournal.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.resetForTest()
+    try? FileManager.default.removeItem(at: sinkDirectory)
+  }
+
+  private func runFacts(
+    session: String, runId: String = UUID().uuidString.lowercased(), state: String,
+    failure: String? = nil, created: Date, updated: Date, done: UInt32 = 1, total: UInt32 = 2
+  ) -> NativeTranscriptionRunFacts {
+    NativeTranscriptionRunFacts(
+      sessionId: session, runId: runId, trackId: "4c0b3f9e-2f66-4c3c-9a59-6f2b8b1f0a11",
+      state: state, failureClass: failure, modelId: "burst-model",
+      createdAtMs: Int64(created.timeIntervalSince1970 * 1000),
+      updatedAtMs: Int64(updated.timeIntervalSince1970 * 1000), chunksDone: done,
+      chunksTotal: total)
+  }
+
+  /// Transcript-lane journal messages for one code (L). Read through the
+  /// DiagnosticEntry lane, never the os_log category literal.
+  private func entries(_ code: String) -> [String] {
+    DiagnosticJournal.shared.recent().map(\.message).filter {
+      $0.hasPrefix("code=\(code) ") && $0.contains(" lane=transcript ")
+    }
+  }
+
+  private func notice(_ code: String) -> DiagnosticNotice? {
+    DiagnosticNoticeCenter.shared.notices.first { $0.code == code }
+  }
+
+  /// Z: the export succeeds, its manifest lists the JSONL, the JSONL carries
+  /// each code, and the conversation title never appears.
+  private func assertBundleCarries(
+    _ codes: [String], file: StaticString = #filePath, line: UInt = #line
+  ) {
+    sink.flush()
+    let output = DiagnosticsBundle.make(
+      DiagnosticsBundle.Input(
+        report: "report", sinkDirectory: sinkDirectory, sinkDropped: 0, unifiedLog: { [] },
+        recovery: .init(captureSafetyComplete: true, playable: 0, findings: []),
+        sessions: [], sessionEvidence: nil,
+        targetSHA: "783d4a984407d848e4b50dea3e8f831b6d64d20e", version: "0.0.0"))
+    XCTAssertTrue(output.members.contains("diagnostics-0.jsonl"), file: file, line: line)
+    XCTAssertEqual(output.members.last, "manifest.json", file: file, line: line)
+    let text = String(decoding: output.data, as: UTF8.self)
+    for code in codes {
+      XCTAssertTrue(text.contains("\"code\":\"\(code)\""), code, file: file, line: line)
+    }
+    XCTAssertFalse(text.contains("Synthetic"), "the title stays out", file: file, line: line)
+  }
+
+  private func reconsider(_ h: Harness, until condition: () -> Bool) async {
+    for _ in 0..<300 {
+      if condition() { return }
+      h.scheduler.reconsider()
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    XCTFail("The isolated scheduler did not reach the expected state.")
+  }
+
+  /// Row 18: engine stops mid-run.
+  func testEngineErrorLogsRunFailedAndRaisesRetryOnTheTranscriptLane() async throws {
+    let h = try Harness()
+    defer { h.removeOwnedFixture() }
+    let session = h.session
+    h.scheduler.request(sessionId: session)
+    await waitUntil { h.started.count == 1 }
+    let run = runFacts(
+      session: session, state: "failed", failure: "engine_error", created: Date(),
+      updated: Date())
+    h.facts.set { $0 == session ? [run] : [] }
+    h.finish(.failed)
+    await waitUntil { h.scheduler.runningSessionId == nil }
+    XCTAssertEqual(entries("run_started").count, 1)
+    let failed = try XCTUnwrap(entries("run_failed").first)
+    XCTAssertTrue(failed.contains("cause=engine_error"), failed)
+    XCTAssertTrue(failed.contains("run_id=\(run.runId)"), failed)
+    XCTAssertTrue(failed.contains("chunks_done=1 chunks_total=2"), failed)
+    let code = try XCTUnwrap(entries("engine_error").first)
+    XCTAssertTrue(code.contains("level=error"), code)
+    let banner = try XCTUnwrap(notice("engine_error"))
+    XCTAssertEqual(banner.actionLabel, "Retry")
+    XCTAssertEqual(banner.action, .retry)
+    XCTAssertTrue(banner.isFailure)
+    XCTAssertEqual(banner.runId, run.runId)
+    XCTAssertEqual(banner.message, RuntimeTranscriptPresentation.failureText("engine_error"))
+    XCTAssertTrue(
+      DiagnosticJournal.shared.recent().contains {
+        $0.message.hasPrefix("code=notice_raised ") && $0.message.contains("lane=transcript")
+          && $0.message.contains("notice_code=engine_error")
+      }, "item 1: transcript notices log on the transcript lane")
+    assertBundleCarries(["run_failed", "engine_error", "notice_raised"])
+  }
+
+  /// Row 19: the model is missing or invalid. Export, never a download.
+  func testMissingModelRaisesModelUnavailableOnceWithExportAndResolves() async throws {
+    let h = try Harness()
+    defer { h.removeOwnedFixture() }
+    h.readiness = .absent
+    h.scheduler.reconsider()
+    await waitUntil { h.scheduler.hold == .noSpeechModel }
+    for _ in 0..<5 { h.scheduler.reconsider() }
+    try? await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(entries("model_unavailable").count, 1)
+    XCTAssertTrue(entries("model_unavailable")[0].contains("level=error"))
+    let banner = try XCTUnwrap(notice("model_unavailable"))
+    XCTAssertEqual(banner.action, .exportDiagnostics)
+    XCTAssertEqual(banner.actionLabel, "Export Diagnostics…")
+    XCTAssertEqual(banner.message, TranscriptionHold.noSpeechModel.text)
+    XCTAssertTrue(h.started.isEmpty)
+    assertBundleCarries(["model_unavailable"])
+    h.readiness = .ready
+    h.scheduler.reconsider()
+    await waitUntil { h.started.count == 1 }
+    XCTAssertNil(notice("model_unavailable"), "resolved by state once the model is ready")
+    h.finish(.userCancelled)
+    await waitUntil { h.scheduler.runningSessionId == nil }
+  }
+
+  /// Rows 20 and 22, plus resource_exhausted: each stored class is its own
+  /// code with Retry and its existing plain-words line.
+  func testStoredFailureClassesRaiseRetryWithTheirOwnCode() async throws {
+    for failure in ["storage_error", "invalid_result", "resource_exhausted"] {
+      DiagnosticJournal.shared.resetForTest()
+      DiagnosticNoticeCenter.shared.resetForTest()
+      let h = try Harness()
+      defer { h.removeOwnedFixture() }
+      let session = h.session
+      h.scheduler.request(sessionId: session)
+      await waitUntil { h.started.count == 1 }
+      let run = runFacts(
+        session: session, state: "failed", failure: failure, created: Date(), updated: Date(),
+        done: 2, total: 2)
+      h.facts.set { $0 == session ? [run] : [] }
+      h.finish(.failed)
+      await waitUntil { h.scheduler.runningSessionId == nil }
+      XCTAssertTrue(
+        entries("run_failed").first?.contains("cause=\(failure)") == true, failure)
+      XCTAssertEqual(entries(failure).count, 1, failure)
+      let banner = try XCTUnwrap(notice(failure), failure)
+      XCTAssertEqual(banner.actionLabel, "Retry", failure)
+      XCTAssertEqual(banner.message, RuntimeTranscriptPresentation.failureText(failure), failure)
+    }
+  }
+
+  /// Row 21: the failed-attempt write was lost, so the run still reads as
+  /// running; export, with storage_error as the primary cause.
+  func testLostFailWriteLogsFailWriteFailedWithThePrimaryCauseAndExport() async throws {
+    let h = try Harness()
+    defer { h.removeOwnedFixture() }
+    let session = h.session
+    h.scheduler.request(sessionId: session)
+    await waitUntil { h.started.count == 1 }
+    let run = runFacts(
+      session: session, state: "running", created: Date(), updated: Date(), done: 2, total: 2)
+    h.facts.set { $0 == session ? [run] : [] }
+    h.finish(.failed)
+    await waitUntil { h.scheduler.runningSessionId == nil }
+    let entry = try XCTUnwrap(entries("fail_write_failed").first)
+    XCTAssertTrue(entry.contains("cause=storage_error"), entry)
+    XCTAssertTrue(entry.contains("level=error"), entry)
+    let banner = try XCTUnwrap(notice("fail_write_failed"))
+    XCTAssertEqual(banner.action, .exportDiagnostics)
+    XCTAssertEqual(banner.actionLabel, "Export Diagnostics…")
+    XCTAssertTrue(entries("run_failed").isEmpty)
+    assertBundleCarries(["fail_write_failed"])
+  }
+
+  /// Row 23: crash-reap trace. Runs running before launch maintenance and
+  /// orphaned after it are each logged, counted once, and the orphaned
+  /// notice comes back from the JSONL after a relaunch.
+  func testLaunchReapingLogsEachRunTheCountAndAnOrphanedRetryThatSurvivesRelaunch()
+    async throws
+  {
+    let h = try Harness()
+    defer { h.removeOwnedFixture() }
+    let session = h.session
+    let before = Date(timeIntervalSinceNow: -600)
+    let running = runFacts(session: session, state: "running", created: before, updated: before)
+    let orphaned = runFacts(
+      session: session, runId: running.runId, state: "failed", failure: "orphaned",
+      created: before, updated: Date())
+    let reaped = Flag()
+    h.facts.set { requested in
+      if requested == nil { return reaped.value ? [] : [running] }
+      reaped.value = true
+      return [orphaned]
+    }
+    h.scheduler.isAutomatic = false
+    await reconsider(h) { !entries("orphans_reaped").isEmpty }
+    let run = try XCTUnwrap(entries("run_reaped").first)
+    XCTAssertTrue(run.contains("run_id=\(running.runId)"), run)
+    XCTAssertTrue(run.contains("cause=orphaned"), run)
+    XCTAssertEqual(entries("run_reaped").count, 1)
+    XCTAssertTrue(entries("orphaned").first?.contains("level=error") == true)
+    let count = try XCTUnwrap(entries("orphans_reaped").first)
+    XCTAssertTrue(count.contains("count=1"), count)
+    XCTAssertEqual(entries("orphans_reaped").count, 1)
+    let banner = try XCTUnwrap(notice("orphaned"))
+    XCTAssertEqual(banner.actionLabel, "Retry")
+    XCTAssertEqual(banner.message, RuntimeTranscriptPresentation.failureText("orphaned"))
+    XCTAssertTrue(entries("transcription_stalled").isEmpty, "a reaped run is not a stall")
+    XCTAssertTrue(h.started.isEmpty, "reaping never restarts work")
+    assertBundleCarries(["run_reaped", "orphaned", "orphans_reaped"])
+    // R2: relaunch rebuilds the unacted notice from the JSONL.
+    let records = sink.unresolvedNotices()
+    DiagnosticNoticeCenter.shared.resetForTest()
+    DiagnosticNoticeCenter.shared.rebuild(from: records)
+    let restored = try XCTUnwrap(notice("orphaned"))
+    XCTAssertEqual(restored.runId, running.runId)
+    XCTAssertEqual(restored.actionLabel, "Retry")
+    XCTAssertEqual(restored.message, RuntimeTranscriptPresentation.failureText("orphaned"))
+  }
+
+  /// Rows 24 and 25: a running run with no runner and no progress for the
+  /// threshold is reported once and never restarted; the human Retry resumes
+  /// the same run with attempt_seq + 1.
+  func testStalledRunIsReportedOnceAndRetryResumesTheSameRun() async throws {
+    let h = try Harness()
+    defer { h.removeOwnedFixture() }
+    let session = h.session
+    let old = Date(timeIntervalSinceNow: -(TranscriptionScheduler.TRANSCRIPTION_STALL_THRESHOLD + 5))
+    let stalled = runFacts(session: session, state: "running", created: old, updated: old)
+    let resumed = Flag()
+    h.facts.set { requested in
+      if resumed.value {
+        guard requested == session else { return [] }
+        return [
+          NativeTranscriptionRunFacts(
+            sessionId: stalled.sessionId, runId: stalled.runId, trackId: stalled.trackId,
+            state: "complete", failureClass: nil, modelId: stalled.modelId,
+            createdAtMs: stalled.createdAtMs,
+            updatedAtMs: Int64(Date().timeIntervalSince1970 * 1000), chunksDone: 2,
+            chunksTotal: 2)
+        ]
+      }
+      return requested == nil || requested == session ? [stalled] : []
+    }
+    h.scheduler.isAutomatic = false
+    await reconsider(h) { !entries("transcription_stalled").isEmpty }
+    for _ in 0..<10 { h.scheduler.reconsider() }
+    try? await Task.sleep(for: .milliseconds(200))
+    XCTAssertEqual(entries("transcription_stalled").count, 1, "once per run")
+    let stall = entries("transcription_stalled")[0]
+    XCTAssertTrue(stall.contains("run_id=\(stalled.runId)"), stall)
+    XCTAssertTrue(stall.contains("attempt_seq=1"), stall)
+    XCTAssertTrue(stall.contains("level=error"), stall)
+    XCTAssertTrue(h.started.isEmpty, "a stall is never restarted without a human Retry")
+    let banner = try XCTUnwrap(notice("transcription_stalled"))
+    XCTAssertEqual(banner.message, "Transcription stalled.")
+    XCTAssertEqual(banner.actionLabel, "Retry")
+    XCTAssertTrue(banner.isFailure)
+    assertBundleCarries(["transcription_stalled"])
+
+    // The window's action path: act, then the scheduler's Retry.
+    DiagnosticNoticeCenter.shared.act(banner.id)
+    DiagnosticNoticeCenter.shared.retryTranscript(banner)
+    await waitUntil { h.started.count == 1 }
+    XCTAssertEqual(h.started[0].intent, .resumeIncomplete)
+    XCTAssertTrue(h.started[0].manual)
+    resumed.value = true
+    h.finish(.completed)
+    await waitUntil { h.scheduler.runningSessionId == nil }
+    let resume = try XCTUnwrap(entries("run_resumed").first)
+    XCTAssertTrue(resume.contains("run_id=\(stalled.runId)"), resume)
+    XCTAssertTrue(resume.contains("attempt_seq=2"), resume)
+    XCTAssertTrue(entries("run_started").isEmpty, "the same run resumes; no new run")
+    XCTAssertTrue(entries("run_finished").first?.contains("attempt_seq=2") == true)
+    XCTAssertNil(notice("transcription_stalled"))
+    XCTAssertTrue(
+      DiagnosticJournal.shared.recent().contains {
+        $0.message.hasPrefix("code=notice_acted ")
+          && $0.message.contains("notice_code=transcription_stalled")
+      })
+    try? await Task.sleep(for: .milliseconds(100))
+    XCTAssertEqual(h.started.count, 1)
+    assertBundleCarries(["run_resumed", "notice_acted"])
+  }
+
+  /// Row 26: a superseded run is info with its own ruled line, never the
+  /// default failure text, and raises no banner.
+  func testSupersededRunIsInfoWithItsOwnLineAndNoBanner() async throws {
+    XCTAssertEqual(
+      RuntimeTranscriptPresentation.failureText("superseded"), "Replaced by a newer transcription.")
+    XCTAssertNotEqual(
+      RuntimeTranscriptPresentation.failureText("superseded"),
+      RuntimeTranscriptPresentation.failureText(nil))
+    let h = try Harness()
+    defer { h.removeOwnedFixture() }
+    let session = h.session
+    h.scheduler.request(sessionId: session)
+    await waitUntil { h.started.count == 1 }
+    let old = Date(timeIntervalSinceNow: -60)
+    let replaced = runFacts(
+      session: session, state: "cancelled", failure: "superseded", created: old, updated: Date())
+    let newer = runFacts(
+      session: session, state: "complete", created: Date(), updated: Date(), done: 2, total: 2)
+    h.facts.set { $0 == session ? [replaced, newer] : [] }
+    h.finish(.completed)
+    await waitUntil { h.scheduler.runningSessionId == nil }
+    let entry = try XCTUnwrap(entries("superseded").first)
+    XCTAssertTrue(entry.contains("level=info"), entry)
+    XCTAssertTrue(entry.contains("run_id=\(replaced.runId)"), entry)
+    XCTAssertNil(notice("superseded"))
+    XCTAssertTrue(DiagnosticNoticeCenter.shared.notices.isEmpty)
+    XCTAssertEqual(entries("run_started").count, 1)
+    XCTAssertTrue(entries("run_started")[0].contains("run_id=\(newer.runId)"))
+    assertBundleCarries(["superseded", "run_finished"])
+  }
+
+  /// Row 27: capture preemption is info with its ruled line and Retry,
+  /// never the default failure text.
+  func testCapturePreemptionIsInfoWithItsRuledLineAndRetry() async throws {
+    XCTAssertEqual(
+      RuntimeTranscriptPresentation.failureText("capture_preempted"),
+      "Paused so another transcription could run.")
+    let h = try Harness()
+    defer { h.removeOwnedFixture() }
+    let session = h.session
+    h.scheduler.request(sessionId: session)
+    await waitUntil { h.started.count == 1 }
+    let run = runFacts(
+      session: session, state: "cancelled", failure: "capture_preempted", created: Date(),
+      updated: Date())
+    h.facts.set { $0 == session ? [run] : [] }
+    h.finish(.capturePreempted)
+    await waitUntil { h.scheduler.runningSessionId == nil }
+    let entry = try XCTUnwrap(entries("capture_preempted").first)
+    XCTAssertTrue(entry.contains("level=info"), entry)
+    let banner = try XCTUnwrap(notice("capture_preempted"))
+    XCTAssertEqual(banner.message, "Paused so another transcription could run.")
+    XCTAssertNotEqual(banner.message, RuntimeTranscriptPresentation.failureText(nil))
+    XCTAssertEqual(banner.actionLabel, "Retry")
+    XCTAssertEqual(banner.style, .degraded)
+    XCTAssertTrue(entries("run_failed").isEmpty)
+    assertBundleCarries(["capture_preempted"])
+  }
+
+  /// Row 28: the intent write throws.
+  func testRequestSaveFailureLogsAndRaisesRetry() async throws {
+    let h = try Harness()
+    defer { h.removeOwnedFixture() }
+    let missing = UUID().uuidString.lowercased()
+    h.scheduler.request(sessionId: missing)
+    await waitUntil { self.notice("request_save_failed") != nil }
+    let entry = try XCTUnwrap(entries("request_save_failed").first)
+    XCTAssertTrue(entry.contains("level=error"), entry)
+    let banner = try XCTUnwrap(notice("request_save_failed"))
+    XCTAssertEqual(banner.message, "The transcription request could not be saved. Try again.")
+    XCTAssertEqual(banner.actionLabel, "Retry")
+    XCTAssertTrue(banner.isFailure)
+    XCTAssertEqual(
+      h.scheduler.hold, .unavailable("The transcription request could not be saved. Try again."))
+    assertBundleCarries(["request_save_failed"])
   }
 
   func testRefreshAfterFixtureOwnerEndsHasNoBorrowedObservation() async throws {
