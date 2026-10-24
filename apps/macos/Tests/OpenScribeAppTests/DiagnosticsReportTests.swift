@@ -241,6 +241,72 @@ final class DiagnosticsReportTests: XCTestCase {
     XCTAssertTrue(text.contains("model id=redacted installed=false file=redacted"))
   }
 
+  func testEveryDiagnosticCodeSurvivesSanitizingInBothLanes() {
+    let lanes = [
+      ("Capture", DiagnosticPrivacy.captureCodes), ("Transcription", DiagnosticPrivacy.transcriptionCodes),
+      ("Capture", DiagnosticPrivacy.noticeCodes),
+    ]
+    for (category, codes) in lanes {
+      for code in codes {
+        let message = "code=\(code) level=error lane=capture"
+        let safe = DiagnosticPrivacy.sanitize(category: category, message: message)
+        XCTAssertEqual(safe.category, category)
+        XCTAssertEqual(safe.message, message, code)
+      }
+    }
+  }
+
+  func testTheSwiftFailureCodesThePhaseLineUsedToRedactNowSurvive() {
+    for code in [
+      "permission-revoked", "capture-route-interrupted", "application-exited", "system-audio-stop",
+      "no-durable-sample", "durable-preparation", "media-open-evidence", "required-source-plan",
+      "source-failure-evidence", "source-failure-sample", "managed-root", "permission-denied",
+      "capture-writerFailed", "system-audio-streamStopped",
+    ] {
+      let message = "stage=phase detail=from=capturing to=failed code=\(code)"
+      XCTAssertEqual(
+        DiagnosticPrivacy.sanitize(category: "CaptureProof", message: message).message, message,
+        code)
+    }
+  }
+
+  func testStructuredKeysKeepBoundedValuesAndRedactEverythingElse() {
+    let id = "00000000-0000-0000-0000-000000000001"
+    let message =
+      "code=capture_failed level=error lane=capture session_id=\(id) run_id=\(id) seq=7 attempt_seq=2 recording_continues=true journal_seq=12 cause=posix-28 failure_code=capture-route-interrupted"
+    XCTAssertEqual(DiagnosticPrivacy.sanitize(category: "Capture", message: message).message, message)
+    let canary = "FICTIONAL_PRIVATE_CANARY_6C27"
+    let hostile =
+      "code=capture_failed session_id=\(canary) seq=-1 recording_continues=maybe cause=\(canary) model_id=\(canary)"
+    XCTAssertEqual(
+      DiagnosticPrivacy.sanitize(category: "Capture", message: hostile).message,
+      "code=capture_failed session_id=redacted seq=redacted recording_continues=redacted cause=redacted model_id=redacted"
+    )
+  }
+
+  func testCausesAreClosedWordsOrBoundedCodes() {
+    for cause in [
+      "posix-28", "scstream-3801", "rust-StorageFailure", "storagePressure", "writerFailed",
+      "truncatedJournal", "unclassified",
+    ] {
+      XCTAssertTrue(DiagnosticPrivacy.isCause(cause), cause)
+    }
+    for cause in [
+      "posix-", "posix-28a", "scstream--3801", "rust-Nope", "No space left on device",
+      "/Users/name/Library", "FICTIONAL_PRIVATE_CANARY_6C27",
+    ] {
+      XCTAssertFalse(DiagnosticPrivacy.isCause(cause), cause)
+    }
+  }
+
+  func testMessagesPastTheBoundStillHaveNoStanding() {
+    let long = Array(repeating: "seq=1", count: 100).joined(separator: " ")
+    XCTAssertGreaterThan(long.utf8.count, DiagnosticPrivacy.maximumMessageLength)
+    XCTAssertEqual(
+      DiagnosticPrivacy.sanitize(category: "Capture", message: long).message,
+      DiagnosticPrivacy.redactedMessage)
+  }
+
   func testJournalKeepsOnlyTheLatestBoundedNotes() {
     let journal = DiagnosticJournal.shared
     journal.resetForTest()

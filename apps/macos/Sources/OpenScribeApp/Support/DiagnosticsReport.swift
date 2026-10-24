@@ -54,12 +54,13 @@ final class DiagnosticJournal: @unchecked Sendable {
 }
 
 enum DiagnosticPrivacy {
-  static let maximumMessageLength = 240
+  // One structured entry carries two ids, its sequence numbers and a cause.
+  static let maximumMessageLength = 480
   static let redactedMessage = "redacted=private_or_unbounded"
 
   private static let categories: Set<String> = [
     "Scenes", "Commands", "CaptureProof", "RecoveryProof", "Launch", "Library", "Performance",
-    "redacted",
+    "Capture", "Transcription", "redacted",
   ]
   private static let keys: Set<String> = [
     "scene", "rust_core_version", "fixture", "lifecycle", "presentation", "journal_durable",
@@ -68,10 +69,15 @@ enum DiagnosticPrivacy {
     "visible_state", "single_instance_failure", "microphone", "screen_capture", "operation",
     "milliseconds", "from", "to", "session", "code", "current", "saved", "count", "ready",
     "model", "result", "tracks", "segments", "phase", "redacted",
+    // OS-DIAG-1 structured entry keys (one shared schema for both lanes).
+    "lane", "level", "seq", "session_id", "run_id", "attempt_seq", "recording_continues",
+    "journal_seq", "cause", "failure_code", "writer_generation", "segment_id", "storage_level",
+    "available_bytes", "action", "notice_id", "disposition", "track_id", "chunks_done",
+    "chunks_total", "model_id", "sink_dropped",
   ]
   // This is a log vocabulary, not a substring blacklist. Free text and unknown
   // upstream values have no diagnostic standing, even when short and path-free.
-  private static let words: Set<String> = [
+  private static let baseWords: Set<String> = [
     "none", "unknown", "redacted", "private_or_unbounded", "true", "false", "admitted",
     "primary", "menu-bar", "live-session", "settings", "quit", "open-primary",
     "export-diagnostics", "export-diagnostics-failed", "microphone", "system_audio",
@@ -101,6 +107,77 @@ enum DiagnosticPrivacy {
     "recording-authority",
     "storage-observation-failed", "system-audio-unavailable", "segment-seal", "stop-without-sample",
   ]
+  private static let words = baseWords.union(diagnosticCodes).union(diagnosticVocabulary)
+
+  /// OS-DIAG-1 closed code set shared by the Capture and Transcription lanes.
+  /// The Rust snake_case reasons are the codes of record.
+  static let captureCodes: Set<String> = [
+    "capture_start_failed", "capture_permission_denied", "capture_failed", "permission_revoked",
+    "recording_degraded", "first_sample_rejected", "stop_without_durable_sample",
+    "segment_seal_failed", "segment_abandon_failed", "storage_warning", "storage_reserve_stop",
+    "storage_check_failed", "recovery_scan_failed", "recovery_finding", "recovery_unconfirmed",
+    "library_open_failed", "power_journal_failed", "mixdown_unavailable",
+    "diagnostics_export_failed", "capture_stop_failed",
+  ]
+  static let transcriptionCodes: Set<String> = [
+    "engine_error", "model_unavailable", "resource_exhausted", "input_unavailable",
+    "storage_error", "invalid_result", "stale_reconciliation", "orphaned", "superseded",
+    "capture_preempted", "cancelled", "transcription_stalled", "fail_write_failed",
+    "request_save_failed", "status_unknown", "transcription_waiting", "orphans_reaped",
+    "run_started", "run_resumed", "run_failed", "run_finished", "run_reaped",
+  ]
+  static let noticeCodes: Set<String> = [
+    "notice_raised", "notice_acted", "notice_carry", "resolved_by_state",
+  ]
+  static let diagnosticCodes = captureCodes.union(transcriptionCodes).union(noticeCodes)
+
+  /// Closed values carried in `lane`, `level`, `action`, `cause`, `disposition`
+  /// and `storage_level`. Swift failure codes stay for tests and log as `failure_code`.
+  private static let diagnosticVocabulary: Set<String> = [
+    "capture", "recovery", "transcript", "proof", "info", "error",
+    "retry", "restore", "export_diagnostics", "open_system_settings",
+    "normal", "warning", "critical", "unchecked", "unclassified",
+    // Swift failure codes that the phase line used to redact.
+    "permission-revoked", "capture-route-interrupted", "application-exited",
+    "system-audio-stop", "no-durable-sample", "durable-preparation", "media-open-evidence",
+    "required-source-plan", "source-failure-evidence", "source-failure-sample", "managed-root",
+    "permission-notDetermined", "permission-denied", "permission-restricted",
+    "capture-invalidInputFormat", "capture-alreadyStarted", "capture-bufferPoolExhausted",
+    "capture-bufferFrameCapacityExceeded", "capture-bufferLayoutMismatch",
+    "capture-bufferByteSizeMismatch", "capture-missingHostTime", "capture-writerFailed",
+    "system-audio-noDisplayAvailable", "system-audio-alreadyStarted",
+    "system-audio-outputRegistrationFailed", "system-audio-invalidSampleBuffer",
+    "system-audio-writerFailed", "system-audio-streamStopped", "system-audio-userStopped",
+    "system-audio-permissionDenied",
+    // Closed writer and adapter causes.
+    "unsupportedAuthorization", "pathAlreadyExists", "bufferAllocationFailed",
+    "mediaAttributesUnavailable", "conversionFailed", "alreadySealed", "storagePressure",
+    "invalidInputFormat", "alreadyStarted", "bufferPoolExhausted", "bufferFrameCapacityExceeded",
+    "bufferLayoutMismatch", "bufferByteSizeMismatch", "missingHostTime", "writerFailed",
+    "noDisplayAvailable", "outputRegistrationFailed", "invalidSampleBuffer", "streamStopped",
+    "userStopped", "permissionDenied",
+    // NativeRecoveryDisposition, as Swift spells the cases.
+    "prepared", "projectionRepaired", "mediaOpenPrepared", "mediaOpenProjectionRepaired",
+    "mediaOpenAwaitingReceipt", "firstSamplePrepared", "firstSampleProjectionRepaired",
+    "segmentSealedPrepared", "segmentSealProjectionRepaired", "importedMediaReady",
+    "importProjectionRepaired", "importFailed", "sourceFailedRecording",
+    "sourceFailureProjectionRepaired", "interruptedPrepared", "interruptedMediaOpen",
+    "interruptedFirstSample", "interruptedSegmentSealed", "interruptionProjectionRepaired",
+    "playableMediaRecovered", "transcriptRunOrphaned", "missingMediaFile", "invalidMediaFile",
+    "missingDirectory", "missingJournal", "truncatedJournal", "malformedJournal",
+    "integrityMismatch", "unsupportedJournalVersion", "orphanDirectory",
+  ]
+
+  /// A preserved cause: a closed word, `posix-<errno>`, `scstream-<code>` or
+  /// `rust-<NativeStorageError>`. Never an Error's text.
+  static func isCause(_ value: String) -> Bool {
+    if words.contains(value) { return true }
+    return matches(value, "^posix-[0-9]{1,5}$") || matches(value, "^scstream-[0-9]{1,6}$")
+      || matches(
+        value,
+        "^rust-(InvalidManagedRoot|InvalidRequest|ImportSizeLimit|ImportDurationLimit|InvalidState|IntegrityMismatch|StorageFailure)$"
+      )
+  }
 
   static func sanitize(category: String, message: String) -> (category: String, message: String) {
     let safeCategory = categories.contains(category) ? category : "redacted"
@@ -161,13 +238,17 @@ enum DiagnosticPrivacy {
     switch key {
     case "detail" where value.contains("="):
       safeValue = sanitizeFragment(value, depth: depth + 1)
-    case "session", "current", "runtime_session":
+    case "session", "current", "runtime_session", "session_id", "run_id", "notice_id",
+      "segment_id", "track_id":
       safeValue = value == "none" || value == "redacted" ? value : session(value)
-    case "model": safeValue = model(value)
+    case "model", "model_id": safeValue = model(value)
     case "generation", "sequence", "callbacks", "written_frames", "last_progress_uptime_ns",
-      "milliseconds", "saved", "count", "ready", "tracks", "segments":
+      "milliseconds", "saved", "count", "ready", "tracks", "segments", "seq", "attempt_seq",
+      "journal_seq", "writer_generation", "available_bytes", "chunks_done", "chunks_total",
+      "sink_dropped":
       safeValue = unsigned(value) ? value : "redacted"
-    case "journal_durable", "media_files_open":
+    case "cause": safeValue = isCause(value) ? value : "redacted"
+    case "journal_durable", "media_files_open", "recording_continues":
       safeValue = value == "true" || value == "false" ? value : "redacted"
     case "rust_core_version":
       safeValue = metadata(value, pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$")

@@ -31,6 +31,8 @@ enum AppTelemetry {
   private static let launch = Logger(subsystem: subsystem, category: "Launch")
   private static let library = Logger(subsystem: subsystem, category: "Library")
   private static let performance = Logger(subsystem: subsystem, category: "Performance")
+  static let captureLane = Logger(subsystem: subsystem, category: "Capture")
+  static let transcriptionLane = Logger(subsystem: subsystem, category: "Transcription")
   static let signposter = OSSignposter(subsystem: subsystem, category: "Performance")
 
   /// Both sinks consume the same validated record. No raw Error, path or
