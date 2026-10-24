@@ -178,6 +178,14 @@ struct OpenScribeApp: App {
     }
     let managedRoot: URL? = configuration.libraryRoot
     launchConfiguration = configuration
+    // The rolling diagnostics file lives beside Sessions, never inside it.
+    // The XCTest host attaches its own temporary sink per test.
+    if configuration.mode != .testHost {
+      DiagnosticJournal.shared.attach(
+        DiagnosticFileSink(
+          directory: configuration.libraryRoot.appendingPathComponent(
+            DiagnosticFileSink.directoryName, isDirectory: true)))
+    }
     #if DEBUG
       ProofLaunchRunner.configurePresentation(configuration)
     #endif

@@ -23,11 +23,62 @@ final class DiagnosticJournal: @unchecked Sendable {
 
   private let lock = NSLock()
   private var events: [DiagnosticEvent] = []
+  private var nextSequence: UInt64 = 1
+  private var sink: DiagnosticFileSink?
+  private var storageCritical = false
+
+  /// The production launch path attaches the rolling file. Tests attach one
+  /// in a temporary directory, so nothing writes into a real library.
+  func attach(_ sink: DiagnosticFileSink?) {
+    lock.lock()
+    self.sink = sink
+    lock.unlock()
+  }
+
+  var attachedSink: DiagnosticFileSink? {
+    lock.lock()
+    defer { lock.unlock() }
+    return sink
+  }
+
+  /// At the critical level diagnostic file I/O is skipped and counted, so it
+  /// never spends the storage reserve.
+  func setStorageCritical(_ critical: Bool) {
+    lock.lock()
+    storageCritical = critical
+    lock.unlock()
+  }
+
+  /// Records one structured entry in the ring and the rolling file. Returns
+  /// the sanitized line both sinks received.
+  @discardableResult
+  func record(_ entry: DiagnosticEntry, at date: Date = Date()) -> DiagnosticEvent {
+    lock.lock()
+    let sequence = nextSequence
+    nextSequence += 1
+    let sink = self.sink
+    let critical = storageCritical
+    lock.unlock()
+    let category = entry.lane == .transcript ? "Transcription" : "Capture"
+    let safe = DiagnosticPrivacy.sanitize(category: category, message: entry.message(seq: sequence))
+    append(DiagnosticEvent(category: safe.category, message: safe.message, recordedAt: date))
+    if let sink {
+      if critical {
+        sink.countDropped()
+      } else {
+        sink.append(DiagnosticFileSink.object(message: safe.message, at: date))
+      }
+    }
+    return DiagnosticEvent(category: safe.category, message: safe.message, recordedAt: date)
+  }
 
   func record(category: String, message: String) {
     let safe = DiagnosticPrivacy.sanitize(category: category, message: message)
-    lock.lock()
-    events.append(DiagnosticEvent(category: safe.category, message: safe.message))
+    append(DiagnosticEvent(category: safe.category, message: safe.message))
+  }
+
+  private func append(_ event: DiagnosticEvent) {
+    events.append(event)
     if events.count > Self.limit {
       events.removeFirst(events.count - Self.limit)
     }
@@ -49,7 +100,252 @@ final class DiagnosticJournal: @unchecked Sendable {
   func resetForTest() {
     lock.lock()
     events.removeAll()
+    nextSequence = 1
+    sink = nil
+    storageCritical = false
     lock.unlock()
+  }
+}
+
+/// One OS-DIAG-1 entry (SPEC.md v3 §1). Capture and Transcript share it.
+/// Values are closed tokens; `DiagnosticPrivacy` still validates every one.
+struct DiagnosticEntry: Equatable, Sendable {
+  enum Lane: String, Sendable { case capture, recovery, transcript, proof }
+  enum Level: String, Sendable { case info, degraded, error }
+
+  var lane: Lane
+  var level: Level
+  var code: String
+  var sessionId: String = "none"
+  var runId: String = "none"
+  var attemptSeq: UInt64 = 1
+  var source: String?
+  var recordingContinues: Bool?
+  var journalDurable: Bool?
+  var journalSeq: UInt64?
+  var cause: String?
+  /// Context only (`failure_code`, `writer_generation`, `segment_id`,
+  /// `storage_level`, `available_bytes`, `action`, `notice_id`, `disposition`).
+  var context: [DiagnosticField] = []
+
+  func message(seq: UInt64) -> String {
+    var parts = [
+      "code=\(code)", "level=\(level.rawValue)", "lane=\(lane.rawValue)",
+      "session_id=\(sessionId.lowercased())", "run_id=\(runId.lowercased())",
+      "attempt_seq=\(attemptSeq)", "seq=\(seq)",
+    ]
+    if let source { parts.append("source=\(source)") }
+    if let recordingContinues { parts.append("recording_continues=\(recordingContinues)") }
+    if let journalDurable { parts.append("journal_durable=\(journalDurable)") }
+    if let journalSeq { parts.append("journal_seq=\(journalSeq)") }
+    parts.append("cause=\(cause ?? "none")")
+    parts += context.map { field in
+      let identifier = ["notice_id", "segment_id", "track_id"].contains(field.key)
+      return "\(field.key)=\(identifier ? field.value.lowercased() : field.value)"
+    }
+    return parts.joined(separator: " ")
+  }
+}
+
+struct DiagnosticField: Equatable, Sendable {
+  let key: String
+  let value: String
+  init(_ key: String, _ value: String) {
+    self.key = key
+    self.value = value
+  }
+}
+
+/// Closed cause tokens for a preserved `Error`. Never the error's text.
+enum DiagnosticCause {
+  static func token(_ error: Error) -> String {
+    switch error {
+    case let error as ManagedCAFWriterError: return String(describing: error)
+    case let error as MicrophoneCaptureAdapterError: return String(describing: error)
+    case let error as SystemAudioCaptureAdapterError: return String(describing: error)
+    case let error as NativeStorageError: return "rust-\(String(describing: error))"
+    case let error as POSIXError: return "posix-\(error.code.rawValue)"
+    default: break
+    }
+    let nsError = error as NSError
+    if nsError.domain == NSPOSIXErrorDomain { return "posix-\(nsError.code)" }
+    if nsError.domain == "com.apple.ScreenCaptureKit.SCStreamErrorDomain" {
+      return "scstream-\(abs(nsError.code))"
+    }
+    if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError,
+      underlying.domain == NSPOSIXErrorDomain
+    {
+      return "posix-\(underlying.code)"
+    }
+    return "unclassified"
+  }
+
+  static func token(_ error: Error?) -> String? { error.map { token($0) } }
+}
+
+/// The rolling JSONL sink: four files of at most 1 MiB, written on one serial
+/// utility queue with `O_APPEND` and no fsync. It never throws into callers;
+/// a failed write is counted in `sink_dropped`. Open notices are carried into
+/// each new file so a rotation never loses one.
+final class DiagnosticFileSink: @unchecked Sendable {
+  static let fileCount = 4
+  static let maximumFileBytes = 1 << 20
+  static let directoryName = "Diagnostics"
+
+  let directory: URL
+  let maximumFileBytes: Int
+  private let queue = DispatchQueue(label: "app.open-scribe.diagnostics-sink", qos: .utility)
+  private let lock = NSLock()
+  private var dropped: UInt64 = 0
+  private var openNotices: [String: [String: Any]] = [:]
+  private var noticeOrder: [String] = []
+
+  init(directory: URL, maximumFileBytes: Int = DiagnosticFileSink.maximumFileBytes) {
+    self.directory = directory
+    self.maximumFileBytes = maximumFileBytes
+    queue.sync { replay() }
+  }
+
+  func fileURL(_ index: Int) -> URL {
+    directory.appendingPathComponent("diagnostics-\(index).jsonl", isDirectory: false)
+  }
+
+  var droppedCount: UInt64 {
+    lock.lock()
+    defer { lock.unlock() }
+    return dropped
+  }
+
+  func countDropped() {
+    lock.lock()
+    dropped += 1
+    lock.unlock()
+  }
+
+  /// Waits for every queued write. Export and tests call this.
+  func flush() { queue.sync {} }
+
+  /// Notices raised and not yet acted on or resolved, oldest first, as the
+  /// file recorded them. Launch rebuilds its banners from these.
+  func unresolvedNotices() -> [[String: Any]] {
+    queue.sync { noticeOrder.compactMap { openNotices[$0] } }
+  }
+
+  func append(_ object: [String: Any]) {
+    queue.async { [self] in write(object) }
+  }
+
+  static func object(message: String, at date: Date) -> [String: Any] {
+    var object: [String: Any] = ["ts": timestamp(date)]
+    for fragment in message.split(separator: " ") {
+      guard let separator = fragment.firstIndex(of: "=") else { continue }
+      let key = String(fragment[..<separator])
+      let value = String(fragment[fragment.index(after: separator)...])
+      switch key {
+      case "seq", "attempt_seq", "journal_seq", "writer_generation", "available_bytes",
+        "chunks_done", "chunks_total":
+        object[key] = UInt64(value).map { NSNumber(value: $0) } ?? value
+      case "recording_continues", "journal_durable":
+        if value == "true" || value == "false" {
+          object[key] = value == "true"
+        } else {
+          object[key] = value
+        }
+      default: object[key] = value
+      }
+    }
+    return object
+  }
+
+  private static func timestamp(_ date: Date) -> String {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    formatter.timeZone = TimeZone(identifier: "UTC")
+    return formatter.string(from: date)
+  }
+
+  private func write(_ object: [String: Any]) {
+    guard let line = Self.line(object) else { return countDropped() }
+    do {
+      try FileManager.default.createDirectory(
+        at: directory, withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700])
+      if currentSize() + line.count > maximumFileBytes {
+        try rotate()
+      }
+      try appendLine(line)
+      track(object)
+    } catch {
+      countDropped()
+    }
+  }
+
+  private static func line(_ object: [String: Any]) -> Data? {
+    guard JSONSerialization.isValidJSONObject(object),
+      var data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    else { return nil }
+    data.append(0x0A)
+    return data
+  }
+
+  private func currentSize() -> Int {
+    let attributes = try? FileManager.default.attributesOfItem(atPath: fileURL(0).path)
+    return (attributes?[.size] as? NSNumber)?.intValue ?? 0
+  }
+
+  private func rotate() throws {
+    let manager = FileManager.default
+    let last = fileURL(Self.fileCount - 1)
+    if manager.fileExists(atPath: last.path) { try manager.removeItem(at: last) }
+    for index in stride(from: Self.fileCount - 2, through: 0, by: -1) {
+      let from = fileURL(index)
+      if manager.fileExists(atPath: from.path) {
+        try manager.moveItem(at: from, to: fileURL(index + 1))
+      }
+    }
+    for id in noticeOrder {
+      guard var carried = openNotices[id] else { continue }
+      carried["code"] = "notice_carry"
+      if let line = Self.line(carried) { try appendLine(line) }
+    }
+  }
+
+  private func appendLine(_ line: Data) throws {
+    let descriptor = open(fileURL(0).path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { close(descriptor) }
+    let written = line.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+    guard written == line.count else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+  }
+
+  /// `notice_raised` and `notice_carry` open a notice; `notice_acted` and
+  /// `resolved_by_state` close it for good (SPEC.md v3 header item 2).
+  private func track(_ object: [String: Any]) {
+    guard let code = object["code"] as? String, let id = object["notice_id"] as? String,
+      id != "redacted"
+    else { return }
+    switch code {
+    case "notice_raised", "notice_carry":
+      if openNotices[id] == nil { noticeOrder.append(id) }
+      var raised = object
+      raised["code"] = "notice_raised"
+      openNotices[id] = raised
+    case "notice_acted", "resolved_by_state":
+      openNotices[id] = nil
+      noticeOrder.removeAll { $0 == id }
+    default: break
+    }
+  }
+
+  private func replay() {
+    for index in stride(from: Self.fileCount - 1, through: 0, by: -1) {
+      guard let data = try? Data(contentsOf: fileURL(index)) else { continue }
+      for line in data.split(separator: 0x0A) {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any]
+        else { continue }
+        track(object)
+      }
+    }
   }
 }
 
@@ -60,7 +356,7 @@ enum DiagnosticPrivacy {
 
   private static let categories: Set<String> = [
     "Scenes", "Commands", "CaptureProof", "RecoveryProof", "Launch", "Library", "Performance",
-    "Capture", "Transcription", "redacted",
+    "Capture", "Transcription", "Transcript", "redacted",
   ]
   private static let keys: Set<String> = [
     "scene", "rust_core_version", "fixture", "lifecycle", "presentation", "journal_durable",
@@ -171,7 +467,7 @@ enum DiagnosticPrivacy {
   /// A preserved cause: a closed word, `posix-<errno>`, `scstream-<code>` or
   /// `rust-<NativeStorageError>`. Never an Error's text.
   static func isCause(_ value: String) -> Bool {
-    if words.contains(value) { return true }
+    if value == "none" || words.contains(value) { return true }
     return matches(value, "^posix-[0-9]{1,5}$") || matches(value, "^scstream-[0-9]{1,6}$")
       || matches(
         value,

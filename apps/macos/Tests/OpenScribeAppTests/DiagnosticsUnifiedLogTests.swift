@@ -108,6 +108,16 @@ final class DiagnosticsUnifiedLogTests: XCTestCase {
     AppTelemetry.performanceStall(operation: canaries[5], milliseconds: 123)
     AppTelemetry.runtimeSceneAppeared(canaries[6], session: nil)
     AppTelemetry.launchAdmitted(microphone: canaries[7], screenCapture: canaries[7])
+    let failed = AppTelemetry.diagnostic(
+      DiagnosticEntry(
+        lane: .capture, level: .error, code: "capture_failed", sessionId: canaries[0],
+        cause: canaries[2]))
+    let degraded = AppTelemetry.diagnostic(
+      DiagnosticEntry(
+        lane: .capture, level: .degraded, code: "recording_degraded", source: "system_audio",
+        recordingContinues: true))
+    let resumed = AppTelemetry.diagnostic(
+      DiagnosticEntry(lane: .transcript, level: .info, code: "run_resumed", attemptSeq: 2))
 
     let expected: [UnifiedLogExpectation] = [
       .init(category: "Commands", message: "command=redacted"),
@@ -122,6 +132,9 @@ final class DiagnosticsUnifiedLogTests: XCTestCase {
           "scene=redacted runtime_session=none lifecycle=idle journal_durable=false media_files_open=false"
       ),
       .init(category: "Launch", message: "admitted microphone=redacted screen_capture=redacted"),
+      .init(category: "Capture", message: failed.message, messageType: "Error"),
+      .init(category: "Capture", message: degraded.message, messageType: "Default"),
+      .init(category: "Transcription", message: resumed.message, messageType: "Info"),
     ]
     let journal = DiagnosticJournal.shared.recent()
     for line in expected {
@@ -149,6 +162,8 @@ final class DiagnosticsUnifiedLogTests: XCTestCase {
 private struct UnifiedLogExpectation {
   let category: String
   let message: String
+  /// `log stream` spells `.error` as Error, `.notice` as Default.
+  var messageType: String?
 }
 
 private enum UnifiedLogObservation {
@@ -181,6 +196,7 @@ private enum UnifiedLogObservation {
         records.contains(where: {
           $0["category"] as? String == line.category
             && $0["eventMessage"] as? String == line.message
+            && (line.messageType == nil || $0["messageType"] as? String == line.messageType)
         })
       else { throw Failure.missingExpectedEvent }
     }

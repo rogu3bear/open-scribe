@@ -50,6 +50,20 @@ enum AppTelemetry {
     if journal { DiagnosticJournal.shared.record(category: safe.category, message: safe.message) }
   }
 
+  /// One structured entry to both sinks. `error` reaches os_log at `.error`,
+  /// `degraded` at `.notice`, `info` at `.info`.
+  @discardableResult
+  static func diagnostic(_ entry: DiagnosticEntry) -> DiagnosticEvent {
+    let event = DiagnosticJournal.shared.record(entry)
+    let logger = entry.lane == .transcript ? transcriptionLane : captureLane
+    switch entry.level {
+    case .error: logger.error("\(event.message, privacy: .public)")
+    case .degraded: logger.notice("\(event.message, privacy: .public)")
+    case .info: logger.info("\(event.message, privacy: .public)")
+    }
+    return event
+  }
+
   static func sceneAppeared(_ scene: String, status: AppStatus) {
     emit(
       scenes, category: "Scenes",
