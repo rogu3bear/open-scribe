@@ -265,6 +265,10 @@ struct RuntimeTranscriptPresentation: Equatable, Sendable {
       "Transcript storage did not finish. Finished parts are kept for retry; the source audio is unchanged."
     case "cancelled":
       "Transcription was cancelled."
+    case "superseded":
+      DiagnosticNoticeCopy.superseded
+    case "capture_preempted":
+      DiagnosticNoticeCopy.capturePreempted
     case "model_unavailable":
       "The speech model is not installed."
     case "engine_error":

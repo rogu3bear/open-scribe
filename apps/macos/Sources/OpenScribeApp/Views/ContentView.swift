@@ -546,6 +546,8 @@ enum DiagnosticNoticeActions {
       case "recovery_scan_failed": recovery.recoverOnLaunch()
       case "library_open_failed": store.refresh()
       case "diagnostics_export_failed": exporter.request()
+      // Transcript Retry asks the scheduler for the same identity again.
+      case _ where notice.isTranscript: center.retryTranscript(notice)
       default:
         Task {
           await liveRecording.start(resuming: liveRecording.canResume)
