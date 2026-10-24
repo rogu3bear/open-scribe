@@ -954,6 +954,8 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     let failed = try XCTUnwrap(recordedDiagnostics("capture_failed").first)
     XCTAssertTrue(failed.contains("source=microphone recording_continues=false"))
     XCTAssertTrue(failed.contains("cause=posix-28"))
+    XCTAssertEqual(raisedNotice("recording_degraded")?.action, .exportDiagnostics)
+    XCTAssertEqual(raisedNotice("capture_failed")?.isFailure, true)
   }
 
   func testInvalidSourceFailureEvidenceFallsBackToFullInterruption() async throws {
@@ -1031,6 +1033,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     let entry = try? XCTUnwrap(recordedDiagnostics("stop_without_durable_sample").first)
     XCTAssertEqual(entry?.contains("failure_code=no-durable-sample"), true)
     XCTAssertEqual(entry?.contains("journal_durable=true"), true)
+    XCTAssertEqual(raisedNotice("stop_without_durable_sample")?.action, .restore)
   }
 
   func testSystemAudioStopFailureInterruptsPostRecordingSessionAndSealsNothing() async throws {
@@ -1351,6 +1354,8 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
     XCTAssertNil(controller.microphoneSourceHealth)
     XCTAssertTrue(telemetry.snapshot().isEmpty)
+    XCTAssertTrue(
+      DiagnosticNoticeCenter.shared.notices.isEmpty, "a stale generation raises nothing")
   }
 
   /// G2: the app holds recording while launch recovery scans the library off
@@ -1766,6 +1771,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     let sealed = try XCTUnwrap(recordedDiagnostics("segment_seal_failed").first)
     XCTAssertTrue(sealed.contains("failure_code=segment-seal"))
     XCTAssertTrue(sealed.contains("cause=unclassified"))
+    XCTAssertEqual(raisedNotice("segment_seal_failed")?.isFailure, true)
   }
 
   private func makeController(
