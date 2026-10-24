@@ -154,6 +154,61 @@ final class DiagnosticNoticeTests: XCTestCase {
     XCTAssertEqual(rebuilt.notices[1].sessionId, session.lowercased())
   }
 
+  func testEachBannerActionRunsAndClosesItsNoticeAsActed() async throws {
+    let center = DiagnosticNoticeCenter.shared
+    let navigation = MainWorkspaceNavigation()
+    let store = RuntimeLibraryStore(managedRoot: nil, refreshesImmediately: false)
+    let recovery = RecoveredSessionController(managedRoot: nil)
+    let live = LiveMicrophoneRecordingController()
+    let exporter = DiagnosticsExporter()
+    let exported = expectation(description: "the bundle is built for the save panel")
+    exporter.makeBundle = { _ in
+      exported.fulfill()
+      return DiagnosticsBundle.Output(data: Data(), members: [], errors: [])
+    }
+    var opened: [URL] = []
+    func perform(_ notice: DiagnosticNotice) {
+      DiagnosticNoticeActions.perform(
+        notice, liveRecording: live, store: store, recovery: recovery, navigation: navigation,
+        openURL: { opened.append($0) }, center: center, exporter: exporter)
+    }
+    let session = UUID().uuidString.lowercased()
+
+    let restore = try XCTUnwrap(
+      center.raise(
+        code: "capture_failed", sessionId: session, runId: "none", message: "x",
+        journalDurable: true))
+    perform(restore)
+    XCTAssertEqual(navigation.audioReviewRequest?.sessionId, session)
+
+    let revoked = try XCTUnwrap(
+      center.raise(
+        code: "permission_revoked", sessionId: session, runId: "none", source: "system_audio",
+        message: "x", journalDurable: true, recordingContinues: true))
+    perform(revoked)
+    let denied = try XCTUnwrap(
+      center.raise(
+        code: "capture_permission_denied", sessionId: "none", runId: "none", message: "x"))
+    perform(denied)
+    XCTAssertEqual(
+      opened.map(\.absoluteString),
+      [
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
+      ])
+
+    let degraded = try XCTUnwrap(
+      center.raise(
+        code: "recording_degraded", sessionId: session, runId: "none", source: "microphone",
+        message: "x", recordingContinues: true))
+    perform(degraded)
+    await fulfillment(of: [exported], timeout: 10)
+
+    XCTAssertTrue(center.notices.isEmpty)
+    XCTAssertEqual(recordedDiagnostics("notice_acted").count, 4)
+    XCTAssertTrue(recordedDiagnostics("notice_acted").allSatisfy { !$0.contains("action=dismiss") })
+  }
+
   func testOpenNoticesSurviveRotation() throws {
     let sink = DiagnosticFileSink(directory: directory, maximumFileBytes: 2_048)
     DiagnosticJournal.shared.attach(sink)

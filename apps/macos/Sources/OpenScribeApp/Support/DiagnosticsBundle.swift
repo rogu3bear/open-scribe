@@ -1,3 +1,4 @@
+import CoreGraphics
 import CryptoKit
 import Foundation
 import OSLog
@@ -389,5 +390,111 @@ enum DiagnosticsExport {
       code: "diagnostics_export_failed", sessionId: "none", runId: "none",
       message: DiagnosticNoticeCopy.exportFailed)
     return false
+  }
+}
+
+/// Builds the bundle from the app's live objects, for Settings and for the
+/// banner's Export Diagnostics… action alike.
+@MainActor
+enum DiagnosticsSnapshot {
+  static func bundle(
+    product: String, speech: SpeechTranscriptionModel, library: RuntimeLibraryStore,
+    recovery: RecoveredSessionController, signature: String
+  ) -> DiagnosticsBundle.Output {
+    let sink = DiagnosticJournal.shared.attachedSink
+    sink?.flush()
+    let sessions = [library.currentSession].compactMap { $0 } + library.savedSessions
+    return DiagnosticsBundle.make(
+      DiagnosticsBundle.Input(
+        report: report(
+          product: product, speech: speech, sessions: sessions, recovery: recovery,
+          signature: signature),
+        sinkDirectory: sink?.directory,
+        sinkDropped: sink?.droppedCount ?? 0,
+        unifiedLog: {
+          try DiagnosticsBundle.currentProcessUnifiedLog(
+            subsystem: Bundle.main.bundleIdentifier ?? "app.open-scribe.dev")
+        },
+        recovery: DiagnosticsBundle.Recovery(
+          captureSafetyComplete: recovery.captureSafetyComplete,
+          playable: recovery.sessions.count,
+          findings: recovery.recoveryFindings.map {
+            ($0.sessionId, String(describing: $0.disposition))
+          }),
+        sessions: sessions.map(\.sessionId),
+        sessionEvidence: library.sessionEvidence,
+        targetSHA: Bundle.main.object(forInfoDictionaryKey: "OpenScribeSourceRevision") as? String
+          ?? "unknown",
+        version: version))
+  }
+
+  static func report(
+    product: String, speech: SpeechTranscriptionModel, sessions: [RuntimeSessionPresentation],
+    recovery: RecoveredSessionController, signature: String
+  ) -> String {
+    DiagnosticsReport.text(
+      product: product,
+      version: version,
+      build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0",
+      operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
+      architecture: architecture,
+      bundleIdentifier: Bundle.main.bundleIdentifier ?? "app.open-scribe.dev",
+      microphone: AVFoundationMicrophonePermissionAuthority().currentState.rawValue,
+      screenCapture: CGPreflightScreenCaptureAccess() ? "authorized" : "not_authorized",
+      signature: signature,
+      recoveryPhase: recovery.phase.diagnosticName,
+      recoveredCount: recovery.sessions.count,
+      sessions: sessions.map {
+        DiagnosticsReport.SessionLine(
+          sessionId: $0.sessionId,
+          lifecycle: $0.lifecycle,
+          health: $0.health,
+          recovered: $0.recovered,
+          journalDurable: $0.journalDurable,
+          mediaFilesOpen: $0.mediaFilesOpen
+        )
+      },
+      models: speech.models.map {
+        DiagnosticsReport.ModelLine(
+          modelId: $0.modelId, fileName: $0.fileName, installed: $0.installed)
+      },
+      events: DiagnosticJournal.shared.recent()
+    )
+  }
+
+  private static var version: String {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+  }
+
+  private static var architecture: String {
+    #if arch(arm64)
+      "arm64"
+    #elseif arch(x86_64)
+      "x86_64"
+    #else
+      "unknown"
+    #endif
+  }
+}
+
+/// The banner's Export Diagnostics… action. The app registers the builder at
+/// launch; the main window presents the save panel.
+@MainActor
+final class DiagnosticsExporter: ObservableObject {
+  static let shared = DiagnosticsExporter()
+
+  @Published var isPresented = false
+  @Published private(set) var document = DiagnosticsBundleDocument(data: Data())
+  var makeBundle: ((String) -> DiagnosticsBundle.Output)?
+
+  func request() {
+    guard let makeBundle else { return }
+    Task { @MainActor in
+      let signature = await Task.detached(priority: .utility) {
+        DiagnosticsSignature.current()
+      }.value
+      document = DiagnosticsBundleDocument(data: makeBundle(signature).data)
+      isPresented = true
+    }
   }
 }

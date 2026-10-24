@@ -3,6 +3,8 @@ import SwiftUI
 
 struct MenuBarContent: View {
   @Environment(\.openWindow) private var openWindow
+  @Environment(\.openURL) private var openURL
+  @ObservedObject private var noticeCenter = DiagnosticNoticeCenter.shared
   @ObservedObject var store: RuntimeLibraryStore
   @ObservedObject var importedMediaAuthority: ImportedMediaAuthorityAdapter
   @ObservedObject var liveRecording: LiveMicrophoneRecordingController
@@ -49,10 +51,25 @@ struct MenuBarContent: View {
       Text(pendingStatusText)
         .accessibilityLabel(pendingStatusText)
     }
-    if let errorMessage = liveRecording.errorMessage {
+    let raised = Set(noticeCenter.notices.map(\.message))
+    ForEach(noticeCenter.notices) { notice in
+      CaptureIssueLabel(message: notice.message, isFailure: notice.isFailure)
+      Button(notice.actionLabel) {
+        if [.exportDiagnostics, .restore].contains(notice.action)
+          || notice.code == "diagnostics_export_failed"
+        {
+          openWindow(id: "main")
+          NSApp.activate(ignoringOtherApps: true)
+        }
+        DiagnosticNoticeActions.perform(
+          notice, liveRecording: liveRecording, store: store, recovery: recoveredSessions,
+          navigation: navigation, openURL: { openURL($0) })
+      }
+    }
+    if let errorMessage = liveRecording.errorMessage, !raised.contains(errorMessage) {
       CaptureIssueLabel(message: errorMessage, isFailure: true)
     }
-    if let libraryError = store.errorMessage {
+    if let libraryError = store.errorMessage, !raised.contains(libraryError) {
       CaptureIssueLabel(message: libraryError, isFailure: true)
     }
     let savedCount = LibraryConversationLists.saved(store.savedSessions).count

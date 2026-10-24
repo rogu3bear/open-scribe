@@ -12,6 +12,9 @@ struct ContentView: View {
   @ObservedObject var pressure: SystemPressureMonitor
   @ObservedObject var context: ContextScopeModel
   @ObservedObject var navigation: MainWorkspaceNavigation
+  @ObservedObject private var noticeCenter = DiagnosticNoticeCenter.shared
+  @ObservedObject private var diagnosticsExporter = DiagnosticsExporter.shared
+  @Environment(\.openURL) private var openURL
   @State private var searchQuery = ""
   @State private var renaming: ConversationMetadataPresentation?
 
@@ -48,6 +51,14 @@ struct ContentView: View {
       selectedWorkspace
     }
     .navigationSplitViewStyle(.balanced)
+    .fileExporter(
+      isPresented: $diagnosticsExporter.isPresented,
+      document: diagnosticsExporter.document,
+      contentType: .zip,
+      defaultFilename: "Open Scribe Diagnostics"
+    ) { result in
+      DiagnosticsExport.recordResult(result)
+    }
     .toolbar {
       ToolbarItemGroup(placement: .primaryAction) {
         captureButton
@@ -325,10 +336,22 @@ struct ContentView: View {
       VStack(spacing: 0) {
         ForEach(workspaceNotices) { notice in
           HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: notice.isFailure ? "exclamationmark.triangle" : "checkmark.circle")
-              .foregroundStyle(notice.isFailure ? Color.red : Color.secondary)
+            Image(systemName: notice.symbolName)
+              .foregroundStyle(
+                notice.isFailure ? Color.red : notice.diagnostic == nil ? Color.secondary : .orange)
             Text(notice.message)
               .frame(maxWidth: .infinity, alignment: .leading)
+            if let diagnostic = notice.diagnostic {
+              Button(diagnostic.actionLabel) { perform(diagnostic) }
+              Button {
+                noticeCenter.dismiss(diagnostic.id)
+              } label: {
+                Image(systemName: "xmark")
+              }
+              .buttonStyle(.borderless)
+              .help("Dismiss")
+              .accessibilityLabel("Dismiss")
+            }
           }
           .font(.callout)
           .foregroundStyle(notice.isFailure ? Color.primary : Color.secondary)
@@ -411,11 +434,15 @@ struct ContentView: View {
   }
 
   private var workspaceNotices: [WorkspaceNotice] {
-    var notices = [WorkspaceNotice]()
-    if let message = liveRecording.errorMessage {
+    var notices = noticeCenter.notices.map {
+      WorkspaceNotice(
+        id: "notice-\($0.id)", message: $0.message, isFailure: $0.isFailure, diagnostic: $0)
+    }
+    let raised = Set(noticeCenter.notices.map(\.message))
+    if let message = liveRecording.errorMessage, !raised.contains(message) {
       notices.append(.init(id: "recording", message: message, isFailure: true))
     }
-    if let message = store.errorMessage {
+    if let message = store.errorMessage, !raised.contains(message) {
       notices.append(.init(id: "library", message: message, isFailure: true))
     }
     if let message = recoveredSessions.errorMessage,
@@ -447,6 +474,13 @@ struct ContentView: View {
       notices.append(.init(id: "mixdown", message: message, isFailure: false))
     }
     return notices
+  }
+
+  private func perform(_ notice: DiagnosticNotice) {
+    DiagnosticNoticeActions.perform(
+      notice, liveRecording: liveRecording, store: store, recovery: recoveredSessions,
+      navigation: navigation, openURL: { openURL($0) })
+    synchronizeSelection(preferCurrentSession: notice.action == .retry)
   }
 
   private func startRecording() {
@@ -487,6 +521,50 @@ private struct WorkspaceNotice: Identifiable {
   let id: String
   let message: String
   let isFailure: Bool
+  var diagnostic: DiagnosticNotice? = nil
+
+  var symbolName: String {
+    if isFailure { return "exclamationmark.triangle" }
+    return diagnostic == nil ? "checkmark.circle" : "exclamationmark.circle"
+  }
+}
+
+/// The one action a diagnostic notice offers, shared by the main window and
+/// the menu bar. Running it closes the notice as acted.
+@MainActor
+enum DiagnosticNoticeActions {
+  static func perform(
+    _ notice: DiagnosticNotice, liveRecording: LiveMicrophoneRecordingController,
+    store: RuntimeLibraryStore, recovery: RecoveredSessionController,
+    navigation: MainWorkspaceNavigation, openURL: (URL) -> Void,
+    center: DiagnosticNoticeCenter = .shared, exporter: DiagnosticsExporter = .shared
+  ) {
+    center.act(notice.id)
+    switch notice.action {
+    case .retry:
+      switch notice.code {
+      case "recovery_scan_failed": recovery.recoverOnLaunch()
+      case "library_open_failed": store.refresh()
+      case "diagnostics_export_failed": exporter.request()
+      default:
+        Task {
+          await liveRecording.start(resuming: liveRecording.canResume)
+          store.refresh()
+        }
+      }
+    case .restore:
+      if notice.sessionId != "none" { navigation.reviewPreservedAudio(sessionId: notice.sessionId) }
+    case .exportDiagnostics:
+      exporter.request()
+    case .openSystemSettings:
+      openURL(privacySettingsURL(source: notice.source))
+    }
+  }
+
+  static func privacySettingsURL(source: String?) -> URL {
+    let pane = source == "system_audio" ? "Privacy_ScreenCapture" : "Privacy_Microphone"
+    return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!
+  }
 }
 
 @MainActor

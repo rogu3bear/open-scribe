@@ -160,30 +160,6 @@ struct SettingsView: View {
     return "\(saved + live) conversations"
   }
 
-  private var sessionLines: [DiagnosticsReport.SessionLine] {
-    let sessions = [library.currentSession].compactMap { $0 } + library.savedSessions
-    return sessions.map {
-      DiagnosticsReport.SessionLine(
-        sessionId: $0.sessionId,
-        lifecycle: $0.lifecycle,
-        health: $0.health,
-        recovered: $0.recovered,
-        journalDurable: $0.journalDurable,
-        mediaFilesOpen: $0.mediaFilesOpen
-      )
-    }
-  }
-
-  private var architecture: String {
-    #if arch(arm64)
-      "arm64"
-    #elseif arch(x86_64)
-      "x86_64"
-    #else
-      "unknown"
-    #endif
-  }
-
   private var microphoneLabel: String {
     AVFoundationMicrophonePermissionAuthority().currentState.rawValue
   }
@@ -193,53 +169,8 @@ struct SettingsView: View {
   }
 
   private func currentBundle() -> DiagnosticsBundle.Output {
-    let sink = DiagnosticJournal.shared.attachedSink
-    sink?.flush()
-    let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
-    return DiagnosticsBundle.make(
-      DiagnosticsBundle.Input(
-        report: currentReport(),
-        sinkDirectory: sink?.directory,
-        sinkDropped: sink?.droppedCount ?? 0,
-        unifiedLog: {
-          try DiagnosticsBundle.currentProcessUnifiedLog(
-            subsystem: Bundle.main.bundleIdentifier ?? "app.open-scribe.dev")
-        },
-        recovery: DiagnosticsBundle.Recovery(
-          captureSafetyComplete: recovery.captureSafetyComplete,
-          playable: recovery.sessions.count,
-          findings: recovery.recoveryFindings.map {
-            ($0.sessionId, String(describing: $0.disposition))
-          }),
-        sessions: ([library.currentSession].compactMap { $0 } + library.savedSessions)
-          .map(\.sessionId),
-        sessionEvidence: library.sessionEvidence,
-        targetSHA: Bundle.main.object(forInfoDictionaryKey: "OpenScribeSourceRevision") as? String
-          ?? "unknown",
-        version: version))
-  }
-
-  private func currentReport() -> String {
-    DiagnosticsReport.text(
-      product: status.productName,
-      version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        ?? "0.0.0",
-      build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0",
-      operatingSystem: ProcessInfo.processInfo.operatingSystemVersionString,
-      architecture: architecture,
-      bundleIdentifier: Bundle.main.bundleIdentifier ?? "app.open-scribe.dev",
-      microphone: microphoneLabel,
-      screenCapture: screenCaptureLabel,
-      signature: signature,
-      recoveryPhase: recovery.phase.diagnosticName,
-      recoveredCount: recovery.sessions.count,
-      sessions: sessionLines,
-      models: speech.models.map {
-        DiagnosticsReport.ModelLine(
-          modelId: $0.modelId, fileName: $0.fileName, installed: $0.installed)
-      },
-      events: DiagnosticJournal.shared.recent()
-    )
+    DiagnosticsSnapshot.bundle(
+      product: status.productName, speech: speech, library: library, recovery: recovery,
+      signature: signature)
   }
 }
