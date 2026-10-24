@@ -28,6 +28,14 @@ struct DiagnosticNotice: Identifiable, Equatable, Sendable {
 
   var isFailure: Bool { style == .failure }
 
+  /// Transcript notices log on the transcript lane and always read "Retry"
+  /// when their action is retry (Continuity steering, 9:07 PM).
+  var isTranscript: Bool { Self.isTranscriptCode(code) }
+
+  nonisolated static func isTranscriptCode(_ code: String) -> Bool {
+    DiagnosticPrivacy.transcriptionCodes.contains(code)
+  }
+
   /// Existing or ruled labels only (SPEC.md v3 §2 and the 8:22 PM copy ruling).
   var actionLabel: String {
     switch action {
@@ -35,6 +43,7 @@ struct DiagnosticNotice: Identifiable, Equatable, Sendable {
       switch code {
       case "diagnostics_export_failed": "Export Diagnostics…"
       case "recovery_scan_failed", "library_open_failed": "Retry"
+      case _ where isTranscript: "Retry"
       default: "Start New Recording"
       }
     case .restore: "Review Preserved Audio"
@@ -187,7 +196,9 @@ final class DiagnosticNoticeCenter: ObservableObject {
   private func log(_ code: String, _ notice: DiagnosticNotice, action: String) {
     AppTelemetry.diagnostic(
       DiagnosticEntry(
-        lane: notice.code.hasPrefix("recovery_") ? .recovery : .capture, level: .info, code: code,
+        lane: notice.isTranscript
+          ? .transcript : notice.code.hasPrefix("recovery_") ? .recovery : .capture,
+        level: .info, code: code,
         sessionId: notice.sessionId, runId: notice.runId, source: notice.source,
         context: [
           DiagnosticField("notice_id", notice.id), DiagnosticField("notice_code", notice.code),

@@ -73,6 +73,28 @@ final class DiagnosticNoticeTests: XCTestCase {
     XCTAssertEqual(notice?.actionLabel, "Open System Settings")
   }
 
+  /// Continuity 9:07 PM: every transcript notice with a retry action reads
+  /// exactly "Retry"; capture notices keep their ruled labels.
+  func testTranscriptRetryLabelIsRetry() {
+    func label(_ code: String, _ action: DiagnosticNotice.Action) -> String {
+      DiagnosticNotice(
+        id: "n", code: code, sessionId: "none", runId: "none", source: nil, message: "",
+        action: action, style: .failure
+      ).actionLabel
+    }
+    for code in [
+      "engine_error", "resource_exhausted", "storage_error", "invalid_result",
+      "stale_reconciliation", "orphaned", "transcription_stalled", "request_save_failed",
+      "capture_preempted",
+    ] {
+      XCTAssertEqual(label(code, .retry), "Retry", code)
+      XCTAssertTrue(DiagnosticNotice.isTranscriptCode(code), code)
+    }
+    XCTAssertEqual(label("capture_start_failed", .retry), "Start New Recording")
+    XCTAssertEqual(label("capture_failed", .restore), "Review Preserved Audio")
+    XCTAssertFalse(DiagnosticNotice.isTranscriptCode("capture_failed"))
+  }
+
   func testRaiseActDismissAndResolveAreEachLogged() throws {
     let center = DiagnosticNoticeCenter.shared
     let session = UUID().uuidString
