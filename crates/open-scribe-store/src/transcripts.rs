@@ -270,6 +270,8 @@ pub struct TranscriptionRunSummary {
     pub completed_chunks: u32,
     pub total_chunks: u32,
     pub created_at_ms: i64,
+    /// Last durable progress: run creation, a committed chunk, or the end.
+    pub updated_at_ms: i64,
 }
 
 /// One stored run's identity and chunk plan, read back so a later build can
@@ -965,27 +967,47 @@ impl SessionStore {
         &self,
         session: &SessionId,
     ) -> Result<Vec<TranscriptionRunSummary>, StoreError> {
+        Ok(self
+            .transcription_run_facts(Some(session))?
+            .into_iter()
+            .map(|(_, run)| run)
+            .collect())
+    }
+
+    /// Read-only run facts for diagnostics: every run of one session, or with
+    /// no session every run still marked running, each with its session id
+    /// and last durable progress time. Nothing is written or repaired here.
+    pub fn transcription_run_facts(
+        &self,
+        session: Option<&SessionId>,
+    ) -> Result<Vec<(String, TranscriptionRunSummary)>, StoreError> {
         let mut statement = self.connection.prepare(
             "SELECT runs.id, runs.track_id, runs.state, runs.failure_class, runs.model_id,
                     runs.engine_version, runs.created_at_ms,
                     (SELECT COUNT(*) FROM transcript_chunks WHERE run_id = runs.id AND state = 'complete'),
-                    (SELECT COUNT(*) FROM transcript_chunks WHERE run_id = runs.id)
-             FROM transcription_runs AS runs WHERE runs.session_id = ?1
+                    (SELECT COUNT(*) FROM transcript_chunks WHERE run_id = runs.id),
+                    runs.updated_at_ms, runs.session_id
+             FROM transcription_runs AS runs
+             WHERE (?1 IS NULL AND runs.state = 'running') OR runs.session_id = ?1
              ORDER BY runs.created_at_ms, runs.id",
         )?;
         let runs = statement
-            .query_map([&session.0], |row| {
-                Ok(TranscriptionRunSummary {
-                    run_id: row.get(0)?,
-                    track_id: row.get(1)?,
-                    state: row.get(2)?,
-                    failure_class: row.get(3)?,
-                    model_id: row.get(4)?,
-                    engine_version: row.get(5)?,
-                    created_at_ms: row.get(6)?,
-                    completed_chunks: row.get(7)?,
-                    total_chunks: row.get(8)?,
-                })
+            .query_map([session.map(|session| session.0.as_str())], |row| {
+                Ok((
+                    row.get(10)?,
+                    TranscriptionRunSummary {
+                        run_id: row.get(0)?,
+                        track_id: row.get(1)?,
+                        state: row.get(2)?,
+                        failure_class: row.get(3)?,
+                        model_id: row.get(4)?,
+                        engine_version: row.get(5)?,
+                        created_at_ms: row.get(6)?,
+                        completed_chunks: row.get(7)?,
+                        total_chunks: row.get(8)?,
+                        updated_at_ms: row.get(9)?,
+                    },
+                ))
             })?
             .collect::<Result<_, _>>()?;
         Ok(runs)

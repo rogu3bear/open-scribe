@@ -1096,3 +1096,60 @@ fn accepted_capture_preemption_projects_honestly_without_rewriting_engine_histor
         Some("cancelled")
     );
 }
+
+/// OS-DIAG-1 rows 23–25: the read-only run facts name the running run with
+/// its last durable progress, change nothing, and after launch reaping show
+/// the same run failed as orphaned.
+#[test]
+fn run_facts_are_read_only_and_name_running_and_reaped_runs() {
+    let mut fixture = imported_fixture(144_000);
+    let identity = identity(&fixture, "options-a");
+    let handle = fixture
+        .store
+        .begin_transcription_run(&identity, &plan())
+        .unwrap();
+    fixture
+        .store
+        .complete_transcript_chunk(&handle.run_id, 0, "en", &hypothesis("alpha"))
+        .unwrap();
+    let changes = |store: &SessionStore| -> i64 {
+        store
+            .connection
+            .query_row("SELECT total_changes()", [], |row| row.get(0))
+            .unwrap()
+    };
+    let before = changes(&fixture.store);
+    let running = fixture.store.transcription_run_facts(None).unwrap();
+    let again = fixture.store.transcription_run_facts(None).unwrap();
+    assert_eq!(changes(&fixture.store), before, "facts never write");
+    assert_eq!(running, again);
+    assert_eq!(running.len(), 1);
+    let (session, run) = &running[0];
+    assert_eq!(session, &fixture.session.0);
+    assert_eq!(run.run_id, handle.run_id);
+    assert_eq!(run.state, "running");
+    assert_eq!((run.completed_chunks, run.total_chunks), (1, 2));
+    assert!(run.updated_at_ms >= run.created_at_ms);
+    assert_eq!(
+        fixture.store.transcription_runs(&fixture.session).unwrap(),
+        vec![run.clone()]
+    );
+
+    fixture.store.recover_orphan_transcription_runs().unwrap();
+    assert!(
+        fixture
+            .store
+            .transcription_run_facts(None)
+            .unwrap()
+            .is_empty(),
+        "no run is left running after reaping"
+    );
+    let reaped = fixture
+        .store
+        .transcription_run_facts(Some(&fixture.session))
+        .unwrap();
+    assert_eq!(reaped.len(), 1);
+    assert_eq!(reaped[0].1.run_id, handle.run_id);
+    assert_eq!(reaped[0].1.state, "failed");
+    assert_eq!(reaped[0].1.failure_class.as_deref(), Some("orphaned"));
+}

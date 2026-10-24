@@ -142,6 +142,21 @@ pub struct NativeSessionWorkOutcome {
     pub outcome: NativeWorkOutcome,
 }
 
+/// One stored transcription run, read for diagnostics only (OS-DIAG-1).
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct NativeTranscriptionRunFacts {
+    pub session_id: String,
+    pub run_id: String,
+    pub track_id: String,
+    pub state: String,
+    pub failure_class: Option<String>,
+    pub model_id: String,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub chunks_done: u32,
+    pub chunks_total: u32,
+}
+
 #[derive(uniffi::Object)]
 pub struct NativeWorkCoordinator {
     store: Mutex<SessionStore>,
@@ -231,6 +246,35 @@ impl NativeWorkCoordinator {
             .map(|(session_id, outcome)| NativeSessionWorkOutcome {
                 session_id,
                 outcome: outcome.into(),
+            })
+            .collect())
+    }
+    /// Read-only: every run of `session_id`, or every run still marked
+    /// running when it is `None`. Diagnostics use it to name stalled, reaped
+    /// and failed runs; it never writes, repairs or admits anything.
+    pub fn transcription_run_facts(
+        &self,
+        session_id: Option<String>,
+    ) -> Result<Vec<NativeTranscriptionRunFacts>, NativeStorageError> {
+        let session = session_id.map(SessionId);
+        Ok(self
+            .store
+            .lock()
+            .map_err(|_| NativeStorageError::StorageFailure)?
+            .transcription_run_facts(session.as_ref())
+            .map_err(map_storage_error)?
+            .into_iter()
+            .map(|(session_id, run)| NativeTranscriptionRunFacts {
+                session_id,
+                run_id: run.run_id,
+                track_id: run.track_id,
+                state: run.state,
+                failure_class: run.failure_class,
+                model_id: run.model_id,
+                created_at_ms: run.created_at_ms,
+                updated_at_ms: run.updated_at_ms,
+                chunks_done: run.completed_chunks,
+                chunks_total: run.total_chunks,
             })
             .collect())
     }

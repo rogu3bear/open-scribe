@@ -2535,6 +2535,13 @@ public protocol NativeWorkCoordinatorProtocol: AnyObject, Sendable {
 
   func resumeReplacement(sessionId: String) throws
 
+  /**
+   * Read-only: every run of `session_id`, or every run still marked
+   * running when it is `None`. Diagnostics use it to name stalled, reaped
+   * and failed runs; it never writes, repairs or admits anything.
+   */
+  func transcriptionRunFacts(sessionId: String?) throws -> [NativeTranscriptionRunFacts]
+
 }
 open class NativeWorkCoordinator: NativeWorkCoordinatorProtocol, @unchecked Sendable {
   fileprivate let handle: UInt64
@@ -2697,6 +2704,22 @@ open class NativeWorkCoordinator: NativeWorkCoordinatorProtocol, @unchecked Send
         FfiConverterString.lower(sessionId), uniffiCallStatus
       )
     }
+  }
+
+  /**
+   * Read-only: every run of `session_id`, or every run still marked
+   * running when it is `None`. Diagnostics use it to name stalled, reaped
+   * and failed runs; it never writes, repairs or admits anything.
+   */
+  open func transcriptionRunFacts(sessionId: String?) throws -> [NativeTranscriptionRunFacts] {
+    return try FfiConverterSequenceTypeNativeTranscriptionRunFacts.lift(
+      try rustCallWithError(FfiConverterTypeNativeStorageError_lift) {
+        uniffiCallStatus in
+        uniffi_open_scribe_uniffi_fn_method_nativeworkcoordinator_transcription_run_facts(
+          self.uniffiCloneHandle(),
+          FfiConverterOptionString.lower(sessionId), uniffiCallStatus
+        )
+      })
   }
 
 }
@@ -7258,6 +7281,97 @@ public func FfiConverterTypeNativeTranscriptionResult_lower(_ value: NativeTrans
   return FfiConverterTypeNativeTranscriptionResult.lower(value)
 }
 
+/// One stored transcription run, read for diagnostics only (OS-DIAG-1).
+public struct NativeTranscriptionRunFacts: Equatable, Hashable {
+  public let sessionId: String
+  public let runId: String
+  public let trackId: String
+  public let state: String
+  public let failureClass: String?
+  public let modelId: String
+  public let createdAtMs: Int64
+  public let updatedAtMs: Int64
+  public let chunksDone: UInt32
+  public let chunksTotal: UInt32
+
+  // Default memberwise initializers are never public by default, so we
+  // declare one manually.
+  public init(
+    sessionId: String, runId: String, trackId: String, state: String, failureClass: String?,
+    modelId: String, createdAtMs: Int64, updatedAtMs: Int64, chunksDone: UInt32, chunksTotal: UInt32
+  ) {
+    self.sessionId = sessionId
+    self.runId = runId
+    self.trackId = trackId
+    self.state = state
+    self.failureClass = failureClass
+    self.modelId = modelId
+    self.createdAtMs = createdAtMs
+    self.updatedAtMs = updatedAtMs
+    self.chunksDone = chunksDone
+    self.chunksTotal = chunksTotal
+  }
+
+}
+
+#if compiler(>=6)
+  extension NativeTranscriptionRunFacts: Sendable {}
+#endif
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeTranscriptionRunFacts: FfiConverterRustBuffer {
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> NativeTranscriptionRunFacts
+  {
+    return
+      try NativeTranscriptionRunFacts(
+        sessionId: FfiConverterString.read(from: &buf),
+        runId: FfiConverterString.read(from: &buf),
+        trackId: FfiConverterString.read(from: &buf),
+        state: FfiConverterString.read(from: &buf),
+        failureClass: FfiConverterOptionString.read(from: &buf),
+        modelId: FfiConverterString.read(from: &buf),
+        createdAtMs: FfiConverterInt64.read(from: &buf),
+        updatedAtMs: FfiConverterInt64.read(from: &buf),
+        chunksDone: FfiConverterUInt32.read(from: &buf),
+        chunksTotal: FfiConverterUInt32.read(from: &buf)
+      )
+  }
+
+  public static func write(_ value: NativeTranscriptionRunFacts, into buf: inout [UInt8]) {
+    FfiConverterString.write(value.sessionId, into: &buf)
+    FfiConverterString.write(value.runId, into: &buf)
+    FfiConverterString.write(value.trackId, into: &buf)
+    FfiConverterString.write(value.state, into: &buf)
+    FfiConverterOptionString.write(value.failureClass, into: &buf)
+    FfiConverterString.write(value.modelId, into: &buf)
+    FfiConverterInt64.write(value.createdAtMs, into: &buf)
+    FfiConverterInt64.write(value.updatedAtMs, into: &buf)
+    FfiConverterUInt32.write(value.chunksDone, into: &buf)
+    FfiConverterUInt32.write(value.chunksTotal, into: &buf)
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeTranscriptionRunFacts_lift(_ buf: RustBuffer) throws
+  -> NativeTranscriptionRunFacts
+{
+  return try FfiConverterTypeNativeTranscriptionRunFacts.lift(buf)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeTranscriptionRunFacts_lower(_ value: NativeTranscriptionRunFacts)
+  -> RustBuffer
+{
+  return FfiConverterTypeNativeTranscriptionRunFacts.lower(value)
+}
+
 public struct NativeTranscriptionSummary: Equatable, Hashable {
   public let tracks: UInt32
   public let segments: UInt32
@@ -11305,6 +11419,33 @@ private struct FfiConverterSequenceTypeNativeTranscriptSegment: FfiConverterRust
 #if swift(>=5.8)
   @_documentation(visibility: private)
 #endif
+private struct FfiConverterSequenceTypeNativeTranscriptionRunFacts: FfiConverterRustBuffer {
+  typealias SwiftType = [NativeTranscriptionRunFacts]
+
+  public static func write(_ value: [NativeTranscriptionRunFacts], into buf: inout [UInt8]) {
+    let len = Int32(value.count)
+    writeInt(&buf, len)
+    for item in value {
+      FfiConverterTypeNativeTranscriptionRunFacts.write(item, into: &buf)
+    }
+  }
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> [NativeTranscriptionRunFacts]
+  {
+    let len: Int32 = try readInt(&buf)
+    var seq = [NativeTranscriptionRunFacts]()
+    seq.reserveCapacity(Int(len))
+    for _ in 0..<len {
+      seq.append(try FfiConverterTypeNativeTranscriptionRunFacts.read(from: &buf))
+    }
+    return seq
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
 private struct FfiConverterSequenceTypeNativeTranscriptionWork: FfiConverterRustBuffer {
   typealias SwiftType = [NativeTranscriptionWork]
 
@@ -11765,6 +11906,11 @@ private let initializationResult: InitializationResult = {
     return InitializationResult.apiChecksumMismatch
   }
   if uniffi_open_scribe_uniffi_checksum_method_nativeworkcoordinator_resume_replacement() != 13250 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_open_scribe_uniffi_checksum_method_nativeworkcoordinator_transcription_run_facts()
+    != 48997
+  {
     return InitializationResult.apiChecksumMismatch
   }
   if uniffi_open_scribe_uniffi_checksum_constructor_nativerecordingpreparation_open() != 38169 {
