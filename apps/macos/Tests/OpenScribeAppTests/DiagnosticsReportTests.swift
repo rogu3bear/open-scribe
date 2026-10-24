@@ -380,6 +380,63 @@ final class DiagnosticsReportTests: XCTestCase {
     XCTAssertEqual(output.members.last, "manifest.json")
   }
 
+  /// The build phase stamps git HEAD into the bundle, and the manifest names it.
+  @MainActor
+  func testManifestTargetSHAIsTheStampedSourceRevision() throws {
+    let stamped = try XCTUnwrap(
+      Bundle.main.object(forInfoDictionaryKey: DiagnosticsBundle.sourceRevisionKey) as? String,
+      "the build must stamp OpenScribeSourceRevision")
+    XCTAssertNotNil(stamped.range(of: "^[0-9a-f]{40}$", options: .regularExpression), stamped)
+    XCTAssertEqual(DiagnosticsBundle.sourceRevision(Bundle.main.infoDictionary), stamped)
+    let output = DiagnosticsBundle.make(
+      DiagnosticsBundle.Input(
+        report: "report", sinkDirectory: nil, sinkDropped: 0, unifiedLog: { [] },
+        recovery: .init(captureSafetyComplete: true, playable: 0, findings: []),
+        sessions: [], sessionEvidence: nil,
+        targetSHA: DiagnosticsBundle.sourceRevision(Bundle.main.infoDictionary),
+        version: "0.0.0"))
+    XCTAssertEqual(try manifest(output)["target_sha"] as? String, stamped)
+    XCTAssertFalse(output.errors.contains("target_sha:unavailable"))
+  }
+
+  /// Without a stamp the export still names the gap: unknown plus
+  /// `target_sha:unavailable`.
+  @MainActor
+  func testMissingOrUnexpandedSourceRevisionFallsBackToUnknown() throws {
+    for info: [String: Any]? in [
+      nil, [:], ["OpenScribeSourceRevision": "$(OPEN_SCRIBE_SOURCE_REVISION)"],
+      ["OpenScribeSourceRevision": "unknown"], ["OpenScribeSourceRevision": "783d4a9"],
+      ["OpenScribeSourceRevision": 42],
+    ] {
+      XCTAssertEqual(DiagnosticsBundle.sourceRevision(info), "unknown")
+    }
+    let output = DiagnosticsBundle.make(
+      DiagnosticsBundle.Input(
+        report: "report", sinkDirectory: nil, sinkDropped: 0, unifiedLog: { [] },
+        recovery: .init(captureSafetyComplete: true, playable: 0, findings: []),
+        sessions: [], sessionEvidence: nil, targetSHA: DiagnosticsBundle.sourceRevision(nil),
+        version: "0.0.0"))
+    XCTAssertEqual(try manifest(output)["target_sha"] as? String, "unknown")
+    XCTAssertTrue(output.errors.contains("target_sha:unavailable"))
+  }
+
+  private func manifest(_ output: DiagnosticsBundle.Output) throws -> [String: Any] {
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("manifest-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let zip = root.appendingPathComponent("bundle.zip")
+    try output.data.write(to: zip)
+    let ditto = Process()
+    ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+    ditto.arguments = ["-x", "-k", zip.path, root.appendingPathComponent("x").path]
+    try ditto.run()
+    ditto.waitUntilExit()
+    XCTAssertEqual(ditto.terminationStatus, 0)
+    let data = try Data(contentsOf: root.appendingPathComponent("x/manifest.json"))
+    return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  }
+
   /// T16 (B)(L): a failed save logs its own code and raises Retry with the
   /// ruled copy; a cancelled save is neither.
   @MainActor

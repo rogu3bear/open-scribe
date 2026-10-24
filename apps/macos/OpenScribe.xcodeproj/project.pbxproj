@@ -430,6 +430,7 @@
 			buildPhases = (
 				61886A31F6B09994395C0CCC /* Sources */,
 				A1C0DE000000000000000003 /* Resources */,
+				A1C0DE000000000000000010 /* Stamp Source Revision */,
 			);
 			buildRules = (
 			);
@@ -508,6 +509,30 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		A1C0DE000000000000000010 /* Stamp Source Revision */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Stamp Source Revision";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -eu\n# Stamps the built Info.plist with git HEAD so diagnostics exports name the\n# exact source. Without git or a readable HEAD the value stays unknown.\nplist=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\nrevision=\"$(/usr/bin/git -C \"${SRCROOT}\" rev-parse --verify HEAD 2>/dev/null || true)\"\nif ! printf '%s' \"$revision\" | /usr/bin/grep -Eqx '[0-9a-f]{40}'; then\n\trevision=unknown\nfi\n/usr/libexec/PlistBuddy -c 'Delete :OpenScribeSourceRevision' \"$plist\" >/dev/null 2>&1 || true\n/usr/libexec/PlistBuddy -c \"Add :OpenScribeSourceRevision string $revision\" \"$plist\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		15F2E7AEE356B8C952431BE3 /* Sources */ = {

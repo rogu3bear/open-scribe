@@ -60,6 +60,16 @@ enum DiagnosticsBundle {
   }
 
   static let maximumUnifiedLogEntries = 5_000
+  static let sourceRevisionKey = "OpenScribeSourceRevision"
+
+  /// The git HEAD the build phase stamped into Info.plist, or `unknown` when
+  /// the key is missing, unexpanded or not a full commit id.
+  static func sourceRevision(_ info: [String: Any]?) -> String {
+    guard let value = info?[sourceRevisionKey] as? String,
+      value.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil
+    else { return "unknown" }
+    return value
+  }
 
   static func make(_ input: Input) -> Output {
     var members: [(String, Data)] = []
@@ -111,7 +121,9 @@ enum DiagnosticsBundle {
       "members": members.map { name, data in
         ["name": name, "sha256": sha256(data), "bytes": data.count] as [String: Any]
       },
-      "target_sha": DiagnosticPrivacy.metadataToken(input.targetSHA, pattern: "^[0-9a-f]{7,40}$"),
+      "target_sha": input.targetSHA == "unknown"
+        ? "unknown"
+        : DiagnosticPrivacy.metadataToken(input.targetSHA, pattern: "^[0-9a-f]{7,40}$"),
       "version": DiagnosticPrivacy.token(input.version),
       "sink_dropped": input.sinkDropped,
       "export_errors": errors,
@@ -423,8 +435,7 @@ enum DiagnosticsSnapshot {
           }),
         sessions: sessions.map(\.sessionId),
         sessionEvidence: library.sessionEvidence,
-        targetSHA: Bundle.main.object(forInfoDictionaryKey: "OpenScribeSourceRevision") as? String
-          ?? "unknown",
+        targetSHA: DiagnosticsBundle.sourceRevision(Bundle.main.infoDictionary),
         version: version))
   }
 
