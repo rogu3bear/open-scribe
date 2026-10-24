@@ -509,6 +509,8 @@ fn map_transcription_error(error: TranscriptionError, cancelled: bool) -> Native
         TranscriptionError::Store(StoreError::InvalidRequest(_)) => {
             NativeSpeechError::DecodedAudioRejected
         }
-        TranscriptionError::Store(_) => NativeSpeechError::StorageFailure,
+        TranscriptionError::Store(_) | TranscriptionError::FailWriteFailed { .. } => {
+            NativeSpeechError::StorageFailure
+        }
     }
 }

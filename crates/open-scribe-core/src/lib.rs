@@ -549,7 +549,8 @@ impl RecordingPreparationController {
                 | StoreError::InvalidRequest(_)
                 | StoreError::IntegrityMismatch(_),
             )) => Ok(true),
-            Err(crate::TranscriptionError::Store(error)) => Err(error),
+            Err(crate::TranscriptionError::Store(error))
+            | Err(crate::TranscriptionError::FailWriteFailed { primary: error, .. }) => Err(error),
         }
     }
 

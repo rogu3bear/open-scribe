@@ -1474,6 +1474,105 @@ fn commit_failure_after_complete_chunks_fails_the_run_closed() {
     assert_eq!(runs[0].failure_class.as_deref(), Some("invalid_result"));
 }
 
+/// OS-DIAG-1 row 21: when storage refuses the commit and then refuses the
+/// failed-attempt write too, both causes are returned instead of the second
+/// one being dropped. Triggers on the test-owned temporary library are the
+/// only fault seam; no real library is touched.
+#[test]
+fn commit_storage_failure_keeps_the_fail_write_cause_when_it_also_fails() {
+    let mut imported = imported(60);
+    let model = "a".repeat(64);
+    let options = DecodeOptions::final_pass(Language::English);
+    let database = rusqlite::Connection::open(imported.root.join("Library.sqlite3")).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER os_diag_deny_revision BEFORE INSERT ON transcript_revisions
+             BEGIN SELECT RAISE(ABORT, 'injected commit refusal'); END;
+             CREATE TRIGGER os_diag_deny_fail BEFORE UPDATE OF state ON transcription_runs
+             WHEN NEW.state = 'failed'
+             BEGIN SELECT RAISE(ABORT, 'injected fail-write refusal'); END;",
+        )
+        .unwrap();
+    let error = transcribe_track(
+        &mut imported.store,
+        &mut BurstRecognizer::new(&model),
+        &options,
+        &imported.session,
+        &imported.track,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap_err();
+    let TranscriptionError::FailWriteFailed {
+        run_id,
+        primary,
+        fail_write,
+    } = &error
+    else {
+        panic!("expected both storage causes, got {error:?}");
+    };
+    assert!(matches!(primary, StoreError::Sqlite(_)), "{primary:?}");
+    assert!(primary.to_string().contains("injected commit refusal"));
+    assert!(
+        fail_write
+            .to_string()
+            .contains("injected fail-write refusal")
+    );
+    // The reason text consumers already read is the primary cause, unchanged.
+    assert_eq!(
+        error.to_string(),
+        format!("transcription storage failed: {primary}")
+    );
+    // The lost fail write leaves the run reading as running with every chunk
+    // committed: the evidence Swift reads as fail_write_failed.
+    let runs = imported
+        .store
+        .transcription_runs(&imported.session)
+        .unwrap();
+    let run = runs.iter().find(|run| &run.run_id == run_id).unwrap();
+    assert_eq!(run.state, "running");
+    assert_eq!(run.failure_class, None);
+    assert!(run.total_chunks > 0);
+    assert_eq!(run.completed_chunks, run.total_chunks);
+}
+
+/// OS-DIAG-1 row 20: the commit refusal alone still fails the run closed as
+/// storage_error and returns the original storage cause, as before.
+#[test]
+fn commit_storage_failure_after_complete_chunks_records_storage_error() {
+    let mut imported = imported(60);
+    let model = "a".repeat(64);
+    let options = DecodeOptions::final_pass(Language::English);
+    let database = rusqlite::Connection::open(imported.root.join("Library.sqlite3")).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER os_diag_deny_revision BEFORE INSERT ON transcript_revisions
+             BEGIN SELECT RAISE(ABORT, 'injected commit refusal'); END;",
+        )
+        .unwrap();
+    let error = transcribe_track(
+        &mut imported.store,
+        &mut BurstRecognizer::new(&model),
+        &options,
+        &imported.session,
+        &imported.track,
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap_err();
+    assert!(
+        matches!(error, TranscriptionError::Store(StoreError::Sqlite(_))),
+        "{error:?}"
+    );
+    let runs = imported
+        .store
+        .transcription_runs(&imported.session)
+        .unwrap();
+    assert_eq!(runs[0].state, "failed");
+    assert_eq!(runs[0].failure_class.as_deref(), Some("storage_error"));
+    assert_eq!(runs[0].completed_chunks, runs[0].total_chunks);
+}
+
 /// The identity a real run stores: the burst fixture's engine and model
 /// under a chosen reconciliation version.
 fn retained_identity(

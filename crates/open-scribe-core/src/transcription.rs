@@ -60,13 +60,28 @@ pub enum TranscriptionError {
         run_id: String,
         failure: TranscriptionFailure,
     },
+    /// Storage refused the commit and then refused to record the failed
+    /// attempt too. Both causes are kept: `primary` is what stopped the run
+    /// and `fail_write` is why the run could not be marked failed, so it may
+    /// still read as running. Consumers treat it exactly like
+    /// `Store(primary)`.
+    FailWriteFailed {
+        run_id: String,
+        primary: StoreError,
+        fail_write: Box<StoreError>,
+    },
 }
 
 impl fmt::Display for TranscriptionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Preempted => write!(f, "transcription yielded to capture"),
-            Self::Store(error) => write!(f, "transcription storage failed: {error}"),
+            // The primary cause keeps the existing wording so every consumer
+            // of the reason text is unchanged; the fail-write cause rides in
+            // the value.
+            Self::Store(error) | Self::FailWriteFailed { primary: error, .. } => {
+                write!(f, "transcription storage failed: {error}")
+            }
             Self::RunEnded { failure, .. } => {
                 write!(f, "transcription run ended: {}", failure.class())
             }
@@ -305,8 +320,14 @@ pub fn finalize_transcription_run(
         Err(TranscriptionError::Store(error @ (StoreError::Sqlite(_) | StoreError::Io(_)))) => {
             // Preserve both the failed attempt and its real storage cause. Media
             // recovery has already returned independently of this operation.
-            let _ = store.fail_transcription_run(run_id, None, TranscriptionFailure::StorageError);
-            Err(TranscriptionError::Store(error))
+            match store.fail_transcription_run(run_id, None, TranscriptionFailure::StorageError) {
+                Ok(()) => Err(TranscriptionError::Store(error)),
+                Err(fail_write) => Err(TranscriptionError::FailWriteFailed {
+                    run_id: run_id.to_owned(),
+                    primary: error,
+                    fail_write: Box::new(fail_write),
+                }),
+            }
         }
         Err(error @ (TranscriptionError::RunEnded { .. } | TranscriptionError::Preempted)) => {
             Err(error)
@@ -542,8 +563,14 @@ pub fn recover_retained_transcripts(
             Ok(outcome) => recovered.push(outcome),
             Err(TranscriptionError::Preempted) => break,
             Err(TranscriptionError::RunEnded { .. }) => {}
-            Err(TranscriptionError::Store(error @ StoreError::Sqlite(_))) => return Err(error),
-            Err(TranscriptionError::Store(_)) => {}
+            Err(
+                TranscriptionError::Store(error @ StoreError::Sqlite(_))
+                | TranscriptionError::FailWriteFailed {
+                    primary: error @ StoreError::Sqlite(_),
+                    ..
+                },
+            ) => return Err(error),
+            Err(TranscriptionError::Store(_) | TranscriptionError::FailWriteFailed { .. }) => {}
         }
     }
     Ok(recovered)
