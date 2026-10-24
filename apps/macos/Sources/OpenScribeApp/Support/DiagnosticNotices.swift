@@ -36,16 +36,11 @@ struct DiagnosticNotice: Identifiable, Equatable, Sendable {
     DiagnosticPrivacy.transcriptionCodes.contains(code)
   }
 
-  /// Existing or ruled labels only (SPEC.md v3 §2 and the 8:22 PM copy ruling).
+  /// Ruled labels only: every retry reads exactly "Retry" (Continuity ruling 3,
+  /// 9:07 PM CT); restore keeps "Review Preserved Audio" (R6).
   var actionLabel: String {
     switch action {
-    case .retry:
-      switch code {
-      case "diagnostics_export_failed": "Export Diagnostics…"
-      case "recovery_scan_failed", "library_open_failed": "Retry"
-      case _ where isTranscript: "Retry"
-      default: "Start New Recording"
-      }
+    case .retry: "Retry"
     case .restore: "Review Preserved Audio"
     case .exportDiagnostics: "Export Diagnostics…"
     case .openSystemSettings: "Open System Settings"

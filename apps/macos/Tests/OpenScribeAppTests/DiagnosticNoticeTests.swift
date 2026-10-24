@@ -73,9 +73,9 @@ final class DiagnosticNoticeTests: XCTestCase {
     XCTAssertEqual(notice?.actionLabel, "Open System Settings")
   }
 
-  /// Continuity 9:07 PM: every transcript notice with a retry action reads
-  /// exactly "Retry"; capture notices keep their ruled labels.
-  func testTranscriptRetryLabelIsRetry() {
+  /// Continuity ruling 3, 9:07 PM: every retry action reads exactly "Retry",
+  /// restore keeps "Review Preserved Audio" and export keeps its label.
+  func testRetryLabelIsRetryForEveryCode() {
     func label(_ code: String, _ action: DiagnosticNotice.Action) -> String {
       DiagnosticNotice(
         id: "n", code: code, sessionId: "none", runId: "none", source: nil, message: "",
@@ -90,8 +90,14 @@ final class DiagnosticNoticeTests: XCTestCase {
       XCTAssertEqual(label(code, .retry), "Retry", code)
       XCTAssertTrue(DiagnosticNotice.isTranscriptCode(code), code)
     }
-    XCTAssertEqual(label("capture_start_failed", .retry), "Start New Recording")
+    for code in [
+      "capture_start_failed", "storage_check_failed", "library_open_failed",
+      "recovery_scan_failed", "diagnostics_export_failed",
+    ] {
+      XCTAssertEqual(label(code, .retry), "Retry", code)
+    }
     XCTAssertEqual(label("capture_failed", .restore), "Review Preserved Audio")
+    XCTAssertEqual(label("recovery_unconfirmed", .exportDiagnostics), "Export Diagnostics…")
     XCTAssertFalse(DiagnosticNotice.isTranscriptCode("capture_failed"))
   }
 

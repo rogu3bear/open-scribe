@@ -399,7 +399,7 @@ final class DiagnosticsReportTests: XCTestCase {
     let notice = center.notices.first { $0.code == "diagnostics_export_failed" }
     XCTAssertEqual(notice?.action, .retry)
     XCTAssertEqual(notice?.message, DiagnosticNoticeCopy.exportFailed)
-    XCTAssertEqual(notice?.actionLabel, "Export Diagnostics…")
+    XCTAssertEqual(notice?.actionLabel, "Retry")
   }
 
   func testEveryDiagnosticCodeSurvivesSanitizingInBothLanes() {

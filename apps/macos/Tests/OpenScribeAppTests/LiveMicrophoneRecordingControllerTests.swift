@@ -1559,7 +1559,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     let notice = raisedNotice("capture_start_failed")
     XCTAssertEqual(notice?.action, .retry)
     XCTAssertEqual(notice?.isFailure, true)
-    XCTAssertEqual(notice?.actionLabel, "Start New Recording")
+    XCTAssertEqual(notice?.actionLabel, "Retry")
   }
 
   func testPermissionDeniedBeforeStartLogsItsOwnCode() async {
