@@ -63,6 +63,13 @@ enum DiagnosticNoticeCopy {
     "Some preserved audio could not be verified. Original files were not changed."
   static let exportFailed =
     "Diagnostics could not be exported. Nothing was changed; try Export Diagnostics… again."
+  // Transcript copy ruled for OS-DIAG-1 (C3, C4).
+  static let transcriptionStalled = "Transcription stalled."
+  static let capturePreempted = "Paused so another transcription could run."
+  static let superseded = "Replaced by a newer transcription."
+  static let requestSaveFailed = "The transcription request could not be saved. Try again."
+  /// Codes with no ruled copy show their action label (Continuity, 9:07 PM).
+  static let exportLabel = "Export Diagnostics…"
 
   static func relaunchMessage(code: String) -> String? {
     switch code {
@@ -77,6 +84,12 @@ enum DiagnosticNoticeCopy {
       "Live recording state is unavailable. The saved list is last known; recorded media was not changed."
     case "recovery_unconfirmed", "recovery_scan_failed":
       "Recovery could not confirm playable local media. Original files were not changed."
+    case "transcription_stalled": transcriptionStalled
+    case "capture_preempted": capturePreempted
+    case "request_save_failed": requestSaveFailed
+    case "engine_error", "resource_exhausted", "storage_error", "invalid_result",
+      "stale_reconciliation", "orphaned", "input_unavailable", "model_unavailable":
+      RuntimeTranscriptPresentation.failureText(code)
     default: nil
     }
   }
@@ -87,6 +100,11 @@ final class DiagnosticNoticeCenter: ObservableObject {
   static let shared = DiagnosticNoticeCenter()
 
   @Published private(set) var notices: [DiagnosticNotice] = []
+  /// The transcript scheduler's Retry: a same-identity request, never a
+  /// recording. Unset, a transcript Retry does nothing.
+  var transcriptRetry: (@MainActor (DiagnosticNotice) -> Void)?
+
+  func retryTranscript(_ notice: DiagnosticNotice) { transcriptRetry?(notice) }
 
   /// The one action for a code (SPEC.md v3 §2, rulings Q1 and Q2). `nil` means
   /// the code never raises a banner.
@@ -110,6 +128,17 @@ final class DiagnosticNoticeCenter: ObservableObject {
     case "capture_failed", "permission_revoked", "first_sample_rejected",
       "stop_without_durable_sample", "segment_seal_failed", "storage_reserve_stop":
       return (journalDurable == true ? .restore : .exportDiagnostics, .failure)
+    // Transcript (SPEC.md v3 T.1). Superseded, cancelled, waiting and the
+    // lifecycle codes never raise a banner.
+    case "engine_error", "resource_exhausted", "storage_error", "invalid_result",
+      "stale_reconciliation", "orphaned", "transcription_stalled", "request_save_failed":
+      return (.retry, .failure)
+    case "capture_preempted":
+      return (.retry, .degraded)
+    case "input_unavailable", "fail_write_failed", "status_unknown", "model_unavailable":
+      // No model-setup action exists that a notice can run, so model_unavailable
+      // exports diagnostics (Q4). Nothing is ever downloaded.
+      return (.exportDiagnostics, .failure)
     default:
       return nil
     }
@@ -166,7 +195,7 @@ final class DiagnosticNoticeCenter: ObservableObject {
         !notices.contains(where: { $0.id == id })
       else { continue }
       let style: DiagnosticNotice.Style =
-        ["recording_degraded", "storage_warning"].contains(code)
+        ["recording_degraded", "storage_warning", "capture_preempted"].contains(code)
           || (code == "permission_revoked" && action == .openSystemSettings)
         ? .degraded : .failure
       let sessionId = record["session_id"] as? String ?? "none"

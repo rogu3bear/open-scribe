@@ -63,6 +63,12 @@ enum TranscriptionJobState: Equatable, Sendable {
 @MainActor
 final class TranscriptionScheduler: ObservableObject {
   typealias Runner = @MainActor (NativeTranscriptionWork) async -> NativeWorkOutcome
+  /// Read-only stored run facts: one session's runs, or every running run.
+  typealias RunFacts = @Sendable (String?) throws -> [NativeTranscriptionRunFacts]
+  /// The one stall threshold (SPEC.md v3 T.3). A run still marked running,
+  /// with no live runner and no durable progress for this long, is reported
+  /// once. It is never restarted without a human Retry.
+  static let TRANSCRIPTION_STALL_THRESHOLD: TimeInterval = 120
   static let automaticDefaultsKey = "OpenScribeTranscribeNewRecordingsAutomatically"
   static let pausedDefaultsKey = "OpenScribeTranscriptionPaused"
   static let declinedDefaultsKey = "OpenScribeTranscriptionDeclinedSessions"
@@ -97,13 +103,31 @@ final class TranscriptionScheduler: ObservableObject {
   private var maintenanceJob: NativeTranscriptionJob?
   private var recoveredIntent = false
   private var maintenanceComplete = false
+  private var maintenanceRan = false
   private var refreshAgain = false
+  // Diagnostics (OS-DIAG-1). Read-only: nothing here admits, restarts or
+  // repairs work.
+  private let runFacts: RunFacts?
+  private let now: @MainActor () -> Date
+  private let notices: DiagnosticNoticeCenter
+  /// attempt_seq per run_id. There is no durable attempt counter, so this is
+  /// process memory: 1 for a run first seen, +1 for each resume of it.
+  private var attempts: [String: UInt64] = [:]
+  private var stallsReported = Set<String>()
+  private var stallRecheckTask: Task<Void, Never>?
+  /// Sessions whose next runner is a human Retry of a known run.
+  private var retriedRuns: [String: String] = [:]
+  /// The intent last requested per session, so Retry repeats it.
+  private var requestedIntents: [String: NativeTranscriptionIntent] = [:]
+  private var modelUnavailableHold: TranscriptionHold?
 
   init(
     coordinator: NativeWorkCoordinator?, runner: @escaping Runner,
     observations: @escaping @MainActor () -> NativeWorkObservations,
     stop: @escaping @MainActor (Bool) -> Void, defaults: UserDefaults,
-    maintenanceWarning: @escaping @MainActor (String?) -> Void = { _ in }
+    maintenanceWarning: @escaping @MainActor (String?) -> Void = { _ in },
+    runFacts: RunFacts? = nil, now: @escaping @MainActor () -> Date = { Date() },
+    notices: DiagnosticNoticeCenter = .shared
   ) {
     self.coordinator = coordinator
     self.runner = runner
@@ -111,9 +135,23 @@ final class TranscriptionScheduler: ObservableObject {
     self.stop = stop
     self.defaults = defaults
     self.maintenanceWarning = maintenanceWarning
+    if let runFacts {
+      self.runFacts = runFacts
+    } else if let coordinator {
+      self.runFacts = { @Sendable session in
+        try coordinator.transcriptionRunFacts(sessionId: session)
+      }
+    } else {
+      self.runFacts = nil
+    }
+    self.now = now
+    self.notices = notices
     defaults.register(defaults: [Self.automaticDefaultsKey: true, Self.pausedDefaultsKey: false])
     isAutomatic = defaults.bool(forKey: Self.automaticDefaultsKey)
     isPaused = defaults.bool(forKey: Self.pausedDefaultsKey)
+    if coordinator != nil {
+      notices.transcriptRetry = { [weak self] notice in self?.retry(notice) }
+    }
   }
   convenience init(
     managedRoot: URL?, speech: SpeechTranscriptionModel, store: RuntimeLibraryStore,
@@ -153,6 +191,7 @@ final class TranscriptionScheduler: ObservableObject {
   }
   deinit {
     refreshTask?.cancel()
+    stallRecheckTask?.cancel()
     maintenanceJob?.cancel()
   }
   static func inert() -> TranscriptionScheduler {
@@ -167,25 +206,55 @@ final class TranscriptionScheduler: ObservableObject {
   }
   func observe(saved: [RuntimeSessionPresentation]) { reconsider() }
   func request(sessionId: String, intent: NativeTranscriptionIntent = .resumeIncomplete) {
-    command { try $0.request(sessionId: sessionId, intent: intent) }
+    requestedIntents[sessionId] = intent
+    command(sessionId: sessionId, retryable: true) {
+      try $0.request(sessionId: sessionId, intent: intent)
+    }
   }
   func resumeReplacement(sessionId: String) {
-    command { try $0.resumeReplacement(sessionId: sessionId) }
+    command(sessionId: sessionId, retryable: false) {
+      try $0.resumeReplacement(sessionId: sessionId)
+    }
   }
   func cancel(sessionId: String) {
     if runningSessionId == sessionId { stop(false) }
-    command { try $0.cancel(sessionId: sessionId) }
+    command(sessionId: sessionId, retryable: false) { try $0.cancel(sessionId: sessionId) }
   }
-  private func command(_ operation: @escaping @Sendable (NativeWorkCoordinator) throws -> Void) {
+  private func command(
+    sessionId: String, retryable: Bool,
+    _ operation: @escaping @Sendable (NativeWorkCoordinator) throws -> Void
+  ) {
     guard let coordinator else { return }
     let previous = commandTask
     commandTask = Task {
       await previous?.value
       do { try await StructuredNativeIO.mutation { try operation(coordinator) } } catch {
-        hold = .unavailable("The transcription request could not be saved. Try again.")
+        let text = "The transcription request could not be saved. Try again."
+        hold = .unavailable(text)
+        // Retry repeats a transcription request; a failed cancel or
+        // replacement resume is logged but offers no Retry that would
+        // start the opposite of what was asked.
+        record(
+          "request_save_failed", level: .error, sessionId: sessionId,
+          notice: retryable ? text : nil)
       }
       reconsider()
     }
+  }
+  /// A human pressed Retry on a transcript notice. It asks for the same
+  /// identity again (intent resumeIncomplete unless the failed request said
+  /// otherwise); committed chunks are reused, never re-run.
+  func retry(_ notice: DiagnosticNotice) {
+    guard notice.isTranscript, notice.sessionId != "none" else { return }
+    let session = notice.sessionId
+    if notice.runId != "none" {
+      retriedRuns[session] = notice.runId
+      stallsReported.remove(notice.runId)
+    }
+    let intent =
+      notice.code == "request_save_failed"
+      ? requestedIntents[session] ?? .resumeIncomplete : .resumeIncomplete
+    request(sessionId: session, intent: intent)
   }
   func state(for sessionId: String) -> TranscriptionJobState? {
     if runningSessionId == sessionId { return .running }
@@ -259,9 +328,11 @@ final class TranscriptionScheduler: ObservableObject {
           TranscriptionQueueEntry(sessionId: $0.sessionId, requestedByUser: $0.manual)
         }
         hold = list.first(where: { $0.admission == nil })?.hold.map(TranscriptionHold.init)
+        noteModelHold(hold)
         let saved = try await StructuredNativeIO.read { try coordinator.outcomes() }
         outcomes = Dictionary(
           uniqueKeysWithValues: saved.map { ($0.sessionId, Self.presentation($0.outcome)) })
+        await detectStalls()
         guard workTask == nil, maintenanceTask == nil, !Task.isCancelled else { return }
         let latest = currentObservations
         if let admitted = try await StructuredNativeIO.mutation({
@@ -282,10 +353,15 @@ final class TranscriptionScheduler: ObservableObject {
     let observed = currentObservations
     maintenanceJob = job
     maintenanceTask = Task {
+      // Launch reaping happens inside maintenance; the runs that were
+      // running before it and are not after it are the reaped ones.
+      let running = await facts(nil)
+      defer { maintenanceRan = true }
       do {
         let outcome = try await StructuredNativeIO.mutation {
           try coordinator.maintainRetained(job: job, observations: observed)
         }
+        await recordReaped(running)
         maintenanceComplete = outcome == .completed
         maintenanceWarning(nil)
       } catch {
@@ -303,8 +379,10 @@ final class TranscriptionScheduler: ObservableObject {
     guard let token = entry.admission else { return }
     runningSessionId = entry.sessionId
     queue.removeAll { $0.sessionId == entry.sessionId }
+    let startedAt = now()
     workTask = Task {
       let outcome = await runner(entry)
+      await recordOutcome(outcome, sessionId: entry.sessionId, startedAt: startedAt)
       do {
         try await StructuredNativeIO.mutation {
           try coordinator.finish(admission: token, outcome: outcome)
@@ -342,5 +420,220 @@ final class TranscriptionScheduler: ObservableObject {
     if isPaused { return "Automatic transcription paused" }
     if !isAutomatic { return "Automatic transcription off" }
     return hold?.text
+  }
+}
+
+// MARK: - Diagnostics (OS-DIAG-1)
+
+extension TranscriptionScheduler {
+  private func facts(_ sessionId: String?) async -> [NativeTranscriptionRunFacts] {
+    guard let runFacts else { return [] }
+    return (try? await StructuredNativeIO.read { try runFacts(sessionId) }) ?? []
+  }
+
+  private static func milliseconds(_ date: Date) -> Int64 {
+    Int64((date.timeIntervalSince1970 * 1000).rounded(.down))
+  }
+
+  /// One transcript-lane entry, plus its notice when `notice` carries text
+  /// and the code's policy raises one.
+  @discardableResult
+  private func record(
+    _ code: String, level: DiagnosticEntry.Level, sessionId: String,
+    run: NativeTranscriptionRunFacts? = nil, cause: String? = nil,
+    extra: [DiagnosticField] = [], notice: String? = nil
+  ) -> DiagnosticNotice? {
+    let runId = run?.runId ?? "none"
+    var context: [DiagnosticField] = []
+    if let run {
+      context = [
+        DiagnosticField("track_id", run.trackId),
+        DiagnosticField("chunks_done", String(run.chunksDone)),
+        DiagnosticField("chunks_total", String(run.chunksTotal)),
+        DiagnosticField("model_id", run.modelId),
+      ]
+    }
+    AppTelemetry.diagnostic(
+      DiagnosticEntry(
+        lane: .transcript, level: level, code: code, sessionId: sessionId, runId: runId,
+        attemptSeq: attempts[runId] ?? 1, cause: cause, context: context + extra))
+    guard let notice else { return nil }
+    return notices.raise(code: code, sessionId: sessionId, runId: runId, message: notice)
+  }
+
+  /// Notice text for a stored failure class: the existing plain-words reason.
+  private static func failureNotice(_ failureClass: String) -> String {
+    RuntimeTranscriptPresentation.failureText(failureClass)
+  }
+
+  /// Names what the runner just did from stored run facts. Runs whose last
+  /// durable progress is at or after the runner started were touched by it.
+  func recordOutcome(_ outcome: NativeWorkOutcome, sessionId: String, startedAt: Date) async {
+    let startedMs = Self.milliseconds(startedAt) - 1
+    let all = await facts(sessionId)
+    let retried = retriedRuns.removeValue(forKey: sessionId)
+    let touched = all.filter { $0.updatedAtMs >= startedMs || $0.runId == retried }
+    let superseded = touched.filter { $0.failureClass == "superseded" }
+    let ended = touched.filter { $0.failureClass != "superseded" }
+    for run in ended {
+      if run.createdAtMs >= startedMs {
+        attempts[run.runId] = 1
+        record("run_started", level: .info, sessionId: sessionId, run: run)
+      } else {
+        attempts[run.runId] = (attempts[run.runId] ?? 1) + 1
+        record("run_resumed", level: .info, sessionId: sessionId, run: run)
+      }
+    }
+    for run in superseded {
+      record("superseded", level: .info, sessionId: sessionId, run: run, cause: "superseded")
+    }
+    switch outcome {
+    case .completed:
+      for run in ended where run.state == "complete" {
+        record("run_finished", level: .info, sessionId: sessionId, run: run)
+      }
+      resolveTranscriptNotices(sessionId: sessionId)
+    case .failed:
+      let failed = ended.filter { $0.state == "failed" }
+      // Still running after a failed runner: the failed-attempt write was
+      // lost. Finalize only loses it after a SQLite or I/O refusal, so the
+      // primary cause is storage_error.
+      let lost = ended.filter { $0.state == "running" }
+      for run in failed {
+        let failureClass = run.failureClass ?? "status_unknown"
+        record("run_failed", level: .info, sessionId: sessionId, run: run, cause: failureClass)
+        record(
+          failureClass, level: .error, sessionId: sessionId, run: run, cause: failureClass,
+          notice: Self.failureNotice(failureClass))
+      }
+      for run in lost {
+        record(
+          "fail_write_failed", level: .error, sessionId: sessionId, run: run,
+          cause: "storage_error", notice: DiagnosticNoticeCopy.exportLabel)
+      }
+      if failed.isEmpty && lost.isEmpty {
+        record(
+          "status_unknown", level: .error, sessionId: sessionId,
+          notice: DiagnosticNoticeCopy.exportLabel)
+      }
+    case .capturePreempted:
+      record(
+        "capture_preempted", level: .info, sessionId: sessionId, run: ended.last,
+        cause: "capture_preempted", notice: DiagnosticNoticeCopy.capturePreempted)
+    case .userCancelled:
+      record("cancelled", level: .info, sessionId: sessionId, run: ended.last, cause: "cancelled")
+    case .deferred, .incomplete:
+      break
+    }
+  }
+
+  private func resolveTranscriptNotices(sessionId: String) {
+    let codes = Set(
+      notices.notices.filter { $0.isTranscript && $0.sessionId == sessionId.lowercased() }.map(
+        \.code))
+    for code in codes { notices.resolveByState(code: code, sessionId: sessionId) }
+  }
+
+  /// Launch reaping runs inside maintenance. A run that was running before
+  /// it and is failed `orphaned` (or cancelled for a declined session) after
+  /// it was reaped; complete-chunk runs finalize instead.
+  func recordReaped(_ before: [NativeTranscriptionRunFacts]) async {
+    var reaped: UInt64 = 0
+    for session in Set(before.map(\.sessionId)).sorted() {
+      let after = await facts(session)
+      for run in before where run.sessionId == session {
+        guard let ended = after.first(where: { $0.runId == run.runId }), ended.state != "running"
+        else { continue }
+        let failureClass = ended.failureClass
+        switch (ended.state, failureClass) {
+        case ("failed", "orphaned"?), ("cancelled", "cancelled"?):
+          reaped += 1
+          record(
+            "run_reaped", level: .info, sessionId: session, run: ended, cause: failureClass)
+          if failureClass == "orphaned" {
+            record(
+              "orphaned", level: .error, sessionId: session, run: ended, cause: "orphaned",
+              notice: Self.failureNotice("orphaned"))
+          }
+        case ("complete", _):
+          record("run_finished", level: .info, sessionId: session, run: ended)
+        case ("failed", let failureClass?):
+          record("run_failed", level: .info, sessionId: session, run: ended, cause: failureClass)
+          record(
+            failureClass, level: .error, sessionId: session, run: ended, cause: failureClass,
+            notice: Self.failureNotice(failureClass))
+        default:
+          break
+        }
+      }
+    }
+    if reaped > 0 {
+      record(
+        "orphans_reaped", level: .info, sessionId: "none",
+        extra: [DiagnosticField("count", String(reaped))])
+    }
+  }
+
+  /// Read-only stall check. Stalled: still running, no live runner for its
+  /// session, and no durable progress for TRANSCRIPTION_STALL_THRESHOLD.
+  /// Logged and raised once per run; never restarted here.
+  func detectStalls() async {
+    guard maintenanceRan, maintenanceTask == nil, runFacts != nil else { return }
+    let running = await facts(nil)
+    let nowMs = Self.milliseconds(now())
+    let thresholdMs = Int64(Self.TRANSCRIPTION_STALL_THRESHOLD * 1000)
+    var soonest: Int64?
+    for run in running where run.sessionId != runningSessionId {
+      let age = nowMs - run.updatedAtMs
+      if age >= thresholdMs {
+        guard stallsReported.insert(run.runId).inserted else { continue }
+        record(
+          "transcription_stalled", level: .error, sessionId: run.sessionId, run: run,
+          extra: [DiagnosticField("milliseconds", String(max(age, 0)))],
+          notice: DiagnosticNoticeCopy.transcriptionStalled)
+      } else {
+        soonest = min(soonest ?? .max, thresholdMs - age)
+      }
+    }
+    let live = Set(running.map(\.runId))
+    let settled = notices.notices.filter {
+      $0.code == "transcription_stalled" && !live.contains($0.runId)
+    }
+    for notice in settled {
+      notices.resolveByState(code: notice.code, sessionId: notice.sessionId)
+    }
+    if let soonest, stallRecheckTask == nil {
+      stallRecheckTask = Task { [weak self] in
+        try? await Task.sleep(for: .milliseconds(soonest + 50))
+        guard !Task.isCancelled else { return }
+        self?.stallRecheckTask = nil
+        self?.reconsider()
+      }
+    }
+  }
+
+  /// model_unavailable is raised once while the speech model is missing,
+  /// invalid or incompatible for queued work, and resolves when it is not.
+  /// It never downloads or installs anything.
+  func noteModelHold(_ hold: TranscriptionHold?) {
+    let missing: Bool
+    switch hold {
+    case .noSpeechModel?: missing = true
+    case .unavailable(let text)?:
+      missing =
+        text == TranscriptionHold(.modelInvalid).text
+        || text == TranscriptionHold(.modelIncompatible).text
+    default: missing = false
+    }
+    if missing, let hold {
+      guard modelUnavailableHold != hold else { return }
+      modelUnavailableHold = hold
+      record(
+        "model_unavailable", level: .error, sessionId: "none", cause: "model_unavailable",
+        notice: hold.text)
+    } else if modelUnavailableHold != nil {
+      modelUnavailableHold = nil
+      notices.resolveByState(code: "model_unavailable")
+    }
   }
 }
