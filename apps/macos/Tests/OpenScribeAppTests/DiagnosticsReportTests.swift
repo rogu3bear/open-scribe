@@ -241,9 +241,171 @@ final class DiagnosticsReportTests: XCTestCase {
     XCTAssertTrue(text.contains("model id=redacted installed=false file=redacted"))
   }
 
+  /// T16 (Z): the zip lists every member with its sha256, and a sentinel
+  /// title, transcript and marker label reach no member.
+  @MainActor
+  func testDiagnosticsBundleListsEveryMemberAndCarriesNoUserContent() throws {
+    let title = "FICTIONAL_TITLE_SENTINEL_7A1"
+    let transcript = "FICTIONAL_TRANSCRIPT_SENTINEL_7A1"
+    let label = "FICTIONAL_LABEL_SENTINEL_7A1"
+    let root = FileManager.default.temporaryDirectory
+      .appendingPathComponent("diagnostics-bundle-\(UUID().uuidString)", isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let sinkDirectory = root.appendingPathComponent("Diagnostics", isDirectory: true)
+    let sink = DiagnosticFileSink(directory: sinkDirectory)
+    DiagnosticJournal.shared.resetForTest()
+    DiagnosticJournal.shared.attach(sink)
+    let session = UUID().uuidString.lowercased()
+    _ = AppTelemetry.diagnostic(
+      DiagnosticEntry(
+        lane: .capture, level: .error, code: "capture_failed", sessionId: session,
+        runId: UUID().uuidString, source: "microphone", recordingContinues: false,
+        journalDurable: true, cause: "posix-28"))
+    sink.flush()
+    DiagnosticJournal.shared.attach(nil)
+    // A hostile line written around the sink must still not leak.
+    let handle = try FileHandle(forWritingTo: sink.fileURL(0))
+    handle.seekToEndOfFile()
+    handle.write(
+      Data(
+        "{\"code\":\"capture_failed\",\"title\":\"\(title)\",\"cause\":\"\(transcript)\"}\n".utf8))
+    try handle.close()
+
+    let report = DiagnosticsReport.text(
+      product: title, version: "0.0.0", build: "1", operatingSystem: "Version 27.0",
+      architecture: "arm64", bundleIdentifier: "app.open-scribe.dev", microphone: "authorized",
+      screenCapture: "authorized", signature: "unsigned", recoveryPhase: "none", recoveredCount: 0,
+      sessions: [
+        DiagnosticsReport.SessionLine(
+          sessionId: session, lifecycle: "saved", health: transcript, recovered: false,
+          journalDurable: true, mediaFilesOpen: false)
+      ],
+      models: [],
+      events: [DiagnosticEvent(category: "Capture", message: "label=\(label)")])
+    let output = DiagnosticsBundle.make(
+      DiagnosticsBundle.Input(
+        report: report, sinkDirectory: sinkDirectory, sinkDropped: 2,
+        unifiedLog: {
+          [
+            [
+              "ts": "2026-10-23T01:02:03.004Z", "category": "Capture", "level": "error",
+              "message": "code=capture_failed title=\(title)",
+            ],
+            ["ts": title, "category": transcript, "level": label, "message": transcript],
+          ]
+        },
+        recovery: .init(
+          captureSafetyComplete: true, playable: 1,
+          findings: [(session, "importFailed"), (title, label)]),
+        sessions: [session, "missing"],
+        sessionEvidence: { id in
+          guard id == session else { throw POSIXError(.ENOENT) }
+          return .init(
+            sessionId: id, lifecycle: "saved", storageLevel: "normal",
+            events: [.init(kind: label, sessionNanoseconds: 5)],
+            segments: [
+              .init(
+                trackId: title, segmentId: UUID().uuidString, sequence: 1, sampleCount: 48_000,
+                channels: 1, gapNanoseconds: 0)
+            ])
+        },
+        targetSHA: "783d4a984407d848e4b50dea3e8f831b6d64d20e", version: "0.0.0"))
+
+    let zip = root.appendingPathComponent("bundle.zip")
+    try output.data.write(to: zip)
+    let extracted = root.appendingPathComponent("extracted", isDirectory: true)
+    let ditto = Process()
+    ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+    ditto.arguments = ["-x", "-k", zip.path, extracted.path]
+    try ditto.run()
+    ditto.waitUntilExit()
+    XCTAssertEqual(ditto.terminationStatus, 0, "the stored zip must extract")
+
+    XCTAssertEqual(
+      output.members,
+      [
+        "report.txt", "diagnostics-0.jsonl", "unified-log.jsonl", "recovery.json",
+        "sessions.json", "manifest.json",
+      ])
+    for name in output.members {
+      let data = try Data(contentsOf: extracted.appendingPathComponent(name))
+      let text = String(decoding: data, as: UTF8.self)
+      for sentinel in [title, transcript, label] {
+        XCTAssertFalse(text.contains(sentinel), "\(name) carries \(sentinel)")
+      }
+    }
+    let manifestData = try Data(contentsOf: extracted.appendingPathComponent("manifest.json"))
+    let manifest = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: manifestData) as? [String: Any])
+    let listed = try XCTUnwrap(manifest["members"] as? [[String: Any]])
+    XCTAssertEqual(listed.map { $0["name"] as? String }, output.members.dropLast().map { $0 })
+    for member in listed {
+      let name = try XCTUnwrap(member["name"] as? String)
+      let data = try Data(contentsOf: extracted.appendingPathComponent(name))
+      XCTAssertEqual(member["sha256"] as? String, DiagnosticsBundle.sha256(data), name)
+    }
+    XCTAssertEqual(manifest["target_sha"] as? String, "783d4a984407d848e4b50dea3e8f831b6d64d20e")
+    XCTAssertEqual(manifest["sink_dropped"] as? Int, 2)
+    XCTAssertEqual(
+      manifest["export_errors"] as? [String], ["sessions.json:redacted:posix-2"],
+      "a partial export says what is missing")
+
+    let jsonl = String(
+      decoding: try Data(contentsOf: extracted.appendingPathComponent("diagnostics-0.jsonl")),
+      as: UTF8.self)
+    XCTAssertTrue(jsonl.contains("\"code\":\"capture_failed\""))
+    XCTAssertTrue(jsonl.contains("\"cause\":\"redacted\""), "the hostile cause keeps its key")
+    XCTAssertTrue(jsonl.contains("\"cause\":\"posix-28\""))
+    XCTAssertTrue(jsonl.contains("\"session_id\":\"\(session)\""))
+    let sessions = String(
+      decoding: try Data(contentsOf: extracted.appendingPathComponent("sessions.json")),
+      as: UTF8.self)
+    XCTAssertTrue(sessions.contains("\"sample_count\" : 48000"))
+    XCTAssertFalse(sessions.contains("label"))
+    XCTAssertFalse(sessions.contains("media"))
+  }
+
+  @MainActor
+  func testExportWithoutUnifiedLogOrSinkIsPartialAndListed() {
+    let output = DiagnosticsBundle.make(
+      DiagnosticsBundle.Input(
+        report: "report", sinkDirectory: nil, sinkDropped: 0,
+        unifiedLog: { throw POSIXError(.EPERM) },
+        recovery: .init(captureSafetyComplete: false, playable: 0, findings: []),
+        sessions: [], sessionEvidence: nil, targetSHA: "unknown", version: "0.0.0"))
+    XCTAssertEqual(
+      output.errors,
+      ["diagnostics-jsonl:unavailable", "unified-log.jsonl:posix-1", "target_sha:unavailable"])
+    XCTAssertFalse(output.members.contains("unified-log.jsonl"))
+    XCTAssertEqual(output.members.last, "manifest.json")
+  }
+
+  /// T16 (B)(L): a failed save logs its own code and raises Retry with the
+  /// ruled copy; a cancelled save is neither.
+  @MainActor
+  func testExportFailureIsLoggedAndRaisesTheRuledRetryNotice() {
+    DiagnosticJournal.shared.resetForTest()
+    let center = DiagnosticNoticeCenter()
+    XCTAssertTrue(
+      DiagnosticsExport.recordResult(
+        .failure(NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)), center: center))
+    XCTAssertTrue(center.notices.isEmpty)
+    XCTAssertTrue(recordedDiagnostics("diagnostics_export_failed").isEmpty)
+
+    XCTAssertFalse(DiagnosticsExport.recordResult(.failure(POSIXError(.EACCES)), center: center))
+    let entries = recordedDiagnostics("diagnostics_export_failed")
+    XCTAssertEqual(entries.count, 1)
+    XCTAssertTrue(entries[0].contains("level=error") && entries[0].contains("cause=posix-13"))
+    let notice = center.notices.first { $0.code == "diagnostics_export_failed" }
+    XCTAssertEqual(notice?.action, .retry)
+    XCTAssertEqual(notice?.message, DiagnosticNoticeCopy.exportFailed)
+    XCTAssertEqual(notice?.actionLabel, "Export Diagnostics…")
+  }
+
   func testEveryDiagnosticCodeSurvivesSanitizingInBothLanes() {
     let lanes = [
-      ("Capture", DiagnosticPrivacy.captureCodes), ("Transcription", DiagnosticPrivacy.transcriptionCodes),
+      ("Capture", DiagnosticPrivacy.captureCodes),
+      ("Transcription", DiagnosticPrivacy.transcriptionCodes),
       ("Capture", DiagnosticPrivacy.noticeCodes),
     ]
     for (category, codes) in lanes {
@@ -274,7 +436,8 @@ final class DiagnosticsReportTests: XCTestCase {
     let id = "00000000-0000-0000-0000-000000000001"
     let message =
       "code=capture_failed level=error lane=capture session_id=\(id) run_id=\(id) seq=7 attempt_seq=2 recording_continues=true journal_seq=12 cause=posix-28 failure_code=capture-route-interrupted"
-    XCTAssertEqual(DiagnosticPrivacy.sanitize(category: "Capture", message: message).message, message)
+    XCTAssertEqual(
+      DiagnosticPrivacy.sanitize(category: "Capture", message: message).message, message)
     let canary = "FICTIONAL_PRIVATE_CANARY_6C27"
     let hostile =
       "code=capture_failed session_id=\(canary) seq=-1 recording_continues=maybe cause=\(canary) model_id=\(canary)"

@@ -52,6 +52,7 @@
 		D1A60001000000000000000B /* DiagnosticFileSinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A60001000000000000000A /* DiagnosticFileSinkTests.swift */; };
 		D1A60001000000000000000D /* DiagnosticNoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A60001000000000000000C /* DiagnosticNoticeTests.swift */; };
 		D1A60001000000000000000F /* DiagnosticNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A60001000000000000000E /* DiagnosticNotices.swift */; };
+		D1A600010000000000000011 /* DiagnosticsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1A600010000000000000010 /* DiagnosticsBundle.swift */; };
 		80867FCED39F6D49A72CD0FB /* SessionPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68710CE895B2216A5675AE4A /* SessionPresentation.swift */; };
 		A11A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapter.swift */; };
 		B11A3F920D148E6A9BCE201 /* BoundedAudioImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B01A3F920D148E6A9BCE201 /* BoundedAudioImport.swift */; };
@@ -162,6 +163,7 @@
 		D1A60001000000000000000A /* DiagnosticFileSinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticFileSinkTests.swift; sourceTree = "<group>"; };
 		D1A60001000000000000000C /* DiagnosticNoticeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticNoticeTests.swift; sourceTree = "<group>"; };
 		D1A60001000000000000000E /* DiagnosticNotices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticNotices.swift; sourceTree = "<group>"; };
+		D1A600010000000000000010 /* DiagnosticsBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsBundle.swift; sourceTree = "<group>"; };
 		C62801D03FDD064235316905 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		B0198AA144C943FF87190102 /* ConversationSidebarRowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationSidebarRowTests.swift; sourceTree = "<group>"; };
 		B0198AA144C943FF87190011 /* ConversationWorkspaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationWorkspaceView.swift; sourceTree = "<group>"; };
@@ -273,6 +275,7 @@
 				BC2B884506AEDD909F7A06DD /* AppTelemetry.swift */,
 				D1A6N0000000000000000001 /* DiagnosticsReport.swift */,
 				D1A60001000000000000000E /* DiagnosticNotices.swift */,
+				D1A600010000000000000010 /* DiagnosticsBundle.swift */,
 				46B615557F7DEE8F964B69CE /* SymbolResolver.swift */,
 				FC2145CDC57782E82F62145E /* SystemPressureMonitor.swift */,
 			);
@@ -560,6 +563,7 @@
 				7B61FB95E7DAEDF66275BDED /* AppTelemetry.swift in Sources */,
 				D1A6N0000000000000000002 /* DiagnosticsReport.swift in Sources */,
 				D1A60001000000000000000F /* DiagnosticNotices.swift in Sources */,
+				D1A600010000000000000011 /* DiagnosticsBundle.swift in Sources */,
 				B7FFA456C63F04859D1B2472 /* CompactLiveView.swift in Sources */,
 				262A2A7F0F8421EC6AD0E79E /* ContentView.swift in Sources */,
 				B0198AA144C943FF87190001 /* ConversationWorkspaceView.swift in Sources */,

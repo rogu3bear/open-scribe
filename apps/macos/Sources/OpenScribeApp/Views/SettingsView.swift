@@ -2,22 +2,6 @@ import CoreGraphics
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct DiagnosticsDocument: FileDocument {
-  static var readableContentTypes: [UTType] { [.plainText] }
-  var text: String
-
-  init(text: String) { self.text = text }
-
-  init(configuration: ReadConfiguration) throws {
-    text =
-      configuration.file.regularFileContents.flatMap { String(data: $0, encoding: .utf8) } ?? ""
-  }
-
-  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-    FileWrapper(regularFileWithContents: Data(text.utf8))
-  }
-}
-
 struct SettingsView: View {
   let status: AppStatus
   @ObservedObject var speech: SpeechTranscriptionModel
@@ -25,7 +9,7 @@ struct SettingsView: View {
   @ObservedObject var recovery: RecoveredSessionController
   @ObservedObject var scheduler: TranscriptionScheduler
   @ObservedObject var pressure: SystemPressureMonitor
-  @State private var exportDocument = DiagnosticsDocument(text: "")
+  @State private var exportDocument = DiagnosticsBundleDocument(data: Data())
   @State private var exportPresented = false
   @State private var showingModels = false
   @State private var showingPolicies = false
@@ -104,7 +88,7 @@ struct SettingsView: View {
           }
         }
         Button("Export Diagnostics…") {
-          exportDocument = DiagnosticsDocument(text: currentReport())
+          exportDocument = DiagnosticsBundleDocument(data: currentBundle().data)
           exportPresented = true
           AppTelemetry.commandInvoked("export-diagnostics")
         }
@@ -139,16 +123,10 @@ struct SettingsView: View {
     .fileExporter(
       isPresented: $exportPresented,
       document: exportDocument,
-      contentType: .plainText,
+      contentType: .zip,
       defaultFilename: "Open Scribe Diagnostics"
     ) { result in
-      if case .failure(let error) = result {
-        let nsError = error as NSError
-        if nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError {
-          return
-        }
-        AppTelemetry.commandInvoked("export-diagnostics-failed")
-      }
+      DiagnosticsExport.recordResult(result)
     }
   }
 
@@ -212,6 +190,34 @@ struct SettingsView: View {
 
   private var screenCaptureLabel: String {
     CGPreflightScreenCaptureAccess() ? "authorized" : "not_authorized"
+  }
+
+  private func currentBundle() -> DiagnosticsBundle.Output {
+    let sink = DiagnosticJournal.shared.attachedSink
+    sink?.flush()
+    let version =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+    return DiagnosticsBundle.make(
+      DiagnosticsBundle.Input(
+        report: currentReport(),
+        sinkDirectory: sink?.directory,
+        sinkDropped: sink?.droppedCount ?? 0,
+        unifiedLog: {
+          try DiagnosticsBundle.currentProcessUnifiedLog(
+            subsystem: Bundle.main.bundleIdentifier ?? "app.open-scribe.dev")
+        },
+        recovery: DiagnosticsBundle.Recovery(
+          captureSafetyComplete: recovery.captureSafetyComplete,
+          playable: recovery.sessions.count,
+          findings: recovery.recoveryFindings.map {
+            ($0.sessionId, String(describing: $0.disposition))
+          }),
+        sessions: ([library.currentSession].compactMap { $0 } + library.savedSessions)
+          .map(\.sessionId),
+        sessionEvidence: library.sessionEvidence,
+        targetSHA: Bundle.main.object(forInfoDictionaryKey: "OpenScribeSourceRevision") as? String
+          ?? "unknown",
+        version: version))
   }
 
   private func currentReport() -> String {

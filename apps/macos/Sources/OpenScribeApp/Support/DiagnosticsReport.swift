@@ -519,6 +519,11 @@ enum DiagnosticPrivacy {
       ? value : "redacted"
   }
 
+  /// A bounded value that matches `pattern`, or `redacted`.
+  static func metadataToken(_ value: String, pattern: String) -> String {
+    metadata(value, pattern: pattern)
+  }
+
   fileprivate static func metadata(_ value: String, pattern: String) -> String {
     isBounded(value) && matches(value, pattern) ? value : "redacted"
   }

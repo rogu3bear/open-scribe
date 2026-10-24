@@ -169,7 +169,28 @@ final class RuntimeLibraryStore: ObservableObject {
       isLaunchRecoveryPending: isLaunchRecoveryPending,
       refreshesImmediately: refreshesImmediately
     )
+    sessionEvidence = controller.map { controller in
+      { sessionId in
+        let detail = try controller.recorderDetail(sessionId: sessionId)
+        let timeline = try controller.playbackTimeline(sessionId: sessionId)
+        return DiagnosticsBundle.SessionEvidence(
+          sessionId: sessionId, lifecycle: detail.lifecycle, storageLevel: detail.storageLevel,
+          events: detail.events.map {
+            .init(kind: $0.kind, sessionNanoseconds: $0.sessionNanoseconds)
+          },
+          segments: timeline.map {
+            .init(
+              trackId: $0.trackId, segmentId: $0.segmentId, sequence: $0.sequence,
+              sampleCount: $0.sampleCount, channels: $0.channels,
+              gapNanoseconds: $0.gapNanoseconds)
+          })
+      }
+    }
   }
+
+  /// Recorder detail and timeline for the diagnostics bundle, through the
+  /// existing FFI. Labels and media handles are left behind.
+  private(set) var sessionEvidence: ((String) throws -> DiagnosticsBundle.SessionEvidence)?
 
   /// Replaces a conversation's title through Rust, then rereads the library.
   /// Returns the stored title; a refusal leaves the title as it was and says why.
