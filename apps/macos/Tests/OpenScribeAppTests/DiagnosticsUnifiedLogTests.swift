@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import OSLog
 import XCTest
 
 @testable import OpenScribeApp
@@ -62,6 +63,81 @@ final class DiagnosticsUnifiedLogTests: XCTestCase {
     XCTAssertThrowsError(
       try UnifiedLogObservation.validate(
         valid, process: 42, subsystem: "test", expected: [], canaries: []))
+  }
+
+  /// T17, this process only: every Capture, Recovery and Transcript entry above
+  /// `info` reaches os_log under the one subsystem, in its lane's category
+  /// (`CaptureProof`, `RecoveryProof`, `Transcript`) and at its level, and the
+  /// export's reader returns the same lines. Read back through
+  /// `OSLogStore(scope: .currentProcessIdentifier)`, as the export does.
+  func testDiagnosticEntriesReachThisProcessLogStoreInTheirCategoryAtTheirLevel() async throws {
+    let subsystem = try XCTUnwrap(Bundle.main.bundleIdentifier)
+    DiagnosticJournal.shared.resetForTest()
+    defer { DiagnosticJournal.shared.resetForTest() }
+    let run = UUID().uuidString
+    let since = Date().addingTimeInterval(-1)
+    let cases: [(DiagnosticEntry, String, OSLogEntryLog.Level)] = [
+      (
+        DiagnosticEntry(lane: .capture, level: .error, code: "capture_failed", runId: run),
+        "CaptureProof", .error
+      ),
+      (
+        DiagnosticEntry(
+          lane: .capture, level: .degraded, code: "recording_degraded", runId: run,
+          source: "system_audio", recordingContinues: true),
+        "CaptureProof", .notice
+      ),
+      (
+        DiagnosticEntry(lane: .recovery, level: .error, code: "recovery_unconfirmed", runId: run),
+        "RecoveryProof", .error
+      ),
+      (
+        DiagnosticEntry(lane: .transcript, level: .error, code: "engine_error", runId: run),
+        "Transcript", .error
+      ),
+      (
+        DiagnosticEntry(
+          lane: .transcript, level: .degraded, code: "capture_preempted", runId: run,
+          attemptSeq: 2),
+        "Transcript", .notice
+      ),
+    ]
+    let events = cases.map { AppTelemetry.diagnostic($0.0) }
+    for (event, (_, category, _)) in zip(events, cases) {
+      XCTAssertEqual(event.category, category)
+    }
+
+    var observed: [OSLogEntryLog] = []
+    let deadline = ContinuousClock.now + .seconds(10)
+    repeat {
+      let store = try OSLogStore(scope: .currentProcessIdentifier)
+      observed = try store.getEntries(
+        at: store.position(date: since),
+        matching: NSPredicate(format: "subsystem == %@", subsystem)
+      ).compactMap { $0 as? OSLogEntryLog }.filter { $0.composedMessage.contains(run.lowercased()) }
+      if observed.count >= cases.count { break }
+      try await Task.sleep(nanoseconds: 100_000_000)
+    } while ContinuousClock.now < deadline
+
+    for (event, (entry, category, level)) in zip(events, cases) {
+      let matches = observed.filter { $0.composedMessage == event.message }
+      XCTAssertEqual(matches.count, 1, entry.code)
+      XCTAssertEqual(matches.first?.subsystem, subsystem, entry.code)
+      XCTAssertEqual(matches.first?.category, category, entry.code)
+      XCTAssertEqual(matches.first?.level, level, entry.code)
+    }
+    XCTAssertEqual(observed.count, cases.count, "no other line carries this run")
+    XCTAssertTrue(
+      Set(observed.map(\.category)).isSubset(of: ["CaptureProof", "RecoveryProof", "Transcript"]))
+
+    let exported = try DiagnosticsBundle.currentProcessUnifiedLog(subsystem: subsystem)
+    for (event, (entry, category, level)) in zip(events, cases) {
+      XCTAssertTrue(
+        exported.contains {
+          $0["message"] as? String == event.message && $0["category"] as? String == category
+            && $0["level"] as? String == (level == .error ? "error" : "notice")
+        }, entry.code)
+    }
   }
 
   func testProductionTelemetryReachesTheLiveUnifiedLogWithoutFictionalContent() async throws {
