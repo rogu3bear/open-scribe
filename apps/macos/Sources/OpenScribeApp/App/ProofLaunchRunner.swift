@@ -11,8 +11,7 @@ extension EnvironmentValues {
 }
 
 #if DEBUG
-  /// Development-only dispatch. Storage routing has already been validated before
-  /// this receives any production component; release builds cannot invoke it.
+  /// Launch configuration validates proof storage before dispatch.
   @MainActor
   enum ProofLaunchRunner {
     typealias CaptureProof = @MainActor (LaunchConfiguration.Action) async -> Void

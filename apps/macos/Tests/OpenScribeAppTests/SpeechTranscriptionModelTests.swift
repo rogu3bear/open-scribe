@@ -32,37 +32,9 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     _ preparation: NativeRecordingPreparation, sessionId: String
   ) throws -> PlayableImport {
     let lease = try preparation.leaseImportedPlayback(sessionId: sessionId)
-    let receipt = try ImportedPlaybackDescriptorReceipt(serialized: lease.playbackPath())
+    let receipt = try ImportedPlaybackDescriptorReceipt(lease.playbackDescriptor())
     _ = try AnonymousImportedPlaybackSnapshot.copy(from: receipt)
     return PlayableImport(byteLength: receipt.byteLength, digestSha256: receipt.digestSha256)
-  }
-
-  private func writeRecoverableCaf(frames: Int) throws -> Data {
-    var data = Data()
-    data.append(contentsOf: [0x63, 0x61, 0x66, 0x66, 0x00, 0x01, 0x00, 0x00])
-    data.append(contentsOf: Array("desc".utf8))
-    appendBig(Int64(32), to: &data)
-    appendBig(Double(48_000).bitPattern, to: &data)
-    data.append(contentsOf: Array("lpcm".utf8))
-    for value in [UInt32(2), 2, 1, 1, 16] {
-      appendBig(value, to: &data)
-    }
-    data.append(contentsOf: Array("data".utf8))
-    appendBig(Int64(-1), to: &data)
-    appendBig(UInt32(0), to: &data)
-    for frame in 0..<frames {
-      let sample = Int16(((frame % 997) - 498) * 31)
-      appendLittle(sample, to: &data)
-    }
-    return data
-  }
-
-  private func appendBig(_ value: some FixedWidthInteger, to data: inout Data) {
-    withUnsafeBytes(of: value.bigEndian) { data.append(contentsOf: $0) }
-  }
-
-  private func appendLittle(_ value: some FixedWidthInteger, to data: inout Data) {
-    withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
   }
 
   func testAFreshLibraryListsTheCatalogAndRefusesAWrongFile() async throws {
@@ -97,7 +69,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Interview.caf")
-    let original = try writeRecoverableCaf(frames: 960)
+    let original = recoverableCaf(frames: 960)
     try original.write(to: source, options: .atomic)
     let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
     let preparation = try NativeRecordingPreparation.open(managedRoot: libraryRoot.path)
@@ -130,7 +102,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
       TranscriptSection.showsInstallSpeechModel(session: session, speech: speech))
     XCTAssertEqual(
       TranscriptSection.statusLine(session: session, transcripts: transcripts, speech: speech),
-      TranscriptSection.speechModelUnavailableStatus)
+      TranscriptStatusPresentation.modelUnavailable)
     XCTAssertEqual(TranscriptSection.installSpeechModelTitle, "Set Up Transcription…")
 
     let library = RuntimeLibraryStore(managedRoot: libraryRoot)
@@ -164,7 +136,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Interview.caf")
-    let original = try writeRecoverableCaf(frames: 48_000)
+    let original = recoverableCaf(frames: 48_000)
     try original.write(to: source, options: .atomic)
     let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
     let store = RuntimeLibraryStore(managedRoot: libraryRoot, refreshesImmediately: false)
@@ -189,18 +161,18 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     let player = RecoveredAudioPlayer(outputMode: .silent)
     let lease = try preparation.leaseImportedPlayback(sessionId: evidence.sessionId)
     try await player.playImported(
-      receipt: lease.playbackPath(), retaining: lease, generation: UUID(), startNanoseconds: 0)
+      lease: lease, generation: UUID(), startNanoseconds: 0)
     player.stop()
     let laterLease = try preparation.leaseImportedPlayback(sessionId: evidence.sessionId)
     try await player.playImported(
-      receipt: laterLease.playbackPath(), retaining: laterLease, generation: UUID(),
+      lease: laterLease, generation: UUID(),
       startNanoseconds: 500_000_000)
     player.stop()
     let beginningSample: Float
     let laterSample: Float
     do {
       let sampleLease = try preparation.leaseImportedPlayback(sessionId: evidence.sessionId)
-      let receipt = try ImportedPlaybackDescriptorReceipt(serialized: sampleLease.playbackPath())
+      let receipt = try ImportedPlaybackDescriptorReceipt(sampleLease.playbackDescriptor())
       let snapshot = try AnonymousImportedPlaybackSnapshot.copy(from: receipt)
       let decoder = try CallbackCAFDecoder(source: snapshot.region, onClose: {})
       let beginning = try XCTUnwrap(decoder.read(maximumFrames: 1))
@@ -511,22 +483,8 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Stereo memo.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 2, AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 96_000))
-      buffer.frameLength = 96_000
-      let channels = try XCTUnwrap(buffer.floatChannelData)
-      for frame in 0..<96_000 {
-        channels[0][frame] = 0.25
-        channels[1][frame] = -0.25
-      }
-      try file.write(from: buffer)
+    try writeLosslessAudio(to: source, frames: 96_000, channels: 2) { channel, _ in
+      channel == 0 ? 0.25 : -0.25
     }
     let managedRoot = root.appendingPathComponent("Library", isDirectory: true)
     let evidence = try RuntimeLibraryStore(managedRoot: managedRoot)
@@ -663,7 +621,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     window.orderFrontRegardless()
     defer { window.close() }
 
-    let shown = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
+    let shown = await waitUntil(timeoutNanoseconds: 15_000_000_000, intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       guard let field = self.provenanceField(in: host) else { return false }
@@ -741,7 +699,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     let record = try XCTUnwrap(speech.models.first { $0.modelId == "whisper-small.en-q5_1" })
     let installed = await speech.install(record, from: URL(fileURLWithPath: modelPath))
     XCTAssertTrue(installed, speech.message ?? "")
-    let transcribed = await waitUntil(timeoutNanoseconds: 180_000_000_000) {
+    let transcribed = await waitUntil(timeoutNanoseconds: 180_000_000_000, intervalNanoseconds: 50_000_000) {
       store.refresh()
       guard let session = store.savedSessions.first(where: { $0.sessionId == sessionId }) else {
         return false
@@ -782,7 +740,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
     defer { window.close() }
-    let asked = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
+    let asked = await waitUntil(timeoutNanoseconds: 15_000_000_000, intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       return self.hostedButton(labeled: "Reprocess All Tracks…", in: host) != nil
@@ -791,7 +749,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     let request = try XCTUnwrap(self.hostedButton(labeled: "Reprocess All Tracks…", in: host))
     XCTAssertTrue(request.isDescendant(of: host))
     request.performClick(nil)
-    let confirmed = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let confirmed = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       guard let field = self.hostedField(labeled: "Replacement revisions", in: host),
         let confirm = self.hostedButton(labeled: "Reprocess All Tracks", in: host)
@@ -808,7 +766,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     XCTAssertTrue(confirm.isDescendant(of: host))
     confirm.performClick(nil)
     var originalMissing = false
-    let replaced = await waitUntil(timeoutNanoseconds: 180_000_000_000) {
+    let replaced = await waitUntil(timeoutNanoseconds: 180_000_000_000, intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       guard let rows = try? self.storedRevisions(managedRoot: managedRoot, sessionId: sessionId)
       else { return false }
@@ -952,19 +910,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
   }
 
   private func hostedField(labeled label: String, in root: NSView) -> NSTextField? {
-    if let field = root as? NSTextField,
-      field.accessibilityLabel() == label,
-      field.isHidden == false,
-      field.isHiddenOrHasHiddenAncestor == false,
-      field.frame.width > 1,
-      field.frame.height > 1
-    {
-      return field
-    }
-    for subview in root.subviews {
-      if let found = hostedField(labeled: label, in: subview) { return found }
-    }
-    return nil
+    root.firstHostedView(of: NSTextField.self) { $0.isVisibleHostedControl && $0.accessibilityLabel() == label }
   }
 
   private func buttonProbe(in root: NSView) -> String {
@@ -981,25 +927,8 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     return lines.joined(separator: "\n")
   }
 
-  private func waitUntil(
-    timeoutNanoseconds: UInt64 = 3_000_000_000, _ body: () -> Bool
-  ) async -> Bool {
-    let deadline = DispatchTime.now().uptimeNanoseconds + timeoutNanoseconds
-    while DispatchTime.now().uptimeNanoseconds < deadline {
-      if body() { return true }
-      try? await Task.sleep(nanoseconds: 50_000_000)
-    }
-    return body()
-  }
-
   private func provenanceField(in root: NSView) -> NSTextField? {
-    if let field = root as? NSTextField, field.accessibilityLabel() == "Model provenance" {
-      return field
-    }
-    for subview in root.subviews {
-      if let found = provenanceField(in: subview) { return found }
-    }
-    return nil
+    root.firstHostedView(of: NSTextField.self) { $0.accessibilityLabel() == "Model provenance" }
   }
 }
 

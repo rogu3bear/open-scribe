@@ -9,19 +9,13 @@ import XCTest
 
 @testable import OpenScribeApp
 
-private struct IdleClaimContextFrames: ContextFrameCapturing {
-  func captureFrame(_ target: ContextCaptureTarget) async throws -> CGImage {
-    throw CancellationError()
-  }
-}
-
 @MainActor
 final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   func testImportedSearchHitSeeksTheVerifiedImportAndRejectsAnotherSession() async {
     let player = RecoveredAudioPlayerFake()
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
-      importedPlaybackLeaseProvider: { _ in ImportedPlaybackLeaseFake(path: "/owned/fixture") },
+      importedPlaybackLeaseProvider: { _ in ImportedPlaybackLeaseFake(descriptor: descriptorReceipt()) },
       player: player)
     let session = savedSession(availability: .available, absolutePath: "/owned/fixture")
     let hit = NativeTranscriptSearchHit(
@@ -36,7 +30,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     controller.playTranscriptSearchHit(hit, in: session)
     await assertEventually { controller.playingSessionId == session.sessionId }
     XCTAssertEqual(player.importedStartNanoseconds, hit.startNanoseconds)
-    XCTAssertEqual(player.importedReceipt, "/owned/fixture")
+    XCTAssertEqual(player.importedReceipt, descriptorReceipt())
     controller.stopPlayback()
   }
 
@@ -44,7 +38,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let player = RecoveredAudioPlayerFake()
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
-      importedPlaybackLeaseProvider: { _ in ImportedPlaybackLeaseFake(path: "/owned/fixture") },
+      importedPlaybackLeaseProvider: { _ in ImportedPlaybackLeaseFake(descriptor: descriptorReceipt()) },
       player: player)
     let first = savedSession(availability: .available, absolutePath: "/owned/fixture")
     XCTAssertNil(controller.transcriptPlaybackPosition(sessionId: first.sessionId))
@@ -100,7 +94,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     player.transcriptPositionNanoseconds = 500_000_000
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
-      mixdownLeaseProvider: { _ in ImportedPlaybackLeaseFake(path: "/owned/mixdown") },
+      mixdownLeaseProvider: { _ in ImportedPlaybackLeaseFake(descriptor: descriptorReceipt()) },
       player: player)
     controller.playMixdown(sessionId: "mixdown")
     await assertEventually { controller.playingSessionId == "mixdown" }
@@ -115,7 +109,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
       recoveredPlaybackLeaseProvider: { _ in
-        ImportedPlaybackLeaseFake(path: recoveredDescriptorReceipt())
+        ImportedPlaybackLeaseFake(descriptor: recoveredDescriptorReceipt())
       },
       player: player)
     let partial = recoveredSession()
@@ -134,7 +128,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let controller = RecoveredSessionController(
       recoveryFactory: { preparation },
       recoveredPlaybackLeaseProvider: { _ in
-        ImportedPlaybackLeaseFake(path: recoveredDescriptorReceipt())
+        ImportedPlaybackLeaseFake(descriptor: recoveredDescriptorReceipt())
       },
       player: player
     )
@@ -179,7 +173,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
       recoveredPlaybackLeaseProvider: { _ in
-        ImportedPlaybackLeaseFake(path: recoveredDescriptorReceipt())
+        ImportedPlaybackLeaseFake(descriptor: recoveredDescriptorReceipt())
       },
       player: player
     )
@@ -206,7 +200,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let controller = RecoveredSessionController(
       recoveryFactory: { preparation },
       recoveredPlaybackLeaseProvider: { _ in
-        ImportedPlaybackLeaseFake(path: recoveredDescriptorReceipt())
+        ImportedPlaybackLeaseFake(descriptor: recoveredDescriptorReceipt())
       },
       player: player
     )
@@ -246,7 +240,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       recoveryFactory: { RecoveryPreparationFake() },
       recoveredPlaybackLeaseProvider: { identity in
         ImportedPlaybackLeaseFake(
-          path: recoveredDescriptorReceipt(
+          descriptor: recoveredDescriptorReceipt(
             fileDescriptor: identity.sessionId == "first-recovered" ? 44 : 45
           )
         )
@@ -285,7 +279,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
       recoveredPlaybackLeaseProvider: { _ in
-        ImportedPlaybackLeaseFake(path: recoveredDescriptorReceipt())
+        ImportedPlaybackLeaseFake(descriptor: recoveredDescriptorReceipt())
       },
       player: player,
       playbackTerminationDecisionObserver: decisions.record
@@ -325,7 +319,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       blockedSessionId: "blocked-recovered"
     ) { _ in
       ReleasingPlaybackLeaseProbe(
-        path: recoveredDescriptorReceipt(),
+        descriptor: recoveredDescriptorReceipt(),
         released: leaseReleased
       )
     }
@@ -369,14 +363,14 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   func testRecoveredReplacementSupersedesBlockedLeaseValidationAndReleasesStaleLease() async {
     let staleLeaseReleased = SendableFlag()
     let replacementLease = ImportedPlaybackLeaseFake(
-      path: recoveredDescriptorReceipt(fileDescriptor: 45)
+      descriptor: recoveredDescriptorReceipt(fileDescriptor: 45)
     )
     let gate = BlockingRecoveredPlaybackLeaseProvider(
       blockedSessionId: "blocked-recovered"
     ) { identity in
       if identity.sessionId == "blocked-recovered" {
         return ReleasingPlaybackLeaseProbe(
-          path: recoveredDescriptorReceipt(fileDescriptor: 44),
+          descriptor: recoveredDescriptorReceipt(fileDescriptor: 44),
           released: staleLeaseReleased
         )
       }
@@ -415,7 +409,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       recoveryFactory: { RecoveryPreparationFake() },
       recoveredPlaybackLeaseProvider: { identity in
         ImportedPlaybackLeaseFake(
-          path: recoveredDescriptorReceipt(
+          descriptor: recoveredDescriptorReceipt(
             fileDescriptor: identity.sourceId == "microphone-source" ? 44 : 45
           )
         )
@@ -662,7 +656,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
       recoveredPlaybackLeaseProvider: { _ in
-        ImportedPlaybackLeaseFake(path: recoveredDescriptorReceipt())
+        ImportedPlaybackLeaseFake(descriptor: recoveredDescriptorReceipt())
       },
       player: player
     )
@@ -756,7 +750,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     for start in [alpha.startNanoseconds, bravo.startNanoseconds] {
       let lease = try preparation.leaseImportedPlayback(sessionId: receipt.sessionId)
       try await player.playImported(
-        receipt: lease.playbackPath(), retaining: lease, generation: UUID(),
+        lease: lease, generation: UUID(),
         startNanoseconds: start)
       player.stop()
       withExtendedLifetime(lease) {}
@@ -1011,13 +1005,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -1144,13 +1132,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     ).defaultAppStorage(preferences)
     let host = NSHostingView(rootView: view)
@@ -1272,13 +1254,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     ).defaultAppStorage(preferences)
     let host = NSHostingView(rootView: view)
@@ -1465,13 +1441,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     ).defaultAppStorage(preferences)
     let host = NSHostingView(rootView: view)
@@ -1602,13 +1572,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     ).defaultAppStorage(preferences)
     let host = NSHostingView(rootView: view)
@@ -1657,19 +1621,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let typedField = try XCTUnwrap(self.searchField(in: host))
     typedField.stringValue = editor.string
 
-    func pump(until predicate: () -> Bool) async -> Bool {
-      let started = DispatchTime.now().uptimeNanoseconds
-      while DispatchTime.now().uptimeNanoseconds - started < 5_000_000_000 {
-        let turned = self.expectation(description: "clear search")
-        DispatchQueue.main.async { turned.fulfill() }
-        await self.fulfillment(of: [turned], timeout: 1)
-        host.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        if predicate() { return true }
-      }
-      return false
-    }
-    let narrowed = await pump {
+    let narrowed = await waitForLayout(in: host, window: window) {
       self.hostedString(containing: "1 matching passage", in: host)
         && self.claimButton(labeled: ConversationControlLabels.clearTranscriptSearch, in: host) != nil
     }
@@ -1678,7 +1630,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       self.claimButton(labeled: ConversationControlLabels.clearTranscriptSearch, in: host))
     XCTAssertTrue(clear.isDescendant(of: host) && window.contentView === host)
     clear.performClick(nil)
-    let cleared = await pump {
+    let cleared = await waitForLayout(in: host, window: window) {
       let field = self.searchField(in: host)
       return field?.stringValue.isEmpty == true
         && field?.currentEditor()?.string.isEmpty != false
@@ -1755,13 +1707,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -1900,13 +1846,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     ).defaultAppStorage(preferences)
     let host = NSHostingView(rootView: view)
@@ -2055,13 +1995,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     ).defaultAppStorage(preferences)
     let host = NSHostingView(rootView: view)
@@ -2110,19 +2044,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let typedField = try XCTUnwrap(self.searchField(in: host))
     typedField.stringValue = editor.string
 
-    func pump(until predicate: () -> Bool) async -> Bool {
-      let started = DispatchTime.now().uptimeNanoseconds
-      while DispatchTime.now().uptimeNanoseconds - started < 5_000_000_000 {
-        let turned = self.expectation(description: "review query")
-        DispatchQueue.main.async { turned.fulfill() }
-        await self.fulfillment(of: [turned], timeout: 1)
-        host.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        if predicate() { return true }
-      }
-      return false
-    }
-    let narrowed = await pump {
+    let narrowed = await waitForLayout(in: host, window: window) {
       self.hostedString(containing: "1 matching passage", in: host)
         && self.claimButton(labeled: alphaName, in: host) != nil
         && self.claimButton(labeled: alphaCorrect, in: host) != nil
@@ -2134,7 +2056,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       self.claimButton(labeled: ConversationControlLabels.clearTranscriptSearch, in: host))
     XCTAssertTrue(clear.isDescendant(of: host))
     clear.performClick(nil)
-    let restored = await pump {
+    let restored = await waitForLayout(in: host, window: window) {
       let field = self.searchField(in: host)
       return field?.stringValue.isEmpty == true
         && !self.hostedString(containing: "1 matching passage", in: host)
@@ -2351,13 +2273,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -2509,13 +2425,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -2712,7 +2622,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     for start in [supportingStart, contradictingStart] {
       let lease = try preparation.leaseImportedPlayback(sessionId: receipt.sessionId)
       try await player.playImported(
-        receipt: lease.playbackPath(), retaining: lease, generation: UUID(),
+        lease: lease, generation: UUID(),
         startNanoseconds: start)
       player.stop()
       withExtendedLifetime(lease) {}
@@ -2870,13 +2780,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     ).defaultAppStorage(preferences)
     let host = NSHostingView(rootView: view)
@@ -3058,13 +2962,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     ).defaultAppStorage(preferences)
     let host = NSHostingView(rootView: view)
@@ -3433,45 +3331,42 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   }
 
   private func readout(labeled label: String, in root: NSView) -> NSTextField? {
-    if let field = root as? NSTextField, field.accessibilityLabel() == label {
-      return field
+    root.firstHostedView(of: NSTextField.self) { $0.accessibilityLabel() == label }
+  }
+
+  private func waitForLayout(
+    in host: NSView, window: NSWindow, until predicate: () -> Bool
+  ) async -> Bool {
+    let started = DispatchTime.now().uptimeNanoseconds
+    while DispatchTime.now().uptimeNanoseconds - started < 5_000_000_000 {
+      let turned = expectation(description: "Main queue advanced")
+      DispatchQueue.main.async { turned.fulfill() }
+      await fulfillment(of: [turned], timeout: 1)
+      host.layoutSubtreeIfNeeded()
+      window.displayIfNeeded()
+      if predicate() { return true }
     }
-    for subview in root.subviews {
-      if let found = readout(labeled: label, in: subview) { return found }
-    }
-    return nil
+    return false
   }
 
   private func textFieldProbe(in root: NSView) -> String {
     var lines: [String] = []
-    func walk(_ view: NSView) {
+    root.visitHostedViews { view in
       if let field = view as? NSTextField {
         lines.append(
-          "field label=\(field.accessibilityLabel() ?? "") placeholder=\(field.placeholderString ?? "") id=\(field.accessibilityIdentifier() ?? "") value=\(field.stringValue) hidden=\(field.isHidden)"
+          "field label=\(field.accessibilityLabel() ?? "") placeholder=\(field.placeholderString ?? "") id=\(field.accessibilityIdentifier()) value=\(field.stringValue) hidden=\(field.isHidden)"
         )
       }
-      for child in view.subviews { walk(child) }
     }
-    walk(root)
     return lines.joined(separator: "\n")
   }
 
   private func searchField(in root: NSView) -> NSTextField? {
-    var matched: NSTextField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSTextField, !(field is NSTextView),
-        field.isHidden == false,
-        field.isHiddenOrHasHiddenAncestor == false,
-        field.accessibilityLabel() == ConversationControlLabels.findInTranscript
-          || field.placeholderString == ConversationControlLabels.findInTranscript
-      {
-        matched = field
-      }
-      for child in view.subviews { walk(child) }
+    root.firstHostedView(of: NSTextField.self) { field in
+      !field.isHidden && !field.isHiddenOrHasHiddenAncestor
+        && (field.accessibilityLabel() == ConversationControlLabels.findInTranscript
+          || field.placeholderString == ConversationControlLabels.findInTranscript)
     }
-    walk(root)
-    return matched
   }
 
   private func hostedString(containing needle: String, in root: NSView) -> Bool {
@@ -3497,109 +3392,33 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   }
 
   private func claimButton(labeled label: String, in root: NSView) -> NSButton? {
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton,
-        button.accessibilityLabel() == label,
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedView(of: NSButton.self) { $0.isVisibleHostedControl && $0.accessibilityLabel() == label }
   }
 
   private func claimCorrectionFields(in root: NSView) -> [NSTextField] {
     var fields: [NSTextField] = []
-    func walk(_ view: NSView) {
+    root.visitHostedViews { view in
       if let field = view as? NSTextField, field.accessibilityLabel() == "Corrected claim text" {
         fields.append(field)
       }
-      for child in view.subviews { walk(child) }
     }
-    walk(root)
     return fields
   }
 
   private func claimCorrectionField(in root: NSView) -> NSTextField? {
-    var matched: NSTextField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSTextField, field.accessibilityLabel() == "Corrected claim text",
-        field.isHidden == false
-      {
-        matched = field
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedView(of: NSTextField.self) { !$0.isHidden && $0.accessibilityLabel() == "Corrected claim text" }
   }
 
   private func hostedSearchField(in root: NSView) -> NSSearchField? {
-    var matched: NSSearchField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSSearchField {
-        let label = field.accessibilityLabel() ?? ""
-        let placeholder = field.placeholderString ?? ""
-        let identifier = field.accessibilityIdentifier() ?? ""
-        let named =
-          label == "Search transcripts" || placeholder == "Search transcripts"
-          || identifier == "Search transcripts"
-        if named, field.isHidden == false, field.isHiddenOrHasHiddenAncestor == false,
-          field.frame.width > 1, field.frame.height > 1
-        {
-          matched = field
-        }
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.hostedTranscriptSearchField
   }
 
   private func hostedResultButtons(containing text: String, in root: NSView) -> [NSButton] {
-    var matched: [NSButton] = []
-    func walk(_ view: NSView) {
-      if let button = view as? NSButton, !(button is NSPopUpButton) {
-        let label = button.accessibilityLabel() ?? ""
-        let visible =
-          button.isHidden == false && button.isHiddenOrHasHiddenAncestor == false
-          && button.frame.width > 1 && button.frame.height > 1
-        if visible, button.title.contains(text) || label.contains(text) {
-          matched.append(button)
-        }
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.hostedResultButtons { $0.contains(text) }
   }
 
   private func hostedField(labeled label: String, in root: NSView) -> NSTextField? {
-    var matched: NSTextField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSTextField,
-        field.accessibilityLabel() == label,
-        field.isHidden == false,
-        field.isHiddenOrHasHiddenAncestor == false,
-        field.frame.width > 1,
-        field.frame.height > 1
-      {
-        matched = field
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedView(of: NSTextField.self) { $0.isVisibleHostedControl && $0.accessibilityLabel() == label }
   }
 
   /// The height a passage takes on screen: from its timestamp to the next
@@ -3630,27 +3449,15 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   }
 
   private func hostedPopup(labeled label: String, in root: NSView) -> NSPopUpButton? {
-    var matched: NSPopUpButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let popup = view as? NSPopUpButton,
-        popup.accessibilityLabel() == label || popup.accessibilityIdentifier() == label,
-        popup.isHidden == false,
-        popup.isHiddenOrHasHiddenAncestor == false,
-        popup.frame.width > 1,
-        popup.frame.height > 1
-      {
-        matched = popup
-      }
-      for child in view.subviews { walk(child) }
+    root.firstHostedView(of: NSPopUpButton.self) { popup in
+      popup.isVisibleHostedControl
+        && (popup.accessibilityLabel() == label || popup.accessibilityIdentifier() == label)
     }
-    walk(root)
-    return matched
   }
 
   private func hostedControlProbe(in root: NSView) -> String {
     var lines: [String] = []
-    func walk(_ view: NSView) {
+    root.visitHostedViews { view in
       if let button = view as? NSButton {
         lines.append(
           "button label=\(button.accessibilityLabel() ?? "") title=\(button.title) frame=\(button.frame) hidden=\(button.isHidden) ancestor=\(button.isHiddenOrHasHiddenAncestor) enabled=\(button.isEnabled)"
@@ -3669,15 +3476,13 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       if view.accessibilityIdentifier() == "Correct transcript text" {
         lines.append("correction frame=\(view.frame) hidden=\(view.isHidden)")
       }
-      for child in view.subviews { walk(child) }
     }
-    walk(root)
     return lines.joined(separator: "\n")
   }
 
   private func claimButtonProbe(in root: NSView) -> [String] {
     var lines: [String] = []
-    func walk(_ view: NSView) {
+    root.visitHostedViews { view in
       if let button = view as? NSButton {
         lines.append(
           "\(button.title) label=\(button.accessibilityLabel() ?? "") frame=\(button.frame) hidden=\(button.isHidden)"
@@ -3686,9 +3491,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       if view.accessibilityIdentifier() == "Claim actions" {
         lines.append("banner frame=\(view.frame) hidden=\(view.isHidden)")
       }
-      for child in view.subviews { walk(child) }
     }
-    walk(root)
     return lines
   }
 
@@ -3973,13 +3776,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -4294,13 +4091,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     ).defaultAppStorage(preferences)
     let host = NSHostingView(rootView: view)
@@ -4576,13 +4367,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -4740,13 +4525,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -4890,13 +4669,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -5022,13 +4795,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       speech: SpeechTranscriptionModel(managedRoot: managed),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: managed, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleClaimContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -5148,62 +4915,15 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   }
 
   private func renameTitleField(in root: NSView) -> NSTextField? {
-    var matched: NSTextField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSTextField,
-        field.accessibilityLabel() == "Conversation title",
-        field.isEditable,
-        field.isHidden == false,
-        field.isHiddenOrHasHiddenAncestor == false,
-        field.frame.width > 1,
-        field.frame.height > 1
-      {
-        matched = field
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedView(of: NSTextField.self) { $0.isVisibleHostedControl && $0.isEditable && $0.accessibilityLabel() == "Conversation title" }
   }
 
   private func renameSummary(in root: NSView) -> NSTextField? {
-    var matched: NSTextField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSTextField,
-        field.accessibilityLabel() == "Rename summary",
-        field.isHidden == false,
-        field.isHiddenOrHasHiddenAncestor == false,
-        field.frame.width > 1,
-        field.frame.height > 1
-      {
-        matched = field
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedView(of: NSTextField.self) { $0.isVisibleHostedControl && $0.accessibilityLabel() == "Rename summary" }
   }
 
   private func conversationName(in root: NSView) -> NSTextField? {
-    var matched: NSTextField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSTextField,
-        field.accessibilityLabel() == "Conversation name",
-        field.isEditable == false,
-        field.isHidden == false,
-        field.isHiddenOrHasHiddenAncestor == false,
-        field.frame.width > 1,
-        field.frame.height > 1
-      {
-        matched = field
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedView(of: NSTextField.self) { $0.isVisibleHostedControl && !$0.isEditable && $0.accessibilityLabel() == "Conversation name" }
   }
 
   /// The deletion receipt records the URL `systemTrash` returned. Listing the
@@ -5257,46 +4977,16 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   }
 
   private func deletionButton(labeled label: String, in root: NSView) -> NSButton? {
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityLabel() == label,
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedAction { $0.accessibilityLabel() == label }
   }
 
   private func deletionSummary(in root: NSView) -> NSTextField? {
-    var matched: NSTextField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSTextField,
-        field.accessibilityLabel() == "Deletion summary",
-        field.isHidden == false,
-        field.isHiddenOrHasHiddenAncestor == false,
-        field.frame.width > 1,
-        field.frame.height > 1
-      {
-        matched = field
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedView(of: NSTextField.self) { $0.isVisibleHostedControl && $0.accessibilityLabel() == "Deletion summary" }
   }
 
   private func deletionProbe(in root: NSView) -> [String] {
     var lines = [String]()
-    func walk(_ view: NSView) {
+    root.visitHostedViews { view in
       if let button = view as? NSButton, !(button is NSPopUpButton) {
         lines.append(
           "button \(button.accessibilityLabel() ?? button.title) hidden=\(button.isHidden) frame=\(button.frame)"
@@ -5305,9 +4995,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       if let field = view as? NSTextField, field.accessibilityLabel() == "Deletion summary" {
         lines.append("summary hidden=\(field.isHidden) frame=\(field.frame)")
       }
-      for child in view.subviews { walk(child) }
     }
-    walk(root)
     return lines
   }
 
@@ -5343,17 +5031,17 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     preparation: NativeRecordingPreparation, sessionId: String, startNanoseconds: Int64
   ) throws -> Float {
     let lease = try preparation.leaseImportedPlayback(sessionId: sessionId)
-    let serialized = lease.playbackPath()
+    let descriptor = lease.playbackDescriptor()
     let decoder: CallbackCAFDecoder
     let retained: AnyObject
-    if serialized.hasPrefix("v2;") || serialized.hasPrefix("v3;") {
-      let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: serialized)
+    if descriptor.strategy != .snapshotCaf {
+      let receipt = try RecoveredPlaybackDescriptorReceipt(descriptor)
       let source = try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt)
       decoder = try CallbackCAFDecoder(
         source: source, fileTypeHint: receipt.fileTypeHint, onClose: {})
       retained = source
     } else {
-      let receipt = try ImportedPlaybackDescriptorReceipt(serialized: serialized)
+      let receipt = try ImportedPlaybackDescriptorReceipt(descriptor)
       let snapshot = try AnonymousImportedPlaybackSnapshot.copy(from: receipt)
       decoder = try CallbackCAFDecoder(
         source: snapshot.region, fileTypeHint: kAudioFileCAFType, onClose: {})

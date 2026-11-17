@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Default proof is synthetic. --live requires explicit microphone, system-audio,
-# and audible-playback authorization; it records 35 seconds after startup.
+# and audible-playback authorization.
 # The proof root is this run's own temporary state: it is removed after a green
 # run unless --retain is given, and kept for diagnosis after a failure. Roots
 # left by earlier runs are reported, never deleted.

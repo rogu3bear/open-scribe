@@ -52,9 +52,9 @@ final class TranscriptLibraryModel: ObservableObject {
 
   var messageIsFailure: Bool { deletionWarning != nil || documentMessageIsFailure }
   var editingFailureMessage: String? { documentMessageIsFailure ? documentMessage : nil }
-  /// Which audio exports the loaded session can offer.
   @Published private(set) var audioOptions: NativeAudioExportOptions?
   @Published private(set) var isExporting = false
+  @Published private(set) var backgroundOutput: (message: String, isFailure: Bool)?
   /// Scope history, declared metadata, and accepted screen context, read-only.
   @Published private(set) var contextDetail: NativeContextDetail?
   @Published private(set) var contextEvents: [NativeContextEvent] = []
@@ -164,7 +164,6 @@ final class TranscriptLibraryModel: ObservableObject {
     }
   }
 
-  /// The shared connection for actions defined outside this file.
   func connectedLibrary() async throws -> NativeTranscriptLibrary {
     try await readyLibrary()
   }
@@ -455,12 +454,14 @@ final class TranscriptLibraryModel: ObservableObject {
 
   @discardableResult
   func export(
-    format: NativeTranscriptExportFormat, to destination: URL, from requestedSession: String? = nil
+    format: NativeTranscriptExportFormat, to destination: URL, from requestedSession: String? = nil,
+    conversationTitle: String? = nil
   ) async -> Bool {
     guard let expectedSession = sessionId, !isExporting,
       requestedSession == nil || requestedSession == expectedSession
     else { return false }
     isExporting = true
+    backgroundOutput = nil
     defer { isExporting = false }
     do {
       let library = try await readyLibrary()
@@ -468,15 +469,13 @@ final class TranscriptLibraryModel: ObservableObject {
         try library.export(
           sessionId: expectedSession, format: format, destinationPath: destination.path)
       }
-      if sessionId == expectedSession {
-        let count = receipt.segmentCount == 1 ? "1 segment" : "\(receipt.segmentCount) segments"
-        report("Exported \(count).")
-      }
+      let count = receipt.segmentCount == 1 ? "1 segment" : "\(receipt.segmentCount) segments"
+      reportExport("Exported \(count).", for: expectedSession, title: conversationTitle)
       return true
     } catch {
-      if sessionId == expectedSession {
-        report(Self.describe(error, action: "export the transcript"), failure: true)
-      }
+      reportExport(
+        Self.describe(error, action: "export the transcript"), for: expectedSession,
+        title: conversationTitle, failure: true)
       return false
     }
   }
@@ -495,12 +494,14 @@ final class TranscriptLibraryModel: ObservableObject {
   /// actor. Rust verifies every byte it writes; export never changes state.
   @discardableResult
   func export(
-    _ kind: ConversationExport, to destination: URL, from requestedSession: String? = nil
+    _ kind: ConversationExport, to destination: URL, from requestedSession: String? = nil,
+    conversationTitle: String? = nil
   ) async -> Bool {
     guard let sessionId, !isExporting,
       requestedSession == nil || requestedSession == sessionId
     else { return false }
     isExporting = true
+    backgroundOutput = nil
     report(nil)
     defer { isExporting = false }
     do {
@@ -511,14 +512,32 @@ final class TranscriptLibraryModel: ObservableObject {
           kind, library: library, timeline: timeline, sessionId: sessionId,
           destination: destination)
       }
-      if self.sessionId == sessionId { report(summary) }
+      reportExport(summary, for: sessionId, title: conversationTitle)
       return true
     } catch {
-      if self.sessionId == sessionId {
-        report(Self.describe(error, action: "export the conversation"), failure: true)
-      }
+      reportExport(
+        Self.describe(error, action: "export the conversation"), for: sessionId,
+        title: conversationTitle, failure: true)
       return false
     }
+  }
+
+  private func reportExport(_ message: String, for origin: String, title: String?, failure: Bool = false) {
+    if sessionId == origin {
+      report(message, failure: failure)
+    } else if let title {
+      reportBackgroundOutput(message, title: title, failure: failure)
+    }
+  }
+
+  func reportBackgroundOutput(_ message: String, title: String, failure: Bool) {
+    let text = "\(title): \(message)"
+    backgroundOutput = (text, failure)
+    AccessibilityAnnouncer.post(text)
+  }
+
+  func dismissBackgroundOutput() {
+    backgroundOutput = nil
   }
 
   nonisolated private static func run(
@@ -898,19 +917,16 @@ final class TranscriptLibraryModel: ObservableObject {
     }
   }
 
-  /// The reader publishes the menu choice. An equal value does not republish.
   func setReadingPerson(_ person: TranscriptReadingPerson) {
     guard readingPerson != person else { return }
     readingPerson = person
   }
 
-  /// The reader publishes the transcript query. An equal value does not republish.
   func setReadingQuery(_ query: String) {
     guard readingQuery != query else { return }
     readingQuery = query
   }
 
-  /// Clears a finished status before a new edit starts.
   func dismissMessage() {
     report(nil)
   }

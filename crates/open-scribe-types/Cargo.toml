@@ -9,3 +9,6 @@ publish.workspace = true
 
 [lib]
 path = "src/lib.rs"
+
+[dependencies]
+serde_json = "1"

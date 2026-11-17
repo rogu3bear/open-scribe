@@ -97,7 +97,6 @@ struct SystemPressureReading: Equatable, Sendable {
     }
   }
 
-  /// This app's own use while it works; `nil` before two samples.
   var processText: String? {
     guard let processCPUCores, let residentMemoryBytes else { return nil }
     let cores = String(format: "%.1f", processCPUCores)
@@ -166,7 +165,6 @@ final class SystemPressureMonitor: ObservableObject {
     memorySource?.cancel()
   }
 
-  /// Reads every measurement once and publishes the result.
   func sample() {
     let now = Date()
     let cpu = Self.processCPUTime()
@@ -231,7 +229,6 @@ final class SystemPressureMonitor: ObservableObject {
     return UInt64(info.resident_size)
   }
 
-  /// User plus system CPU seconds this process has consumed.
   nonisolated static func processCPUTime() -> TimeInterval {
     var usage = rusage()
     guard getrusage(RUSAGE_SELF, &usage) == 0 else { return 0 }

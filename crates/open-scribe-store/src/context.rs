@@ -375,7 +375,6 @@ impl SessionStore {
         SessionLifecycle::parse(&lifecycle)
     }
 
-    /// The latest epoch row for the session, with its stored condition.
     fn current_context_scope(&self, session: &str) -> Result<Option<EpochRow>, StoreError> {
         Ok(self
             .connection

@@ -36,8 +36,7 @@ pub struct SpeechModelStatus {
     pub sha256: String,
     pub download_origin: String,
     pub license: String,
-    /// A regular file of the manifest length sits at the installed path. Its
-    /// bytes are reverified before any load.
+    /// The installed model passed manifest and engine checks. Loading verifies it again.
     pub installed: bool,
     pub readiness: ModelReadiness,
     pub diagnostic: Option<String>,
@@ -575,7 +574,6 @@ pub(crate) fn verify_readiness(error: &VerifyError) -> ModelReadiness {
     }
 }
 
-/// English-only models decode English; multilingual models detect.
 pub fn decode_language(record_languages: &[String]) -> Language {
     if record_languages == ["en"] {
         Language::English
@@ -613,9 +611,6 @@ pub fn transcribe_session(
     )
 }
 
-/// One second of silence must decode before a model is installed. This
-/// proves the verified bytes load and run in this engine; it is not an
-/// accuracy test.
 fn removed_model(quarantined: QuarantinedModel) -> RemovedSpeechModel {
     RemovedSpeechModel {
         model_id: quarantined.model_id,
@@ -624,6 +619,7 @@ fn removed_model(quarantined: QuarantinedModel) -> RemovedSpeechModel {
     }
 }
 
+/// Installation requires the engine to decode one second of silence.
 fn self_test(staged: &Path, record: &ModelRecord) -> Result<(), SpeechModelError> {
     let mut recognizer = WhisperRecognizer::load(staged, &record.id, &record.sha256)
         .map_err(SpeechModelError::Load)?;

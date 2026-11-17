@@ -121,7 +121,6 @@ pub(super) fn reindex_session_search(
     Ok(())
 }
 
-/// Who a speaker label came from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SpeakerLabelOrigin {
     /// Derived from the capture source kind; no human has named it.

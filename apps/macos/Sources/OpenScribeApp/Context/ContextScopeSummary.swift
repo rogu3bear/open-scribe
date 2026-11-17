@@ -81,7 +81,6 @@ enum ContextScopeSummary {
       : "Screen Recording permission is off. Open Scribe will ask when you authorize."
   }
 
-  /// One line for compact surfaces, such as the menu bar.
   static func line(_ scope: NativeContextScope, events: UInt32) -> String {
     "\(modeName(scope.request.mode)): \(condition(scope)) · \(events) context event\(events == 1 ? "" : "s")"
   }

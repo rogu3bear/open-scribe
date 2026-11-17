@@ -629,9 +629,7 @@ impl SessionStore {
         )?)
     }
 
-    /// Gaps microphone segments that never took a sample and marks that new
-    /// source failed. A capturing microphone is left alone. Returns how many
-    /// segments were gapped.
+    /// This recovery step leaves an already-capturing microphone alone.
     fn gap_unstarted_microphone_segments(&mut self, session: &str) -> Result<usize, StoreError> {
         if self.microphone_is_capturing(session)? {
             return Ok(0);

@@ -1,15 +1,11 @@
 use super::*;
 use crate::SpeakerLabelOrigin;
-use crate::transcripts::tests::{Fixture, complete_all, identity, imported_fixture, plan};
+use crate::transcripts::test_support::{
+    Fixture, complete_all, identity, plan, transcribed_fixture,
+};
 
 fn conversation() -> (Fixture, String) {
-    let mut fixture = imported_fixture(144_000);
-    let run = fixture
-        .store
-        .begin_transcription_run(&identity(&fixture, "speaker-review"), &plan())
-        .unwrap();
-    let revision = complete_all(&mut fixture, &run, ["First voice", "Second voice"]);
-    (fixture, revision)
+    transcribed_fixture("speaker-review", ["First voice", "Second voice"])
 }
 
 fn named(fixture: &mut Fixture, revision: &str, sequence: u32, name: &str) -> String {

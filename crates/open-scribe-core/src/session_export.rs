@@ -26,9 +26,7 @@ pub const SESSION_MANIFEST_V1_SCHEMA_JSON: &str =
     include_str!("../../../docs/data-format/session-manifest.v1.schema.json");
 pub const PORTABLE_V1_SCHEMA_JSON: &str =
     include_str!("../../../docs/data-format/portable.v1.schema.json");
-/// A manifest larger than this is not read.
 const MAX_MANIFEST_BYTES: u64 = 16 << 20;
-/// No single package entry may exceed this.
 const MAX_ENTRY_BYTES: u64 = 8 << 30;
 
 #[derive(Debug)]
@@ -521,14 +519,18 @@ pub fn write_portable_package(
         file.write_all(&bytes)?;
         file.sync_all()?;
         sync_tree(&staging)?;
-        let summary = verify_portable_package(&staging)?;
-        replace_directory(&staging, destination, parent)?;
-        Ok(summary)
+        verify_portable_package(&staging)
     })();
-    if result.is_err() {
-        let _ = fs::remove_dir_all(&staging);
+    match result {
+        Ok(summary) => {
+            replace_directory(&staging, destination, parent)?;
+            Ok(summary)
+        }
+        Err(error) => {
+            let _ = fs::remove_dir_all(&staging);
+            Err(error)
+        }
     }
-    result
 }
 
 fn media_type(media_format: &str) -> &'static str {
@@ -610,22 +612,43 @@ fn sync_tree(directory: &Path) -> io::Result<()> {
 }
 
 fn replace_directory(staging: &Path, destination: &Path, parent: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(destination).is_ok() {
-        let retired = parent.join(format!(
-            ".{}.replaced-{}",
-            destination
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("package"),
-            std::process::id()
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+    let flags = match fs::symlink_metadata(destination) {
+        Ok(metadata) if metadata.is_dir() => Ok(RenameFlags::EXCHANGE),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "the package destination is not a directory",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(RenameFlags::NOREPLACE),
+        Err(error) => Err(error),
+    };
+    let flags = match flags.and_then(|flags| {
+        renameat_with(CWD, staging, CWD, destination, flags)?;
+        Ok(flags)
+    }) {
+        Ok(flags) => flags,
+        Err(error) => {
+            let _ = fs::remove_dir_all(staging);
+            return Err(error);
+        }
+    };
+    if let Err(error) = sync_directory(parent) {
+        if renameat_with(CWD, destination, CWD, staging, flags).is_ok() {
+            let _ = fs::remove_dir_all(staging);
+            return Err(error);
+        }
+        return Err(io::Error::new(
+            error.kind(),
+            "package replacement could not be confirmed; check the destination and staging directory",
         ));
-        fs::rename(destination, &retired)?;
-        fs::rename(staging, destination)?;
-        sync_directory(parent)?;
-        return fs::remove_dir_all(retired);
     }
-    fs::rename(staging, destination)?;
-    sync_directory(parent)
+    if flags == RenameFlags::EXCHANGE {
+        // The committed result is already durable. A cleanup failure must
+        // never report that it was not exported.
+        let _ = fs::remove_dir_all(staging);
+    }
+    Ok(())
 }
 
 /// Checks an untrusted package: schema, normalized unique relative paths

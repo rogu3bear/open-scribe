@@ -253,14 +253,16 @@ fn runtime_library_snapshot_reads_session_and_sources_from_one_database_moment()
         })
         .unwrap();
 
-    if let Some(current) = snapshot.current_session {
-        assert!(
-            current.lifecycle != "recording"
-                || current
-                    .sources
-                    .iter()
-                    .all(|source| source.lifecycle == "capturing"),
-            "one snapshot combined a pre-seal Recording session with post-seal source state"
-        );
+    let current = snapshot.current_session.unwrap();
+    assert_eq!(current.session_id, prepared.session_id);
+    assert_eq!(current.lifecycle, "recording");
+    assert_eq!(current.sources.len(), 2);
+    for kind in [MediaSourceKind::Microphone, MediaSourceKind::SystemAudio] {
+        let source = current
+            .sources
+            .iter()
+            .find(|source| source.kind == kind)
+            .unwrap();
+        assert_eq!(source.lifecycle, "capturing");
     }
 }

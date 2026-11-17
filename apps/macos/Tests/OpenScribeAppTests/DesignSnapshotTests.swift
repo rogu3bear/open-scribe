@@ -62,7 +62,7 @@ final class DesignSnapshotTests: XCTestCase {
     let record = try XCTUnwrap(fixture.speech.models.first { $0.modelId == "whisper-small.en-q5_1" })
     let installed = await fixture.speech.install(record, from: URL(fileURLWithPath: modelPath))
     XCTAssertTrue(installed, fixture.speech.message ?? "")
-    let transcribed = await Self.waitUntil(timeoutNanoseconds: 300_000_000_000) {
+    let transcribed = await waitUntil(timeoutNanoseconds: 300_000_000_000, intervalNanoseconds: 200_000_000) {
       fixture.store.refresh()
       return sessionIds.allSatisfy { id in
         fixture.store.savedSessions.first { $0.sessionId == id }?.transcript.documentAvailability
@@ -73,7 +73,7 @@ final class DesignSnapshotTests: XCTestCase {
     // Titles come from the real suggester: Apple Intelligence on this Mac
     // when it is available, otherwise names and words in the transcript.
     fixture.suggestions.considerLibrary(fixture.store.savedSessions)
-    let suggested = await Self.waitUntil(timeoutNanoseconds: 120_000_000_000) {
+    let suggested = await waitUntil(timeoutNanoseconds: 120_000_000_000, intervalNanoseconds: 200_000_000) {
       fixture.store.refresh()
       return fixture.store.savedSessions.filter { $0.titleSource == .suggested }.count
         == sessionIds.count
@@ -104,7 +104,7 @@ final class DesignSnapshotTests: XCTestCase {
     let fixture = try await SnapshotFixture(
       managedRoot: harness.root, liveRecording: harness.controller)
     await harness.controller.start()
-    let started = await Self.waitUntil(timeoutNanoseconds: 8_000_000_000) {
+    let started = await waitUntil(timeoutNanoseconds: 8_000_000_000, intervalNanoseconds: 200_000_000) {
       harness.captures.microphones.last?.didStart == true
         && harness.captures.systems.last?.didStart == true
     }
@@ -113,7 +113,7 @@ final class DesignSnapshotTests: XCTestCase {
     let system = try XCTUnwrap(harness.captures.systems.last)
     try microphone.emit(frames: 48_000, hostTime: harness.clock.now, value: 8192)
     try system.emit(frames: 48_000, hostTime: harness.clock.now, value: 16384)
-    _ = await Self.waitUntil(timeoutNanoseconds: 8_000_000_000) {
+    _ = await waitUntil(timeoutNanoseconds: 8_000_000_000, intervalNanoseconds: 200_000_000) {
       fixture.store.refresh()
       return harness.controller.phase == .capturing && fixture.store.currentSession != nil
     }
@@ -163,7 +163,7 @@ final class DesignSnapshotTests: XCTestCase {
     // `screencapture -l`, which records the composited pixels SwiftUI draws.
     let request = output.appendingPathComponent("\(name)-\(dark ? "dark" : "light").request")
     try "\(window.windowNumber)\n".write(to: request, atomically: true, encoding: .utf8)
-    let captured = await Self.waitUntil(timeoutNanoseconds: 1_000_000_000) {
+    let captured = await waitUntil(timeoutNanoseconds: 1_000_000_000, intervalNanoseconds: 200_000_000) {
       window.displayIfNeeded()
       return FileManager.default.fileExists(atPath: file.path)
         && !FileManager.default.fileExists(atPath: request.path)
@@ -210,16 +210,6 @@ final class DesignSnapshotTests: XCTestCase {
     return url
   }
 
-  static func waitUntil(
-    timeoutNanoseconds: UInt64, _ predicate: @escaping @MainActor () -> Bool
-  ) async -> Bool {
-    let deadline = DispatchTime.now().uptimeNanoseconds + timeoutNanoseconds
-    while DispatchTime.now().uptimeNanoseconds < deadline {
-      if predicate() { return true }
-      try? await Task.sleep(nanoseconds: 200_000_000)
-    }
-    return predicate()
-  }
 }
 
 /// The production object graph over an isolated library, with fakes only for
@@ -269,9 +259,7 @@ private final class SnapshotFixture {
     scheduler = TranscriptionScheduler(
       managedRoot: managedRoot, speech: speech, store: store, liveRecording: live,
       recovery: recovery, pressure: pressure, defaults: defaults)
-    context = ContextScopeModel(
-      binding: { nil }, frames: SnapshotIdleFrames(), permissionCheck: { .denied },
-      permissionRequest: { .denied }, topology: { [] })
+    context = idleHostedContext()
     recovery.recoverOnLaunch()
     await recovery.waitForLaunchRecovery()
     store.refresh()
@@ -283,11 +271,5 @@ private final class SnapshotFixture {
       recoveredSessions: recovery, transcripts: transcripts, speech: speech,
       scheduler: scheduler, pressure: pressure, context: context, navigation: navigation,
       suggestions: suggestions)
-  }
-}
-
-private struct SnapshotIdleFrames: ContextFrameCapturing {
-  func captureFrame(_ target: ContextCaptureTarget) async throws -> CGImage {
-    throw CancellationError()
   }
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::transcripts::tests::{imported_fixture, sample, write_caf};
+use crate::transcripts::test_support::{imported_fixture, sample, write_caf};
 use open_scribe_types::{
     ModelReadiness, TranscriptionIntent, WorkHold, WorkObservations, WorkOutcome,
 };

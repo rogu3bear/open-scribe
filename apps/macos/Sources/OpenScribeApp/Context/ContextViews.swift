@@ -364,7 +364,6 @@ struct RegionEditor: View {
     model.selection.region = Self.clamped(region)
   }
 
-  /// Keeps the region inside its display with a minimum 5% size.
   static func clamped(_ region: CGRect) -> CGRect {
     let width = min(max(region.width, 0.05), 1)
     let height = min(max(region.height, 0.05), 1)

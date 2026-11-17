@@ -56,6 +56,16 @@ struct ContentView: View {
       detail
     }
     .navigationSplitViewStyle(.balanced)
+    .safeAreaInset(edge: .bottom, spacing: 0) {
+      if let output = transcripts.backgroundOutput {
+        InterviewNotice(
+          message: output.message, isProblem: output.isFailure,
+          actions: [("Dismiss", transcripts.dismissBackgroundOutput)]
+        )
+        .padding(12)
+        .background(.regularMaterial)
+      }
+    }
     .background {
       AudioDropMount { urls in
         importedMediaAuthority.stageDroppedAudio(urls)
@@ -144,6 +154,8 @@ struct ContentView: View {
           reference: store.library.references[selectedSession.sessionId],
           audioReviewRequest: navigation.audioReviewRequest,
           canStartNewRecording: canRecord,
+          newRecordingTitle: MenuBarContent.recordTitle(
+            lifecycle: .interrupted, summary: liveRecording.sourceSelectionPresentation.summary),
           newRecordingUnavailableReason: importedMediaAuthority.isBusy
             ? "Wait for the current import to finish before starting a new recording."
             : liveRecording.isLaunchRecoveryPending()
@@ -162,9 +174,10 @@ struct ContentView: View {
         canRecord: canRecord,
         canImport: canImport,
         hasConversations: !store.library.isEmpty,
-        recordedAudio: liveRecording.captureSelection.recordedAudio,
+        sourceSummary: liveRecording.sourceSelectionPresentation.summary,
         notices: windowNotices,
         onRecord: startRecording,
+        onImport: { importedMediaAuthority.chooseAndImport() },
         onOpenPackage: openPackageAction
       )
     }
@@ -207,11 +220,14 @@ struct ContentView: View {
         }
       }
     } else {
+      let title = MenuBarContent.recordTitle(
+        lifecycle: nil, summary: liveRecording.sourceSelectionPresentation.summary)
       HostedButton(
-        title: ConversationControlLabels.record, identifier: "Toolbar record",
+        title: title, identifier: "Toolbar record",
         shortcut: ConversationControlLabels.recordShortcut,
         help: "Record \(liveRecording.captureSelection.recordedAudio)", style: .record,
         isEnabled: canRecord, action: startRecording)
+        .accessibilityLabel(title)
     }
   }
 
@@ -344,39 +360,47 @@ private struct EmptyConversationWorkspace: View {
   let canRecord: Bool
   let canImport: Bool
   let hasConversations: Bool
-  let recordedAudio: String
+  let sourceSummary: String
   let notices: WindowNotices
   let onRecord: @MainActor () -> Void
+  let onImport: @MainActor () -> Void
   let onOpenPackage: (@MainActor () -> Void)?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 18) {
-      Text(hasConversations ? "Choose a conversation" : "Record a conversation")
+      Text(hasConversations ? "Choose a conversation" : "Start a conversation")
         .font(Interview.title(34))
         .foregroundStyle(Interview.ink)
         .accessibilityAddTraits(.isHeader)
       Text(
-        "Open Scribe records \(recordedAudio), writes a transcript while you talk, and keeps everything on this Mac. When you stop, Copy puts the whole conversation on the clipboard with names and times."
+        "Record a conversation or import audio to play, transcribe, and review on this Mac."
       )
       .font(Interview.speech())
       .foregroundStyle(Interview.quiet)
       .lineSpacing(Interview.speechLineSpacing)
       .fixedSize(horizontal: false, vertical: true)
+      Text("Recording sources: \(sourceSummary)")
+        .font(Interview.meta)
+        .foregroundStyle(Interview.quiet)
+        .fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 12) {
         HostedButton(
           title: ConversationControlLabels.record, identifier: "Record conversation",
           style: .record, isEnabled: canRecord, action: onRecord)
-        if let onOpenPackage {
-          HostedButton(
-            title: ConversationControlLabels.portablePackage, identifier: "Open portable package",
-            help: canImport
-              ? ImportedMediaAuthorityAdapter.portablePackageHelp
-              : ImportedMediaAuthorityAdapter.portablePackageWaitHelp,
-            style: .large, isEnabled: canImport, action: onOpenPackage)
-        }
+        HostedButton(
+          title: "Import Audio…", identifier: "Empty workspace audio import",
+          style: .large, isEnabled: canImport, action: onImport)
       }
       .padding(.top, 6)
       WindowNoticeList(notices: notices)
+      if let onOpenPackage {
+        HostedButton(
+          title: ConversationControlLabels.portablePackage, identifier: "Open portable package",
+          help: canImport
+            ? ImportedMediaAuthorityAdapter.portablePackageHelp
+            : ImportedMediaAuthorityAdapter.portablePackageWaitHelp,
+          isEnabled: canImport, action: onOpenPackage)
+      }
       Text("You can also drop an audio file (M4A or CAF) anywhere in this window.")
         .font(Interview.meta)
         .foregroundStyle(Interview.quiet)

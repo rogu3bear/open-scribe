@@ -15,7 +15,6 @@ struct ContextDisplay: Equatable, Sendable {
 /// Actual display topology and the names every scope uses (ADR 0011,
 /// Selection and topology). Color and position alone never identify a display.
 enum ContextTopology {
-  /// Reads the active displays, their bounds, scale, and rotation.
   @MainActor
   static func current() -> [ContextDisplay] {
     var count: UInt32 = 0

@@ -6,6 +6,18 @@ mod asset_hashes;
 #[cfg(feature = "ssr")]
 pub use app::{render_ssr_snapshot, render_ssr_snapshot_at};
 
+/// Concrete paths served by the same router as the Worker. Parameter and
+/// wildcard patterns require request data and have no static snapshot.
+#[cfg(feature = "ssr")]
+pub fn snapshot_paths() -> Vec<String> {
+    let _ = any_spawner::Executor::init_futures_executor();
+    leptos_axum::generate_route_list(app::App)
+        .into_iter()
+        .filter(|route| !route.path().contains('{'))
+        .map(|route| route.path().to_owned())
+        .collect()
+}
+
 #[cfg(feature = "hydrate")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {

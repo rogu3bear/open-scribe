@@ -160,7 +160,6 @@ impl TranscriptLibrary {
             .complete_session_deletion(session, trash_reference)
     }
 
-    /// Which audio exports a saved session can offer.
     pub fn audio_export_options(
         &self,
         session: &SessionId,

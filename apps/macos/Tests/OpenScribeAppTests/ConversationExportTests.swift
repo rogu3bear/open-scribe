@@ -110,18 +110,7 @@ final class ConversationExportTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Memo.m4a")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 2, AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      try file.write(from: buffer)
-    }
+    try writeLosslessAudio(to: source, frames: 48_000, channels: 2) { _, _ in 0 }
     let managedRoot = root.appendingPathComponent("Library", isDirectory: true)
     let evidence = try RuntimeLibraryStore(managedRoot: managedRoot)
       .importManagedAudio(title: "Memo", sourceURL: source)
@@ -149,25 +138,14 @@ final class ConversationExportTests: XCTestCase {
 
   func testACompressedImportRestoresThroughAPortablePackage() async throws {
     XCTAssertNil(
-      TranscriptSection.packageRefusal(hasTurnSpeakerNames: false, originalExtension: "m4a"))
+      ConversationExportOptions.packageRefusal(hasTurnSpeakerNames: false, originalExtension: "m4a"))
     XCTAssertNotNil(
-      TranscriptSection.packageRefusal(hasTurnSpeakerNames: true, originalExtension: "m4a"))
+      ConversationExportOptions.packageRefusal(hasTurnSpeakerNames: true, originalExtension: "m4a"))
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let source = root.appendingPathComponent("Memo.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless, AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 2, AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      try file.write(from: buffer)
-    }
+    try writeLosslessAudio(to: source, frames: 48_000, channels: 2) { _, _ in 0 }
     let original = try Data(contentsOf: source)
     let managedRoot = root.appendingPathComponent("Library", isDirectory: true)
     let evidence = try RuntimeLibraryStore(managedRoot: managedRoot)

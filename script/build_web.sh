@@ -41,15 +41,10 @@ bun web/scripts/hash_assets.mjs
 
 # shellcheck source=/dev/null
 source "$repo_root/target/web-asset-hashes.env"
-export OPEN_SCRIBE_WEB_JS_HASH OPEN_SCRIBE_WEB_WASM_HASH OPEN_SCRIBE_WEB_CSS_HASH OPEN_SCRIBE_WEB_BOOT_HASH
 worker-build web --release --locked --features ssr
 bun web/scripts/write_worker_shim.mjs
 
-for route in index product record meeting privacy how-it-works download documentation terms security; do
-	route_path="/$route"
-	[[ "$route" != index ]] || route_path=/
-	cargo run --locked --release -p open-scribe-web --features ssr \
-		--bin render-web-ssr -- "$repo_root/target/web-ssr/$route.html" "$route_path"
-done
+cargo run --locked --release -p open-scribe-web --features ssr \
+	--bin render-web-ssr -- "$repo_root/target/web-ssr" --all
 cargo test --locked -p open-scribe-web --features ssr --lib
 bun web/scripts/verify_build.mjs

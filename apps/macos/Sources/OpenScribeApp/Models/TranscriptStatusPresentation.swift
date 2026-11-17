@@ -209,14 +209,26 @@ struct TranscriptStatusPresentation: Equatable {
         action: context.modelInstalled ? .tryAgain : .setUp)
     }
     if case .failed(let message) = context.job {
-      return Notice(message: message, isProblem: true, action: .tryAgain)
+      return Notice(
+        message: message, isProblem: true, action: context.modelInstalled ? .tryAgain : .setUp)
+    }
+    if !isFinal, !context.modelInstalled, context.modelChecking {
+      return Notice(message: "Checking for an installed speech model…")
     }
     if !isFinal, !context.modelInstalled, !context.modelChecking {
       return Notice(
         message: hasDraft
           ? "This is the live draft. Add a speech model to make a more accurate transcript on this Mac."
-          : "No transcript yet. Add a speech model to transcribe this recording on this Mac.",
+          : "Audio saved. Set up transcription to make a transcript on this Mac.",
         action: .setUp)
+    }
+    if !isFinal, context.modelInstalled, context.job == .cancelled {
+      return Notice(message: "Transcription was cancelled. The audio is saved.", action: .tryAgain)
+    }
+    if !isFinal, context.modelInstalled,
+      session.transcript.documentAvailability != .partial, !hasDraft
+    {
+      return Notice(message: "Audio saved. Ready to transcribe on this Mac.", action: .transcribe)
     }
     if !isFinal, context.modelInstalled, !context.automatic || context.paused {
       return Notice(

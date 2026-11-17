@@ -426,9 +426,8 @@ final class RecorderMicrophoneRestoreTests: XCTestCase {
   private func finish(_ harness: PauseHarness) async {
     harness.clock.advance(seconds: 1)
     await harness.controller.stop()
-    await waitUntil {
-      harness.controller.phase == .saved && !harness.controller.statusText.hasSuffix("…")
-    }
+    XCTAssertEqual(harness.controller.phase, .saved)
+    await harness.waitForMixdown()
   }
 
   private func waitUntil(

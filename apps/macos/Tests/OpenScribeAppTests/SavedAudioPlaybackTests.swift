@@ -34,7 +34,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
 
   func testAvailableImportedSessionUsesTheExistingNativeAudioPlayer() async {
     let player = RecoveredAudioPlayerFake()
-    let lease = ImportedPlaybackLeaseFake(path: descriptorReceipt())
+    let lease = ImportedPlaybackLeaseFake(descriptor: descriptorReceipt())
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
       importedPlaybackLeaseProvider: { _ in lease },
@@ -58,7 +58,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
     let player = RecoveredAudioPlayerFake()
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
-      importedPlaybackLeaseProvider: { _ in ImportedPlaybackLeaseFake(path: descriptorReceipt()) },
+      importedPlaybackLeaseProvider: { _ in ImportedPlaybackLeaseFake(descriptor: descriptorReceipt()) },
       player: player
     )
     let imported = savedSession(availability: .available, absolutePath: "/tmp/imported.m4a")
@@ -72,8 +72,8 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
   func testPendingImportedPlaybackIsSelectionBoundAndCannotStartAfterDetachment() async {
     let player = RecoveredAudioPlayerFake()
     player.holdImportedPlayback = true
-    let pendingLease = ImportedPlaybackLeaseFake(path: descriptorReceipt(fileDescriptor: 42))
-    let replacementLease = ImportedPlaybackLeaseFake(path: descriptorReceipt(fileDescriptor: 43))
+    let pendingLease = ImportedPlaybackLeaseFake(descriptor: descriptorReceipt(fileDescriptor: 42))
+    let replacementLease = ImportedPlaybackLeaseFake(descriptor: descriptorReceipt(fileDescriptor: 43))
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
       importedPlaybackLeaseProvider: { sessionId in
@@ -119,7 +119,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
   func testStructuredImportedCopyCancellationAfterReadReturnsReleasesRegionAndLease() async throws {
     let bytes = Data(repeating: 0, count: 128 * 1024)
     let receipt = try ImportedPlaybackDescriptorReceipt(
-      serialized: descriptorReceipt(bytes: bytes)
+      descriptorReceipt(bytes: bytes)
     )
     let readGate = SnapshotReadGate()
     let cancellationObserved = SendableFlag()
@@ -179,7 +179,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
         recoveryFactory: { RecoveryPreparationFake() },
         importedPlaybackLeaseProvider: { _ in
           leaseRequested.set()
-          return ImportedPlaybackLeaseFake(path: descriptorReceipt())
+          return ImportedPlaybackLeaseFake(descriptor: descriptorReceipt())
         },
         player: player
       )
@@ -226,8 +226,8 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
 
   func testFailedImportedReplacementReleasesThePriorLeaseAndPlayingState() async {
     let player = RecoveredAudioPlayerFake()
-    let firstLease = ImportedPlaybackLeaseFake(path: descriptorReceipt(fileDescriptor: 42))
-    let replacementLease = ImportedPlaybackLeaseFake(path: descriptorReceipt(fileDescriptor: 43))
+    let firstLease = ImportedPlaybackLeaseFake(descriptor: descriptorReceipt(fileDescriptor: 42))
+    let replacementLease = ImportedPlaybackLeaseFake(descriptor: descriptorReceipt(fileDescriptor: 43))
     let selectedLease = ImportedPlaybackLeaseSelection(firstLease)
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
@@ -277,7 +277,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
   func testAnonymousSnapshotAcceptsOnlyTheCompleteAdmittedDigest() throws {
     let accepted = Data("accepted CAF bytes".utf8)
     let receipt = try ImportedPlaybackDescriptorReceipt(
-      serialized: descriptorReceipt(bytes: accepted)
+      descriptorReceipt(bytes: accepted)
     )
 
     let snapshot = try AnonymousImportedPlaybackSnapshot.copy(from: receipt) {
@@ -323,7 +323,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
     }
 
     let changedReceipt = try ImportedPlaybackDescriptorReceipt(
-      serialized: descriptorReceipt(bytes: accepted, digest: String(repeating: "0", count: 64))
+      descriptorReceipt(bytes: accepted, digest: String(repeating: "0", count: 64))
     )
     XCTAssertThrowsError(
       try AnonymousImportedPlaybackSnapshot.copy(from: changedReceipt) { offset, buffer in
@@ -343,8 +343,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
 
   func testAnonymousSnapshotRejectsAbovePlaybackCapBeforeAllocationOrRead() throws {
     let receipt = try ImportedPlaybackDescriptorReceipt(
-      serialized:
-        "v1;fd=42;byte_length=268435457;sha256=\(String(repeating: "a", count: 64));max_byte_length=268435456"
+      descriptorReceipt(byteLength: 268_435_457)
     )
     var allocationCalled = false
     var readCalled = false
@@ -372,7 +371,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
   func testAnonymousSnapshotReportsAllocationFailureBeforeRead() throws {
     let accepted = Data("accepted CAF bytes".utf8)
     let receipt = try ImportedPlaybackDescriptorReceipt(
-      serialized: descriptorReceipt(bytes: accepted)
+      descriptorReceipt(bytes: accepted)
     )
     var readCalled = false
 
@@ -394,8 +393,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
 
   func testExactPlaybackCapIsEligibleWithoutAllocatingTheBoundary() throws {
     let receipt = try ImportedPlaybackDescriptorReceipt(
-      serialized:
-        "v1;fd=42;byte_length=268435456;sha256=\(String(repeating: "a", count: 64));max_byte_length=268435456"
+      descriptorReceipt(byteLength: 268_435_456)
     )
 
     XCTAssertNoThrow(try ImportedPlaybackMemoryPolicy.validate(receipt))
@@ -404,7 +402,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
   func testAudioFileCallbackReadsOnlyWithinTheAnonymousSnapshot() {
     let accepted = Data([10, 20, 30, 40])
     let receipt = try! ImportedPlaybackDescriptorReceipt(
-      serialized: descriptorReceipt(bytes: accepted)
+      descriptorReceipt(bytes: accepted)
     )
     let snapshot = try! AnonymousImportedPlaybackSnapshot.copy(from: receipt) {
       offset, buffer in
@@ -443,6 +441,24 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
     XCTAssertEqual(invalidStatus, kAudioFilePositionError)
   }
 
+  func testImportedChunkedCAFUsesVerifiedPlaybackAtTheRequestedPosition() async throws {
+    let mediaURL = try nativePlaybackCAF(frameCount: 96_000)
+    defer { try? FileManager.default.removeItem(at: mediaURL.deletingLastPathComponent()) }
+    let released = SendableFlag()
+    var lease: DescriptorPlaybackLeaseProbe? = try DescriptorPlaybackLeaseProbe(
+      url: mediaURL, released: released, recovered: true)
+    let player = RecoveredAudioPlayer(outputMode: .silent)
+    defer { player.stop() }
+    // Rust selects this strategy above the snapshot cap. A small real CAF exercises the
+    // same reader and renderer without a 256 MiB fixture.
+    try await player.playImported(
+      lease: try XCTUnwrap(lease), generation: UUID(), startNanoseconds: 500_000_000)
+    lease = nil
+    XCTAssertFalse(released.value)
+    player.stop()
+    XCTAssertTrue(released.value)
+  }
+
   func testNativeImportedCallbacksReachNaturalEOFAndReleaseLeaseDescriptor() async throws {
     let mediaURL = try nativePlaybackCAF(frameCount: 2_400)
     defer { try? FileManager.default.removeItem(at: mediaURL.deletingLastPathComponent()) }
@@ -462,8 +478,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
     let generation = UUID()
 
     try await player.playImported(
-      receipt: try XCTUnwrap(lease).playbackPath(),
-      retaining: try XCTUnwrap(lease),
+      lease: try XCTUnwrap(lease),
       generation: generation
     )
     lease = nil
@@ -518,16 +533,14 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
     let secondGeneration = UUID()
 
     try await player.playImported(
-      receipt: try XCTUnwrap(firstLease).playbackPath(),
-      retaining: try XCTUnwrap(firstLease),
+      lease: try XCTUnwrap(firstLease),
       generation: firstGeneration
     )
     firstLease = nil
     let receivedOldCompletion = await waitUntil { completionGate.isHoldingCompletion }
     XCTAssertTrue(receivedOldCompletion)
     try await player.playImported(
-      receipt: try XCTUnwrap(secondLease).playbackPath(),
-      retaining: try XCTUnwrap(secondLease),
+      lease: try XCTUnwrap(secondLease),
       generation: secondGeneration
     )
     secondLease = nil
@@ -567,8 +580,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
     let generation = UUID()
 
     try await player.playImported(
-      receipt: try XCTUnwrap(lease).playbackPath(),
-      retaining: try XCTUnwrap(lease),
+      lease: try XCTUnwrap(lease),
       generation: generation
     )
     lease = nil
@@ -614,8 +626,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
     let generation = UUID()
 
     try await player.playImported(
-      receipt: try XCTUnwrap(lease?.playbackPath()),
-      retaining: try XCTUnwrap(lease),
+      lease: try XCTUnwrap(lease),
       generation: generation
     )
     lease = nil
@@ -653,7 +664,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
 
   func testRecoveryAndAsyncDecodeFailureReleaseImportedPlayingTruth() async {
     let player = RecoveredAudioPlayerFake()
-    let lease = ImportedPlaybackLeaseFake(path: descriptorReceipt())
+    let lease = ImportedPlaybackLeaseFake(descriptor: descriptorReceipt())
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
       importedPlaybackLeaseProvider: { _ in lease },
@@ -681,7 +692,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
 
   func testOutputRouteTerminationClearsPlayingTruthAndReportsRestartAction() async {
     let player = RecoveredAudioPlayerFake()
-    let lease = ImportedPlaybackLeaseFake(path: descriptorReceipt())
+    let lease = ImportedPlaybackLeaseFake(descriptor: descriptorReceipt())
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
       importedPlaybackLeaseProvider: { _ in lease },
@@ -707,8 +718,8 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
   func testOldCompletionAfterReplacementCannotMutateCurrentPlaybackTruth() async {
     let player = RecoveredAudioPlayerFake()
     let decisions = PlaybackTerminationDecisionRecorder()
-    let firstLease = ImportedPlaybackLeaseFake(path: descriptorReceipt(fileDescriptor: 42))
-    let secondLease = ImportedPlaybackLeaseFake(path: descriptorReceipt(fileDescriptor: 43))
+    let firstLease = ImportedPlaybackLeaseFake(descriptor: descriptorReceipt(fileDescriptor: 42))
+    let secondLease = ImportedPlaybackLeaseFake(descriptor: descriptorReceipt(fileDescriptor: 43))
     let selectedLease = ImportedPlaybackLeaseSelection(firstLease)
     let controller = RecoveredSessionController(
       recoveryFactory: { RecoveryPreparationFake() },
@@ -761,7 +772,7 @@ final class SavedAudioPlaybackTests: RecoveredSessionTestCase {
       recoveryFactory: { RecoveryPreparationFake() },
       importedPlaybackLeaseProvider: { _ in
         leaseRequested.set()
-        return ImportedPlaybackLeaseFake(path: descriptorReceipt())
+        return ImportedPlaybackLeaseFake(descriptor: descriptorReceipt())
       },
       player: player
     )

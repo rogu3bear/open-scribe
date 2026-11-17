@@ -219,8 +219,6 @@ private final class SegmentConverterInput: @unchecked Sendable {
   }
 }
 
-// Existing test doubles that exercise preparation alone deliberately have no
-// clock/rotation authority. Production uses the generated concrete methods.
 extension NativeRecordingPreparationProtocol {
   func anchorCaptureClock(
     sessionId: String, hostAnchor: UInt64, numerator: UInt32, denominator: UInt32

@@ -86,8 +86,8 @@ final class TimelineWorkflowTests: XCTestCase {
       mix.digestSha256)
     let lease = try XCTUnwrap(
       try reopened.leaseValidatedMixdown(sessionId: capture.sessionId))
-    XCTAssertTrue(lease.playbackPath().hasPrefix("v3;"))
-    let descriptor = try RecoveredPlaybackDescriptorReceipt(serialized: lease.playbackPath())
+    XCTAssertEqual(lease.playbackDescriptor().strategy, .chunkedM4a)
+    let descriptor = try RecoveredPlaybackDescriptorReceipt(lease.playbackDescriptor())
     let source = try VerifiedDescriptorPlaybackSource.prepare(receipt: descriptor)
     let leasedDecoder = try CallbackCAFDecoder(
       source: source, fileTypeHint: descriptor.fileTypeHint, onClose: {})

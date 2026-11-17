@@ -62,9 +62,13 @@ final class DeviceProbeBox: @unchecked Sendable {
 }
 
 actor PauseStartGate {
-  nonisolated let entered = XCTestExpectation(description: "Resumed system startup suspended")
+  nonisolated let entered: XCTestExpectation
   private var waiters: [CheckedContinuation<Void, Never>] = []
   private var released = false
+
+  init(description: String = "Resumed system startup suspended") {
+    entered = XCTestExpectation(description: description)
+  }
 
   func wait() async {
     guard !released else { return }
@@ -280,6 +284,19 @@ final class PauseHarness {
     try await capture()
     await controller.stop(pausing: true)
     XCTAssertEqual(controller.phase, .paused)
+  }
+  func waitForMixdown(
+    timeout: Duration = .seconds(4), file: StaticString = #filePath, line: UInt = #line
+  ) async {
+    let deadline = ContinuousClock.now.advanced(by: timeout)
+    while controller.mixdownStatus != RecorderSavedNote.mixed,
+      controller.mixdownStatus != RecorderSavedNote.mixUnavailable
+    {
+      guard ContinuousClock.now < deadline else {
+        return XCTFail("Mixdown did not settle: \(controller.mixdownStatus ?? "nil")", file: file, line: line)
+      }
+      try? await Task.sleep(for: .milliseconds(10))
+    }
   }
   func removeFiles() { try? FileManager.default.removeItem(at: root) }
 }

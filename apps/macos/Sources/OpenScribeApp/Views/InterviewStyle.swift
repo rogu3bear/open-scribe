@@ -8,15 +8,12 @@ import SwiftUI
 enum Interview {
   // MARK: Color
 
-  /// The reading surface.
   static let paper = Color(light: 0xFBFBF8, dark: 0x1C1C1B)
-  /// Speech and titles.
   static let ink = Color(light: 0x141414, dark: 0xECECEA)
   /// Facts, timestamps, and Draft words. Contrast on paper is at least 4.5:1.
   static let quiet = Color(light: 0x6E6E73, dark: 0xA1A1A6)
   /// The primary action, the playing passage, and links.
   static let accent = Color(light: 0x1F3A93, dark: 0x8FA8F0)
-  /// Hairline rules between regions.
   static let rule = Color(light: 0xE4E3DE, dark: 0x343432)
   /// The quiet fill behind the passage that is playing or found.
   static let wash = Color(light: 0xE9EDF8, dark: 0x262C3D)
@@ -84,7 +81,6 @@ extension NSColor {
   }
 }
 
-/// A full-width hairline.
 struct InterviewRule: View {
   var body: some View {
     Rectangle()
@@ -140,7 +136,6 @@ private struct InterviewMarginsModifier: ViewModifier {
   }
 }
 
-/// Facts set as one quiet line, separated by middle dots.
 struct InterviewFacts: View {
   let items: [String]
 

@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Audio the user dropped on the library and has not confirmed.
 struct PendingAudioImport: Equatable {
@@ -180,40 +179,6 @@ final class ImportedMediaAuthorityAdapter: ObservableObject {
       return "Import \(urls[0].lastPathComponent)? The original file stays where it is."
     }
     return "Import \(urls.count) audio files? The original files stay where they are."
-  }
-
-  /// File URLs carried by a drop. Order follows the providers.
-  /// The drop handler owns the providers, so this stays on the main actor with it.
-  static func fileURLs(from providers: [NSItemProvider]) async -> [URL] {
-    var urls: [URL] = []
-    for provider in providers {
-      if let url = await fileURL(from: provider) {
-        urls.append(url)
-      }
-    }
-    return urls
-  }
-
-  private static func fileURL(from provider: NSItemProvider) async -> URL? {
-    for identifier in [UTType.fileURL.identifier, UTType.url.identifier] {
-      guard provider.hasItemConformingToTypeIdentifier(identifier) else { continue }
-      let loaded = await withCheckedContinuation { continuation in
-        provider.loadItem(forTypeIdentifier: identifier, options: nil) { item, _ in
-          continuation.resume(returning: url(from: item))
-        }
-      }
-      if let loaded { return loaded }
-    }
-    return nil
-  }
-
-  nonisolated private static func url(from item: NSSecureCoding?) -> URL? {
-    if let url = item as? URL { return url }
-    if let url = item as? NSURL { return url as URL }
-    if let data = item as? Data {
-      return URL(dataRepresentation: data, relativeTo: nil)
-    }
-    return nil
   }
 
   private func importSelectedFiles(_ selected: [URL]) {

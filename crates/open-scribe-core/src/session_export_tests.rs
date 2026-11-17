@@ -1,12 +1,11 @@
 use crate::TRANSCRIPT_V1_SCHEMA_JSON;
+use crate::export_test_support::{transcribed, validate};
 use crate::session_export::{
     PORTABLE_V1_SCHEMA_JSON, SESSION_MANIFEST_V1_SCHEMA_JSON, SessionExportError,
     export_source_media, export_track_wav, export_validated_mix, render_session_manifest,
     verify_portable_package, write_portable_package, write_session_manifest,
 };
-use crate::transcribe_track;
-use crate::transcription::tests::{BurstRecognizer, Imported, imported};
-use open_scribe_asr::{DecodeOptions, Language};
+use crate::transcription::tests::imported;
 use open_scribe_evidence::{
     ClaimKind, ClaimProducer, ClaimStatus, DERIVED_CLAIM_SCHEMA, DerivedClaim, EvidenceRef,
     ResolutionState,
@@ -15,96 +14,10 @@ use open_scribe_store::ClaimEvidenceSide;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::sync::atomic::AtomicBool;
-
-/// Checks the JSON Schema keywords the checked schemas use: type, required,
-/// additionalProperties, properties, items, minItems, const, enum, minimum,
-/// and maximum.
-fn validate(schema: &Value, value: &Value, path: &str) {
-    if let Some(expected) = schema.get("const") {
-        assert_eq!(value, expected, "{path}");
-    }
-    if let Some(allowed) = schema.get("enum").and_then(Value::as_array) {
-        assert!(
-            allowed.contains(value),
-            "{path}: {value} not in {allowed:?}"
-        );
-    }
-    match schema.get("type").and_then(Value::as_str) {
-        Some("object") => {
-            let object = value
-                .as_object()
-                .unwrap_or_else(|| panic!("{path} is not an object"));
-            for required in schema["required"].as_array().into_iter().flatten() {
-                let key = required.as_str().unwrap();
-                assert!(object.contains_key(key), "{path} lacks {key}");
-            }
-            let properties = schema.get("properties").and_then(Value::as_object);
-            if schema.get("additionalProperties") == Some(&Value::Bool(false)) {
-                for key in object.keys() {
-                    assert!(
-                        properties.is_some_and(|properties| properties.contains_key(key)),
-                        "{path} has undeclared {key}"
-                    );
-                }
-            }
-            for (key, child) in properties.into_iter().flatten() {
-                if let Some(item) = object.get(key) {
-                    validate(child, item, &format!("{path}.{key}"));
-                }
-            }
-        }
-        Some("array") => {
-            let items = value
-                .as_array()
-                .unwrap_or_else(|| panic!("{path} is not an array"));
-            if let Some(minimum) = schema.get("minItems").and_then(Value::as_u64) {
-                assert!(items.len() as u64 >= minimum, "{path} has too few items");
-            }
-            for (index, item) in items.iter().enumerate() {
-                validate(&schema["items"], item, &format!("{path}[{index}]"));
-            }
-        }
-        Some("integer") => {
-            let number = value
-                .as_i64()
-                .unwrap_or_else(|| panic!("{path} is not an integer"));
-            if let Some(minimum) = schema.get("minimum").and_then(Value::as_i64) {
-                assert!(number >= minimum, "{path} below minimum");
-            }
-            if let Some(maximum) = schema.get("maximum").and_then(Value::as_i64) {
-                assert!(number <= maximum, "{path} above maximum");
-            }
-        }
-        Some("string") => assert!(value.is_string(), "{path} is not a string"),
-        Some("boolean") => assert!(value.is_boolean(), "{path} is not a boolean"),
-        _ => {}
-    }
-}
-
-fn transcribed(seconds: u64) -> Imported {
-    let mut fixture = imported(seconds);
-    let mut recognizer = BurstRecognizer::new("model");
-    transcribe_track(
-        &mut fixture.store,
-        &mut recognizer,
-        &DecodeOptions::final_pass(Language::English),
-        &fixture.session,
-        &fixture.track,
-        &AtomicBool::new(false),
-        &mut |_| {},
-    )
-    .unwrap();
-    fixture
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
 
 #[test]
 fn the_session_manifest_matches_its_schema_and_the_sealed_media() {
-    let fixture = transcribed(30);
+    let (fixture, _) = transcribed(30, "model");
     let manifest = render_session_manifest(&fixture.store, &fixture.session, 0).unwrap();
     let schema: Value = serde_json::from_str(SESSION_MANIFEST_V1_SCHEMA_JSON).unwrap();
     validate(&schema, &manifest, "manifest");
@@ -113,7 +26,7 @@ fn the_session_manifest_matches_its_schema_and_the_sealed_media() {
     let segment = &manifest["tracks"][0]["segments"][0];
     let media = fs::read(&fixture.media).unwrap();
     assert_eq!(segment["byte_length"], media.len());
-    assert_eq!(segment["sha256"], hex(&Sha256::digest(&media)));
+    assert_eq!(segment["sha256"], format!("{:x}", Sha256::digest(&media)));
     assert_eq!(segment["sample_count"], 30 * 48_000);
     assert_eq!(manifest["transcript"]["availability"], "final");
     assert_eq!(
@@ -128,7 +41,7 @@ fn the_session_manifest_matches_its_schema_and_the_sealed_media() {
     let receipt = write_session_manifest(&fixture.store, &fixture.session, &destination).unwrap();
     let written = fs::read(&destination).unwrap();
     assert_eq!(receipt.byte_length, written.len() as u64);
-    assert_eq!(receipt.sha256, hex(&Sha256::digest(&written)));
+    assert_eq!(receipt.sha256, format!("{:x}", Sha256::digest(&written)));
 }
 
 #[test]
@@ -140,7 +53,7 @@ fn audio_exports_copy_verified_media_and_render_track_wav_on_the_timeline() {
     let copy = parent.join("Original.caf");
     let receipt = export_source_media(&fixture.store, &fixture.session, &copy).unwrap();
     assert_eq!(fs::read(&copy).unwrap(), original);
-    assert_eq!(receipt.sha256, hex(&Sha256::digest(&original)));
+    assert_eq!(receipt.sha256, format!("{:x}", Sha256::digest(&original)));
 
     let wav = parent.join("Track.wav");
     let receipt = export_track_wav(&fixture.store, &fixture.session, &fixture.track, &wav).unwrap();
@@ -159,7 +72,7 @@ fn audio_exports_copy_verified_media_and_render_track_wav_on_the_timeline() {
     // The WAV samples are exactly the sealed CAF's samples.
     assert!(original.ends_with(&bytes[44..]));
     assert_eq!(receipt.byte_length, bytes.len() as u64);
-    assert_eq!(receipt.sha256, hex(&Sha256::digest(&bytes)));
+    assert_eq!(receipt.sha256, format!("{:x}", Sha256::digest(&bytes)));
 
     assert!(matches!(
         export_validated_mix(&fixture.store, &fixture.session, &parent.join("Mix.m4a")),
@@ -178,7 +91,7 @@ fn audio_exports_copy_verified_media_and_render_track_wav_on_the_timeline() {
 
 #[test]
 fn a_portable_package_verifies_replaces_atomically_and_refuses_tampering() {
-    let fixture = transcribed(3);
+    let (fixture, _) = transcribed(3, "model");
     let parent = fixture.root.parent().unwrap().to_path_buf();
     let package = parent.join("Bursts.openscribe");
     let summary = write_portable_package(&fixture.store, &fixture.session, &package).unwrap();
@@ -210,6 +123,16 @@ fn a_portable_package_verifies_replaces_atomically_and_refuses_tampering() {
         write_portable_package(&fixture.store, &fixture.session, &parent.join("Bursts.zip")),
         Err(SessionExportError::InvalidDestination(_))
     ));
+    let occupied = parent.join("Existing.openscribe");
+    fs::write(&occupied, b"existing file").unwrap();
+    assert!(write_portable_package(&fixture.store, &fixture.session, &occupied).is_err());
+    assert_eq!(fs::read(&occupied).unwrap(), b"existing file");
+    assert!(
+        fs::read_dir(&parent)
+            .unwrap()
+            .filter_map(Result::ok)
+            .all(|entry| !entry.file_name().to_string_lossy().starts_with(".Existing"))
+    );
 
     let media_path = manifest["files"]
         .as_array()
@@ -269,7 +192,7 @@ fn a_portable_package_verifies_replaces_atomically_and_refuses_tampering() {
 
 #[test]
 fn portable_v1_refuses_active_turn_names_without_replacing_an_existing_package() {
-    let mut fixture = transcribed(30);
+    let (mut fixture, _) = transcribed(30, "model");
     let package = fixture.root.parent().unwrap().join("Keep.openscribe");
     write_portable_package(&fixture.store, &fixture.session, &package).unwrap();
     let manifest = fs::read(package.join("manifest.json")).unwrap();
@@ -309,7 +232,7 @@ fn portable_v1_refuses_active_turn_names_without_replacing_an_existing_package()
 
 #[test]
 fn portable_export_keeps_evidence_apart_from_interpretation_and_names_the_local_source() {
-    let mut fixture = transcribed(30);
+    let (mut fixture, _) = transcribed(30, "model");
     let session = fixture.session.clone();
     let source_before = fs::read(&fixture.media).unwrap();
     let document = fixture
@@ -399,7 +322,10 @@ fn portable_export_keeps_evidence_apart_from_interpretation_and_names_the_local_
     let packaged = fs::read(package.join(packaged_media["path"].as_str().unwrap())).unwrap();
     assert_eq!(packaged, source_before);
     assert_eq!(packaged_media["byte_length"], source_before.len() as u64);
-    assert_eq!(packaged_media["sha256"], hex(&Sha256::digest(&packaged)));
+    assert_eq!(
+        packaged_media["sha256"],
+        format!("{:x}", Sha256::digest(&packaged))
+    );
     let media_row = &session_json["tracks"][0]["segments"][0];
     assert_eq!(media_row["sha256"], packaged_media["sha256"]);
     assert_eq!(media_row["byte_length"], packaged.len() as u64);
@@ -443,14 +369,14 @@ fn portable_export_keeps_evidence_apart_from_interpretation_and_names_the_local_
         assert_eq!(reference.start_ns, segment.start_nanoseconds);
         assert!(reference.end_ns > reference.start_ns);
         assert_eq!(reference.content_digest, segment.verbatim_sha256);
-        let verbatim_digest = hex(&Sha256::digest(segment.verbatim_text.as_bytes()));
+        let verbatim_digest = format!("{:x}", Sha256::digest(segment.verbatim_text.as_bytes()));
         assert_eq!(reference.content_digest, verbatim_digest);
         if segment.corrected {
             assert_ne!(segment.effective_text, segment.verbatim_text);
             assert_eq!(exported["correction"]["origin"], "human");
             assert_ne!(
                 reference.content_digest,
-                hex(&Sha256::digest(segment.effective_text.as_bytes()))
+                format!("{:x}", Sha256::digest(segment.effective_text.as_bytes()))
             );
         }
     }

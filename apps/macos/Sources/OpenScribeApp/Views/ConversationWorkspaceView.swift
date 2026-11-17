@@ -16,6 +16,7 @@ struct ConversationWorkspaceView: View {
   let reference: String?
   let audioReviewRequest: MainWorkspaceNavigation.AudioReviewRequest?
   let canStartNewRecording: Bool
+  var newRecordingTitle = "Start New Recording"
   let newRecordingUnavailableReason: String
   let onStartNewRecording: () -> Void
   let loadRecorderEvents: @MainActor (String) -> [NativeRecorderEvent]
@@ -218,8 +219,22 @@ struct ConversationWorkspaceView: View {
   // MARK: Actions
 
   private var actionRow: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: 10) {
+        readingActions
+        Spacer(minLength: 12)
+        exportActions
+      }
+      VStack(alignment: .leading, spacing: 8) {
+        readingActions
+        exportActions
+      }
+    }
+  }
+
+  private var readingActions: some View {
     HStack(spacing: 10) {
-      copyButton
+      if actions.canCopy(session) { copyButton }
       if session.hasCaptureTimeline || session.playableMedia != nil {
         let play = actions.playback(for: session)
         HostedButton(
@@ -230,18 +245,26 @@ struct ConversationWorkspaceView: View {
         ) { actions.togglePlayback(session) }
       }
       if let copyNote {
-        Label(copyNote, systemImage: "checkmark")
+        Label(
+          copyNote, systemImage: copyNote == ConversationClipboard.failureAnnouncement
+            ? "exclamationmark.triangle" : "checkmark")
           .font(Interview.meta)
           .foregroundStyle(Interview.quiet)
           .transition(.opacity)
           .accessibilityHidden(true)
       }
-      Spacer(minLength: 12)
+    }
+  }
+
+  private var exportActions: some View {
+    HStack(spacing: 8) {
       HostedButton(
-        title: "Export…", label: ConversationControlLabels.exportTranscript,
+        title: ConversationControlLabels.exportTranscript,
         help: "Save the transcript as Markdown, plain text, subtitles, or JSON", style: .large,
         isEnabled: actions.canExport(session), isHidden: loaded?.segments.isEmpty ?? true
       ) { actions.export(session, choose: exportDestination) }
+      ConversationExportOptions(session: session, transcripts: transcripts)
+      if transcripts.isExporting { ProgressView("Exporting…").controlSize(.small) }
     }
   }
 
@@ -278,7 +301,7 @@ struct ConversationWorkspaceView: View {
     let session = session
     Task {
       guard let note = await actions.copy(session, timestamps: timestamps) else {
-        withAnimation { copyNote = "Could not copy" }
+        withAnimation { copyNote = ConversationClipboard.failureAnnouncement }
         return
       }
       withAnimation(.easeOut(duration: 0.15)) { copyNote = note }
@@ -306,7 +329,7 @@ struct ConversationWorkspaceView: View {
           message: attention,
           isProblem: !session.didNotRecord,
           actions: session.lifecycle == .interrupted && canStartNewRecording
-            ? [("Start New Recording", onStartNewRecording)] : [])
+            ? [(newRecordingTitle, onStartNewRecording)] : [])
       }
       if playbackController.errorSessionId == session.sessionId,
         playbackController.errorRecoveredMediaIdentity == nil,
@@ -419,11 +442,8 @@ struct ConversationWorkspaceView: View {
     } else if loaded == nil || transcripts.isLoading {
       ProgressView()
         .controlSize(.small)
-    } else {
-      Text(
-        session.transcriptionUnavailableReason
-          ?? "The transcript will appear here when it is ready."
-      )
+    } else if let reason = session.transcriptionUnavailableReason {
+      Text(reason)
       .font(Interview.speech())
       .foregroundStyle(Interview.quiet)
       .fixedSize(horizontal: false, vertical: true)
@@ -468,7 +488,6 @@ extension ConversationSuggestionModel {
     library: { throw NativeStorageError.InvalidState }, suspended: true)
 }
 
-/// What the transcript is waiting for, in one line, with the one useful action.
 struct TranscriptStatusNotice: View {
   let session: RuntimeSessionPresentation
   @ObservedObject var transcripts: TranscriptLibraryModel
@@ -499,11 +518,15 @@ struct TranscriptStatusNotice: View {
               .font(Interview.meta)
           }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
       } else {
-        InterviewNotice(
-          message: notice.message, isProblem: notice.isProblem,
-          actions: notice.action.map { action in [(action.title, { perform(action) })] } ?? [])
+        VStack(alignment: .leading, spacing: 8) {
+          InterviewNotice(message: notice.message, isProblem: notice.isProblem)
+          if let action = notice.action {
+            Button(action.title) { perform(action) }
+              .buttonStyle(.bordered)
+          }
+        }
       }
     }
   }

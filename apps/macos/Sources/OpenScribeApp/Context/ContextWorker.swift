@@ -1,14 +1,12 @@
 import CoreGraphics
 import Foundation
 
-/// What one frame request observes.
 enum ContextCaptureTarget: Equatable, Sendable {
   /// A display, optionally cropped to normalized top-left-origin bounds.
   case display(CGDirectDisplayID, region: CGRect?)
   case window(CGWindowID)
 }
 
-/// The scope epoch a request was made under.
 struct ContextEpochToken: Equatable, Sendable {
   let scopeId: String
   let epoch: UInt32
@@ -78,7 +76,6 @@ final class ContextWorker: @unchecked Sendable {
   }
 
   var droppedCandidates: Int { lock.withLock { dropped } }
-  var isIdle: Bool { lock.withLock { !running && pending == nil } }
 
   func onOutcome(_ handler: @escaping Outcome) {
     lock.withLock { outcome = handler }
@@ -94,7 +91,6 @@ final class ContextWorker: @unchecked Sendable {
     }
   }
 
-  /// Stops accepting work immediately and clears the pending slot.
   func invalidate() {
     lock.withLock {
       token = nil

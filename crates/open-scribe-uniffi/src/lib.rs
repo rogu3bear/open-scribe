@@ -581,13 +581,7 @@ pub struct NativeRecordingPreparation {
 #[derive(uniffi::Object)]
 pub struct NativeImportedPlaybackLease {
     lease: open_scribe_core::ImportedPlaybackLease,
-    strategy: NativePlaybackLeaseStrategy,
-}
-
-enum NativePlaybackLeaseStrategy {
-    ImportedSnapshot,
-    ImportedCompressed,
-    RecoveredVerifiedChunks,
+    strategy: NativePlaybackStrategy,
 }
 
 #[derive(uniffi::Record)]
@@ -671,37 +665,19 @@ impl NativeTimelineMedia {
             .map_err(map_storage_error)?;
         Ok(Arc::new(NativeImportedPlaybackLease {
             lease,
-            strategy: NativePlaybackLeaseStrategy::RecoveredVerifiedChunks,
+            strategy: NativePlaybackStrategy::ChunkedCaf,
         }))
     }
 }
 
 #[uniffi::export]
 impl NativeImportedPlaybackLease {
+    pub fn playback_descriptor(&self) -> NativePlaybackDescriptor {
+        NativePlaybackDescriptor::from_lease(&self.lease, self.strategy)
+    }
+
     pub fn playback_path(&self) -> String {
-        match self.strategy {
-            NativePlaybackLeaseStrategy::ImportedSnapshot => format!(
-                "v1;fd={};byte_length={};sha256={};max_byte_length={}",
-                self.lease.raw_file_descriptor(),
-                self.lease.byte_length(),
-                self.lease.digest_sha256(),
-                open_scribe_core::ImportedPlaybackLease::maximum_snapshot_byte_length(),
-            ),
-            NativePlaybackLeaseStrategy::RecoveredVerifiedChunks => format!(
-                "v2;fd={};byte_length={};sha256={};chunk_byte_length={}",
-                self.lease.raw_file_descriptor(),
-                self.lease.byte_length(),
-                self.lease.digest_sha256(),
-                open_scribe_core::ImportedPlaybackLease::chunk_byte_length(),
-            ),
-            NativePlaybackLeaseStrategy::ImportedCompressed => format!(
-                "v3;fd={};byte_length={};sha256={};chunk_byte_length={};format=m4a",
-                self.lease.raw_file_descriptor(),
-                self.lease.byte_length(),
-                self.lease.digest_sha256(),
-                open_scribe_core::ImportedPlaybackLease::chunk_byte_length(),
-            ),
-        }
+        self.playback_descriptor().legacy_receipt()
     }
 }
 
@@ -859,7 +835,7 @@ impl NativeRecordingPreparation {
                 value.map(|lease| {
                     Arc::new(NativeImportedPlaybackLease {
                         lease,
-                        strategy: NativePlaybackLeaseStrategy::ImportedCompressed,
+                        strategy: NativePlaybackStrategy::ChunkedM4a,
                     })
                 })
             })
@@ -1205,17 +1181,8 @@ impl NativeRecordingPreparation {
             .store()
             .lease_imported_playback(&open_scribe_types::SessionId(session_id))
             .map_err(map_storage_error)?;
-        let strategy = if lease.media_format() == "m4a-alac-or-aac" {
-            NativePlaybackLeaseStrategy::ImportedCompressed
-        } else if lease.byte_length()
-            > open_scribe_core::ImportedPlaybackLease::maximum_snapshot_byte_length()
-        {
-            // Larger uncompressed audio stays on the verified chunk reader. The 256 MiB
-            // snapshot path is only for audio that fits in that buffer.
-            NativePlaybackLeaseStrategy::RecoveredVerifiedChunks
-        } else {
-            NativePlaybackLeaseStrategy::ImportedSnapshot
-        };
+        let strategy =
+            NativePlaybackStrategy::for_import(lease.media_format(), lease.byte_length());
         Ok(Arc::new(NativeImportedPlaybackLease { strategy, lease }))
     }
 
@@ -1238,45 +1205,29 @@ impl NativeRecordingPreparation {
             .map_err(map_storage_error)?;
         Ok(Arc::new(NativeImportedPlaybackLease {
             lease,
-            strategy: NativePlaybackLeaseStrategy::RecoveredVerifiedChunks,
+            strategy: NativePlaybackStrategy::ChunkedCaf,
         }))
     }
 
     pub fn runtime_library_snapshot(
         &self,
     ) -> Result<NativeRuntimeLibrarySnapshot, NativeStorageError> {
-        let snapshot = self
-            .controller()?
+        self.controller()?
             .store()
             .runtime_library_snapshot()
-            .map_err(map_storage_error)?;
-        Ok(NativeRuntimeLibrarySnapshot {
-            current_session: snapshot.current_session.map(map_runtime_session_snapshot),
-            saved_sessions: snapshot
-                .saved_sessions
-                .into_iter()
-                .map(map_runtime_session_snapshot)
-                .collect(),
-        })
+            .map(map_runtime_library_snapshot)
+            .map_err(map_storage_error)
     }
 
     pub fn runtime_library_snapshot_at_host(
         &self,
         host_time: u64,
     ) -> Result<NativeRuntimeLibrarySnapshot, NativeStorageError> {
-        let snapshot = self
-            .controller()?
+        self.controller()?
             .store()
             .runtime_library_snapshot_at_host(host_time)
-            .map_err(map_storage_error)?;
-        Ok(NativeRuntimeLibrarySnapshot {
-            current_session: snapshot.current_session.map(map_runtime_session_snapshot),
-            saved_sessions: snapshot
-                .saved_sessions
-                .into_iter()
-                .map(map_runtime_session_snapshot)
-                .collect(),
-        })
+            .map(map_runtime_library_snapshot)
+            .map_err(map_storage_error)
     }
 }
 
@@ -1315,6 +1266,19 @@ fn map_validated_mixdown(value: open_scribe_core::ValidatedMixdown) -> NativeVal
         expected_frame_count: value.expected_frame_count,
         digest_sha256: value.digest_sha256,
         source_digest_sha256: value.source_digest_sha256,
+    }
+}
+
+fn map_runtime_library_snapshot(
+    snapshot: open_scribe_core::RuntimeLibrarySnapshot,
+) -> NativeRuntimeLibrarySnapshot {
+    NativeRuntimeLibrarySnapshot {
+        current_session: snapshot.current_session.map(map_runtime_session_snapshot),
+        saved_sessions: snapshot
+            .saved_sessions
+            .into_iter()
+            .map(map_runtime_session_snapshot)
+            .collect(),
     }
 }
 
@@ -1710,6 +1674,8 @@ mod provider;
 pub use provider::*;
 mod evidence;
 pub use evidence::*;
+mod playback;
+pub use playback::*;
 mod recorder;
 pub use recorder::*;
 mod speech;

@@ -70,7 +70,7 @@ contains several people.
 **Export Transcript** saves readable Markdown with timestamps and the current
 text and speaker labels. Review the chosen destination in the save dialog.
 
-**Other Exports** contains plain text, subtitles, transcript JSON, available
+**Export Options**, next to **Export Transcript**, contains plain text, subtitles, transcript JSON, available
 audio exports, the session manifest, and the supported portable package.
 Choose **Original Audio** to copy retained imported bytes. Captured
 conversations instead offer their available mix and source-track exports.

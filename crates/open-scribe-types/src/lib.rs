@@ -4,7 +4,9 @@
 
 mod capability;
 mod work;
-pub use capability::{NO_PUBLIC_RELEASE, public_capability_label};
+pub use capability::{
+    CapabilityRow, NO_PUBLIC_RELEASE, capability_rows_from_json, public_capability_label,
+};
 pub use work::{
     AttemptState, DocumentAvailability, ModelReadiness, TranscriptionIntent, WorkHold,
     WorkObservations, WorkOutcome,

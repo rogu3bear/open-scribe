@@ -300,12 +300,8 @@ final class RecorderPauseResumeTests: XCTestCase {
       originalAudio)
     harness.clock.advance(seconds: 1)
     await harness.controller.stop()
-    let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-    while harness.controller.statusText.hasSuffix("…"), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
     XCTAssertEqual(harness.controller.phase, .saved)
-    XCTAssertFalse(harness.controller.statusText.hasSuffix("…"))
+    await harness.waitForMixdown()
   }
 
   func testPausedRestoreRejectsDeviceChangeDuringSuspendedSystemStartup() async throws {
@@ -430,11 +426,8 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(resumedSystem.stopCount, 0)
     XCTAssertEqual(harness.controller.phase, .capturing)
     await harness.controller.stop()
-    let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-    while harness.controller.statusText.hasSuffix("…"), ContinuousClock.now < deadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
     XCTAssertEqual(harness.controller.phase, .saved)
+    await harness.waitForMixdown()
     XCTAssertEqual(try Data(contentsOf: originalURL), originalAudio)
     let reopened = try NativeRecordingPreparation.open(managedRoot: harness.root.path)
     _ = try reopened.recoverPlayableSessions()
@@ -499,12 +492,8 @@ final class RecorderPauseResumeTests: XCTestCase {
       "The microphone stopped. System audio is still recording.")
     harness.clock.advance(seconds: 1)
     await harness.controller.stop()
-    let mixDeadline = ContinuousClock.now.advanced(by: .seconds(4))
-    while harness.controller.statusText.hasSuffix("…"), ContinuousClock.now < mixDeadline {
-      try await Task.sleep(for: .milliseconds(10))
-    }
     XCTAssertEqual(harness.controller.phase, .saved)
-    XCTAssertFalse(harness.controller.statusText.hasSuffix("…"))
+    await harness.waitForMixdown()
     XCTAssertEqual(try Data(contentsOf: microphoneURL), sealedMicrophone)
 
     let reopened = try NativeRecordingPreparation.open(managedRoot: harness.root.path)
@@ -1838,9 +1827,7 @@ final class RecorderPauseResumeTests: XCTestCase {
       systemPaths.append(system.writer.authorization.absolutePath)
       await harness.controller.stop()
       XCTAssertEqual(harness.controller.phase, .saved, harness.controller.errorMessage ?? "")
-      for _ in 0..<500 where harness.controller.statusText.hasSuffix("…") {
-        try await Task.sleep(nanoseconds: 10_000_000)
-      }
+      await harness.waitForMixdown(timeout: .seconds(5))
       XCTAssertTrue(harness.controller.canStart)
     }
     return SavedLibrary(
@@ -2172,9 +2159,7 @@ final class RecorderPauseResumeTests: XCTestCase {
       XCTAssertEqual(harness.controller.phase, .saved, "\(step)")
       // The degrade left an informational note; the recording still saved and
       // the stereo mix settles to a terminal saved status.
-      for _ in 0..<500 where harness.controller.statusText.hasSuffix("…") {
-        try await Task.sleep(nanoseconds: 10_000_000)
-      }
+      await harness.waitForMixdown(timeout: .seconds(5))
       XCTAssertTrue(
         [
           RecorderSavedNote.mixed,
@@ -2558,12 +2543,8 @@ final class RecorderPauseResumeTests: XCTestCase {
   private func finishRestoredRecording(_ harness: PauseHarness) async {
     harness.clock.advance(seconds: 1)
     await harness.controller.stop()
-    let deadline = ContinuousClock.now.advanced(by: .seconds(4))
-    while harness.controller.statusText.hasSuffix("…"), ContinuousClock.now < deadline {
-      try? await Task.sleep(for: .milliseconds(10))
-    }
     XCTAssertEqual(harness.controller.phase, .saved)
-    XCTAssertFalse(harness.controller.statusText.hasSuffix("…"))
+    await harness.waitForMixdown()
   }
 
   /// The replacement microphone's media open fails before its adapter starts.

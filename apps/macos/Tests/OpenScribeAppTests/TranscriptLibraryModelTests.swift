@@ -23,19 +23,13 @@ final class TranscriptLibraryModelTests: XCTestCase {
     host.frame = window.contentLayoutRect
     window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
-    func interpretationField(in root: NSView) -> NSTextField? {
-      if let field = root as? NSTextField, field.accessibilityLabel() == "Interpretation" {
-        return field
-      }
-      for subview in root.subviews {
-        if let found = interpretationField(in: subview) { return found }
-      }
-      return nil
-    }
     var shown: NSTextField?
     let deadline = Date().addingTimeInterval(3)
     while Date() < deadline {
-      if let field = interpretationField(in: host), field.stringValue == "Intelligence off" {
+      if let field = host.firstHostedView(
+        of: NSTextField.self, where: { $0.accessibilityLabel() == "Interpretation" }),
+        field.stringValue == "Intelligence off"
+      {
         shown = field
         break
       }
@@ -283,7 +277,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("source.caf")
-    try Self.recoverableCaf(frames: 4_800).write(to: source)
+    try recoverableCaf(frames: 4_800).write(to: source)
     let libraryRoot = root.appendingPathComponent("Library", isDirectory: true)
     let preparation = try NativeRecordingPreparation.open(managedRoot: libraryRoot.path)
     let imported = try preparation.importRecoverableCaf(
@@ -334,30 +328,6 @@ final class TranscriptLibraryModelTests: XCTestCase {
     XCTAssertEqual(reviewed.tracks[0].labelOrigin, .human)
     XCTAssertEqual(try library.inspectProvenance(sessionId: imported.sessionId), [])
     XCTAssertEqual(try Self.mediaDigests(under: libraryRoot), before)
-  }
-
-  private static func append(_ value: some FixedWidthInteger, to data: inout Data) {
-    withUnsafeBytes(of: value) { data.append(contentsOf: $0) }
-  }
-
-  private static func recoverableCaf(frames: Int) -> Data {
-    var data = Data()
-    data.append(contentsOf: [0x63, 0x61, 0x66, 0x66, 0x00, 0x01, 0x00, 0x00])
-    data.append(contentsOf: Array("desc".utf8))
-    append(Int64(32).bigEndian, to: &data)
-    append(Double(48_000).bitPattern.bigEndian, to: &data)
-    data.append(contentsOf: Array("lpcm".utf8))
-    for value in [UInt32(2), 2, 1, 1, 16] {
-      append(value.bigEndian, to: &data)
-    }
-    data.append(contentsOf: Array("data".utf8))
-    append(Int64(-1).bigEndian, to: &data)
-    append(UInt32(0).bigEndian, to: &data)
-    for frame in 0..<frames {
-      let sample = Int16(((frame % 997) - 498) * 31)
-      append(sample.littleEndian, to: &data)
-    }
-    return data
   }
 
   private static func mediaDigests(under root: URL) throws -> [String: String] {
@@ -637,44 +607,6 @@ final class TranscriptLibraryModelTests: XCTestCase {
     await model.search("anything")
     XCTAssertTrue(model.searchResults.isEmpty)
     withExtendedLifetime(capture) {}
-  }
-
-  /// `systemTrash` is the mover production deletion uses. The returned Trash
-  /// URL is the only item this test removes.
-  func testSystemTrashMovesADirectoryAndDeletesTheReturnedTrashURL() throws {
-    let source = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "open-scribe-system-trash-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-    let payload = Data("open-scribe system trash proof".utf8)
-    try payload.write(to: source.appendingPathComponent("clip.caf"))
-    var trashed: URL?
-    defer {
-      if let trashed, Self.isMovedTrashDirectory(trashed) {
-        try? FileManager.default.removeItem(at: trashed)
-      }
-      try? FileManager.default.removeItem(at: source)
-    }
-
-    let resulting = try TranscriptLibraryModel.systemTrash(source)
-    trashed = resulting
-    XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
-    let destination = try XCTUnwrap(resulting)
-    XCTAssertTrue(Self.isMovedTrashDirectory(destination))
-    XCTAssertNotEqual(destination.standardizedFileURL, source.standardizedFileURL)
-    XCTAssertEqual(try Data(contentsOf: destination.appendingPathComponent("clip.caf")), payload)
-
-    try FileManager.default.removeItem(at: destination)
-    trashed = nil
-    XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
-  }
-
-  /// True only for the directory `trashItem` moved, never the Trash folder itself.
-  private static func isMovedTrashDirectory(_ url: URL) -> Bool {
-    let name = url.lastPathComponent
-    guard name != ".Trash", name != "Trash", name.hasPrefix("open-scribe-system-trash-") else {
-      return false
-    }
-    return FileManager.default.fileExists(atPath: url.appendingPathComponent("clip.caf").path)
   }
 
   func testDeletionStatesItsScopeAndOnlyCompletesAfterTrash() async throws {
@@ -1169,7 +1101,9 @@ final class TranscriptLibraryModelTests: XCTestCase {
     await model.load(sessionId: "old")
     let destination = FileManager.default.temporaryDirectory.appendingPathComponent(
       UUID().uuidString)
-    let exporting = Task { await model.export(format: .plainText, to: destination) }
+    let exporting = Task {
+      await model.export(format: .plainText, to: destination, conversationTitle: "Original conversation")
+    }
     let entered = await Task.detached {
       checkpoint.enteredBeforeTimeout()
     }.value
@@ -1182,6 +1116,8 @@ final class TranscriptLibraryModelTests: XCTestCase {
     XCTAssertTrue(exported)
     XCTAssertEqual(library.lastExportedSessionId, "old")
     XCTAssertNil(model.message, "an old export must not publish success onto the new document")
+    XCTAssertTrue(model.backgroundOutput?.message.hasPrefix("Original conversation: Exported ") == true)
+    XCTAssertEqual(model.backgroundOutput?.isFailure, false)
     XCTAssertFalse(model.isExporting)
     XCTAssertEqual(library.mainThreadOperations, 0)
   }

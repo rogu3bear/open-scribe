@@ -210,7 +210,6 @@ struct CompactLiveView: View {
 
   var statusSymbol: String { status.symbolName }
 
-  /// The same notice the live surface shows while Rust reports storage warning.
   var storagePressureNotice: String? { liveRecording.storagePressureNotice }
 
   var accessibilityStatus: String {

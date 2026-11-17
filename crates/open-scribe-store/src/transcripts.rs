@@ -9,9 +9,8 @@
 //! replacement create new runs, and a session track's selected revision
 //! changes only when a final replacement has completed. Draft rows are not
 //! selected and are not indexed.
-//! Rows cascade from their session so a future deletion removes all derived
-//! text with it; the search projection in `transcript_review` has no foreign
-//! keys and is cleared explicitly.
+//! Session deletion retains a tombstone and explicitly purges derived data,
+//! including the search projection, which has no foreign keys.
 
 use super::transcript_review::reindex_session_search;
 use super::{
@@ -296,8 +295,7 @@ impl TranscriptionRunIdentity {
         )
     }
 
-    /// Deterministic chunk ID from session, track input, model, engine,
-    /// options, and session range. Reconciliation does not affect chunks.
+    /// Changing the reconciliation version preserves chunk identity.
     pub fn chunk_identity(&self, span_index: u32, start: i64, end: i64) -> String {
         digest_fields(
             b"open-scribe.transcript-chunk/v1",
@@ -1140,7 +1138,7 @@ impl SessionStore {
         Ok(())
     }
 
-    /// Chunks for one run, ordered by sequence. Used by launch finalize and tests.
+    /// Returns chunks in sequence order.
     pub fn transcript_chunks_for_run(
         &self,
         run_id: &str,
@@ -1420,9 +1418,7 @@ impl SessionStore {
         Ok(revisions)
     }
 
-    /// Provenance of the readable transcript. The order matches the reader.
-    /// Each row is the engine, model revision, input digest, run state, and
-    /// evidence ranges already stored for that revision.
+    /// Provenance follows the same segment order as the reader.
     pub fn transcript_provenance(
         &self,
         session: &SessionId,
@@ -1802,5 +1798,8 @@ fn digest_fields(domain: &[u8], fields: &[&str]) -> String {
 }
 
 #[cfg(test)]
+#[path = "transcripts_test_support.rs"]
+pub(crate) mod test_support;
+#[cfg(test)]
 #[path = "transcripts_tests.rs"]
-pub(crate) mod tests;
+mod tests;

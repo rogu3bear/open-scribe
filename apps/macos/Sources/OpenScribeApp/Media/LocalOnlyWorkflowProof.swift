@@ -111,7 +111,6 @@ enum LocalOnlyWorkflowProof {
       report["screen_capture_performed"] = true
     }
 
-    // Recover and render playback, then build and verify the mix.
     let verified = try TimelineRuntimeProof.verify(root: library, sessionId: session)
     report["recovered_segments"] = verified["segments"]
     report["rendered_frames"] = verified["rendered_frames"]
@@ -132,7 +131,6 @@ enum LocalOnlyWorkflowProof {
     else { throw ProofError.step("model install") }
     guard await speech.transcribe(sessionId: spoken) else { throw ProofError.step("transcribe") }
 
-    // Review: correct, search, and export.
     let trash = root.appendingPathComponent("Trash", isDirectory: true)
     try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
     let review = TranscriptLibraryModel(
@@ -188,7 +186,6 @@ enum LocalOnlyWorkflowProof {
     report["saved_context_events"] = review.contextEvents.count
     report["declared_participants"] = review.contextDetail?.declaration.participants.count ?? 0
 
-    // Delete the spoken conversation through both phases.
     await review.requestDeletion(sessionId: spoken)
     guard review.pendingDeletion != nil, await review.confirmDeletion() else {
       throw ProofError.step("deletion")

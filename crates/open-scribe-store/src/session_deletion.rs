@@ -191,8 +191,7 @@ impl SessionStore {
         Ok(inventory)
     }
 
-    /// Clears an intent after Trash failed or the user cancelled. Nothing
-    /// else changes.
+    /// Call after Trash fails or the user cancels.
     pub fn abandon_session_deletion(&mut self, session: &SessionId) -> Result<(), StoreError> {
         let _writer = self.write_guard()?;
         self.connection.execute(
@@ -329,7 +328,6 @@ impl SessionStore {
     }
 }
 
-/// Files directly inside the session's `exports/` directory.
 fn export_inventory(directory: &std::path::Path) -> Result<(u32, u64), StoreError> {
     let entries = match fs::read_dir(directory.join(EXPORTS_DIRECTORY)) {
         Ok(entries) => entries,

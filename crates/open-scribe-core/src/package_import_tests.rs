@@ -67,20 +67,11 @@ fn portable_v1_refuses_a_verified_package_whose_passage_names_would_be_lost() {
     let mut transcript = read(&package, "transcript.json");
     transcript["segments"][0]["speaker"]["label"] = "Dana".into();
     transcript["segments"][0]["speaker"]["origin"] = "human".into();
-    let bytes = serde_json::to_vec(&transcript).unwrap();
-    fs::write(package.join("transcript.json"), &bytes).unwrap();
-    let mut manifest = read(&package, "manifest.json");
-    for file in manifest["files"].as_array_mut().unwrap() {
-        if file["path"] == "transcript.json" {
-            file["byte_length"] = bytes.len().into();
-            file["sha256"] = format!("{:x}", Sha256::digest(&bytes)).into();
-        }
-    }
-    fs::write(
-        package.join("manifest.json"),
-        serde_json::to_vec(&manifest).unwrap(),
-    )
-    .unwrap();
+    reseal(
+        &package,
+        "transcript.json",
+        &serde_json::to_vec(&transcript).unwrap(),
+    );
     let mut other = SessionStore::open(parent.join("Other Mac")).unwrap();
     assert!(matches!(
         import_portable_package(&mut other, &package),
@@ -359,26 +350,16 @@ fn a_package_whose_documents_disagree_with_its_media_is_refused() {
 
     // A consistent package whose transcript cites other media is refused
     // by the store before any file is copied.
-    let manifest_path = package.join("manifest.json");
-    let mut manifest: Value = serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
     edited = serde_json::from_slice(&original).unwrap();
     for track in edited["tracks"].as_array_mut().unwrap() {
         track["input_digest"] = "f".repeat(64).into();
         track["revision"]["input_digest"] = "f".repeat(64).into();
     }
-    let bytes = serde_json::to_vec(&edited).unwrap();
-    fs::write(&transcript, &bytes).unwrap();
-    for file in manifest["files"].as_array_mut().unwrap() {
-        if file["path"] == "transcript.json" {
-            file["byte_length"] = bytes.len().into();
-            file["sha256"] = Sha256::digest(&bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-                .into();
-        }
-    }
-    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    reseal(
+        &package,
+        "transcript.json",
+        &serde_json::to_vec(&edited).unwrap(),
+    );
     assert!(matches!(
         import_portable_package(&mut other, &package),
         Err(SessionExportError::Store(StoreError::InvalidRequest(

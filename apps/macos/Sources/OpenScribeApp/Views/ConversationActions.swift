@@ -82,7 +82,10 @@ struct ConversationActions {
     let format = ConversationExportPanel.format(for: destination)
     let transcripts = transcripts
     let sessionId = session.sessionId
-    Task { await transcripts.export(format: format, to: destination, from: sessionId) }
+    let title = ConversationIdentityPresentation.title(for: session)
+    Task {
+      await transcripts.export(format: format, to: destination, from: sessionId, conversationTitle: title)
+    }
   }
 
   // MARK: Rename

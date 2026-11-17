@@ -77,7 +77,7 @@ pub(super) const RECOVERED_SESSION_EVIDENCE_SQL: &str = "(EXISTS (
           AND recovery_runs.disposition IN ('playable_media_recovered', 'timeline_recovered')
     ))";
 
-/// Descriptor identity and change timestamps for one launch.
+/// Descriptor identity and change timestamps used to reuse a verified digest.
 type MediaIdentity = sealed_media_identity::MediaIdentity;
 
 /// One reviewable recovered segment's session and its own validation result.
@@ -369,8 +369,6 @@ impl SessionStore {
         Ok(listed)
     }
 
-    /// Plans every candidate before mutating one, then durably promotes only
-    /// independently valid, closed-by-process-exit CAF media to reviewable playback.
     pub fn recover_playable_sessions(
         &mut self,
     ) -> Result<Vec<RecoveredPlayableSession>, StoreError> {
@@ -392,6 +390,8 @@ impl SessionStore {
         self.reconcile_interruption(session_id, records, source_failure)
     }
 
+    /// Plans every candidate before mutating one, then durably promotes only
+    /// independently valid, closed-by-process-exit CAF media to reviewable playback.
     fn recover_capturing_media(
         &mut self,
         blocked: &BTreeSet<String>,

@@ -425,20 +425,6 @@ final class DiagnosticsReportTests: XCTestCase {
     return nil
   }
 
-  @MainActor
-  private func waitUntil(
-    timeoutNanoseconds: UInt64 = 3_000_000_000,
-    _ predicate: () -> Bool
-  ) async -> Bool {
-    let started = DispatchTime.now().uptimeNanoseconds
-    while !predicate() {
-      if DispatchTime.now().uptimeNanoseconds - started >= timeoutNanoseconds {
-        return false
-      }
-      try? await Task.sleep(nanoseconds: 10_000_000)
-    }
-    return true
-  }
 }
 
 private final class DestinationCallCount: @unchecked Sendable {

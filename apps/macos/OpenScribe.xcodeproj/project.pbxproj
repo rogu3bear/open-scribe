@@ -46,6 +46,9 @@
 		832AC84B30966D04808EB3DE /* RecorderNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 226DFAE9174677C2DF60B458 /* RecorderNotice.swift */; };
 		8D060A3BFAA0E8AB746E71AB /* CaptureSourceCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46D2E6DF664EC5FE39585404 /* CaptureSourceCore.swift */; };
 		A02710000000000000000002 /* RecorderCaptureTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02710000000000000000012 /* RecorderCaptureTestSupport.swift */; };
+		A0241B123000000000000001 /* HostedViewTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0242B123000000000000001 /* HostedViewTestSupport.swift */; };
+		A0241B123000000000000002 /* RecoverableCAFFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0242B123000000000000002 /* RecoverableCAFFixture.swift */; };
+		A0241B123000000000000003 /* LosslessAudioFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0242B123000000000000003 /* LosslessAudioFixture.swift */; };
 		951502DC539EED4DC28C01E1 /* DesignSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87B6D18C3A50CD7A2061D24E /* DesignSnapshotTests.swift */; };
 		A02710000000000000000003 /* RecorderMicrophoneRestoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02710000000000000000013 /* RecorderMicrophoneRestoreTests.swift */; };
 		CA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift */; };
@@ -189,6 +192,9 @@
 		226DFAE9174677C2DF60B458 /* RecorderNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderNotice.swift; sourceTree = "<group>"; };
 		46D2E6DF664EC5FE39585404 /* CaptureSourceCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSourceCore.swift; sourceTree = "<group>"; };
 		A02710000000000000000012 /* RecorderCaptureTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderCaptureTestSupport.swift; sourceTree = "<group>"; };
+		A0242B123000000000000001 /* HostedViewTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostedViewTestSupport.swift; sourceTree = "<group>"; };
+		A0242B123000000000000002 /* RecoverableCAFFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverableCAFFixture.swift; sourceTree = "<group>"; };
+		A0242B123000000000000003 /* LosslessAudioFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LosslessAudioFixture.swift; sourceTree = "<group>"; };
 		87B6D18C3A50CD7A2061D24E /* DesignSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSnapshotTests.swift; sourceTree = "<group>"; };
 		A02710000000000000000013 /* RecorderMicrophoneRestoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderMicrophoneRestoreTests.swift; sourceTree = "<group>"; };
 		DA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemAudioCaptureAdapterTests.swift; sourceTree = "<group>"; };
@@ -436,6 +442,9 @@
 				5E7C1A2B3D4F5061C0020002 /* ContextTests.swift */,
 				AA0000050000000000000013 /* RecorderPauseResumeTests.swift */,
 				A02710000000000000000012 /* RecorderCaptureTestSupport.swift */,
+				A0242B123000000000000001 /* HostedViewTestSupport.swift */,
+				A0242B123000000000000002 /* RecoverableCAFFixture.swift */,
+				A0242B123000000000000003 /* LosslessAudioFixture.swift */,
 				87B6D18C3A50CD7A2061D24E /* DesignSnapshotTests.swift */,
 				A02710000000000000000013 /* RecorderMicrophoneRestoreTests.swift */,
 				A22A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift */,
@@ -632,6 +641,9 @@
 				A14183000000000000000010 /* LaunchConfigurationTests.swift in Sources */,
 				AA0000050000000000000003 /* RecorderPauseResumeTests.swift in Sources */,
 				A02710000000000000000002 /* RecorderCaptureTestSupport.swift in Sources */,
+				A0241B123000000000000001 /* HostedViewTestSupport.swift in Sources */,
+				A0241B123000000000000002 /* RecoverableCAFFixture.swift in Sources */,
+				A0241B123000000000000003 /* LosslessAudioFixture.swift in Sources */,
 				951502DC539EED4DC28C01E1 /* DesignSnapshotTests.swift in Sources */,
 				A02710000000000000000003 /* RecorderMicrophoneRestoreTests.swift in Sources */,
 				A21A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift in Sources */,

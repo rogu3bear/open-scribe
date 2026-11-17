@@ -4,6 +4,8 @@ set -euo pipefail
 script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 cd "$repo_root"
+# shellcheck source=script/swift_build_support.sh
+source "$script_dir/swift_build_support.sh"
 if [[ "$#" != 1 || "$1" != /* ]]; then
 	printf 'usage: bash script/check_imported_audio_round_trip.sh /absolute/new-output-directory\n' >&2
 	exit 64
@@ -15,9 +17,9 @@ source_fingerprint() {
 	ruby -rdigest -e '
 		paths = Dir["crates/**/*.{rs,toml}"] + Dir["apps/macos/Sources/**/*.{swift,h,modulemap}"]
 		paths += ["Cargo.toml", "Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml",
-		          "apps/macos/Tests/Offscreen/ImportedAudioRoundTrip.swift", ARGV.fetch(0)]
+		          "apps/macos/Tests/Offscreen/ImportedAudioRoundTrip.swift", ARGV.fetch(0), ARGV.fetch(1)]
 		paths.sort.uniq.each { |p| puts "#{Digest::SHA256.file(p).hexdigest}  #{p}" }
-	' "$script_dir/check_imported_audio_round_trip.sh"
+	' "$script_dir/check_imported_audio_round_trip.sh" "$script_dir/swift_build_support.sh"
 }
 source_fingerprint >"$output_dir/source-before.sha256"
 
@@ -30,13 +32,7 @@ export CARGO_TARGET_DIR="$output_dir/rust"
 rust_library="$(bash "$script_dir/build_rust_macos.sh" "$CARGO_TARGET_DIR")"
 cargo build --locked --offline --target aarch64-apple-darwin \
 	-p open-scribe-store --example validate_imported_companion
-CARGO_TARGET_DIR="$CARGO_TARGET_DIR" cargo run --locked --offline -p open-scribe-uniffi \
-	--features bindgen --bin uniffi-bindgen -- generate \
-	--library "$rust_library" --language swift --out-dir "$output_dir/bindings"
-xcrun swift-format format --in-place "$output_dir/bindings/OpenScribeCore.swift"
-xcrun clang-format -i "$output_dir/bindings/OpenScribeFFI.h"
-cmp "$output_dir/bindings/OpenScribeCore.swift" apps/macos/Sources/OpenScribeApp/Generated/OpenScribeCore.swift
-cmp "$output_dir/bindings/OpenScribeFFI.h" apps/macos/Sources/OpenScribeFFI/include/OpenScribeFFI.h
+check_swift_bindings "$CARGO_TARGET_DIR" "$rust_library" "$output_dir/bindings" --offline
 
 sources=(
 	apps/macos/Sources/OpenScribeApp/Generated/OpenScribeCore.swift
@@ -49,15 +45,12 @@ sources=(
 )
 fingerprint() {
 	ruby -rdigest -e 'ARGV.each { |p| puts "#{Digest::SHA256.file(p).hexdigest}  #{p}" }' \
-		"${sources[@]}" "$script_dir/check_imported_audio_round_trip.sh" \
+		"${sources[@]}" "$script_dir/swift_build_support.sh" "$script_dir/check_imported_audio_round_trip.sh" \
 		crates/open-scribe-store/examples/validate_imported_companion.rs \
 		"$rust_library" apps/macos/Sources/OpenScribeFFI/include/OpenScribeFFI.h
 }
 fingerprint >"$output_dir/inputs-before.sha256"
-xcrun swiftc -warnings-as-errors -swift-version 6 -target arm64-apple-macosx13.0 -parse-as-library \
-	-I apps/macos/Sources/OpenScribeFFI -L "$(dirname "$rust_library")" \
-	-lc++ -framework Accelerate -framework Metal -framework MetalKit -framework Foundation \
-	"${sources[@]}" -o "$output_dir/imported-audio-round-trip"
+compile_import_fixture "$rust_library" "$output_dir/imported-audio-round-trip" "${sources[@]}"
 "$output_dir/imported-audio-round-trip" "$output_dir/fixtures" \
 	"$CARGO_TARGET_DIR/aarch64-apple-darwin/debug/examples/validate_imported_companion"
 mkdir -m 700 "$output_dir/existing-directory"

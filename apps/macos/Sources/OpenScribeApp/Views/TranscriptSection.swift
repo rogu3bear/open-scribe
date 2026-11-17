@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// The transcript's record in Details: availability, model provenance,
 /// speaker assignment, local transcription and reprocessing, audio-source
-/// labels, and the less common exports. The text itself is the document.
+/// labels. The text itself is the document.
 struct TranscriptSection: View {
   let session: RuntimeSessionPresentation
   @ObservedObject var transcripts: TranscriptLibraryModel
@@ -39,12 +39,10 @@ struct TranscriptSection: View {
           heading
           Spacer()
           transcriptionMenu
-          exportMenu
         }
         VStack(alignment: .leading, spacing: ScribeSpacing.related) {
           heading
           transcriptionMenu
-          exportMenu
         }
       }
       if transcripts.isLoading {
@@ -53,14 +51,6 @@ struct TranscriptSection: View {
         Text(session.transcriptionUnavailableReason ?? availabilityText)
           .font(.callout)
           .foregroundStyle(.secondary)
-        if session.transcriptionUnavailableReason == nil,
-          let diarization = transcripts.speakerDiarizationText
-        {
-          Text(diarization)
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-        }
       }
       ProvenanceReadout(
         label: "Model provenance",
@@ -153,14 +143,8 @@ struct TranscriptSection: View {
     }
   }
 
-  /// Opens the speech-model sheet. Shown when the catalog has no installed model.
   static let installSpeechModelTitle = TranscriptStatusPresentation.setUpTitle
 
-  /// Opening a playable conversation with no installed model. Playback and
-  /// conversation management stay available; this line is the transcript status.
-  static let speechModelUnavailableStatus = TranscriptStatusPresentation.modelUnavailable
-
-  /// The catalog has been read and none of its models are installed.
   static func showsInstallSpeechModel(
     session: RuntimeSessionPresentation, speech: SpeechTranscriptionModel
   ) -> Bool {
@@ -266,43 +250,57 @@ struct TranscriptSection: View {
     }
   }
 
-  private var exportMenu: some View {
-    HStack(spacing: ScribeSpacing.related) {
-      if transcripts.isExporting {
-        ProgressView().controlSize(.small)
-        Text("Exporting…").font(.caption).foregroundStyle(.secondary)
-      }
-      Menu("Other Exports") {
-        Section("Transcript") {
-          Group {
-            Button("Plain Text…") { export(.plainText, type: .plainText) }
-            Button("WebVTT Subtitles…") {
-              export(.webVtt, type: UTType(filenameExtension: "vtt") ?? .plainText)
-            }
-            Button("SubRip Subtitles…") {
-              export(.subRip, type: UTType(filenameExtension: "srt") ?? .plainText)
-            }
-            Button("Transcript JSON…") { export(.transcriptJson, type: .json) }
+  static func fileName(_ title: String, type: UTType) -> String {
+    let safe = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(
+      separator: "-"
+    )
+    .trimmingCharacters(in: .whitespacesAndNewlines)
+    let stem = safe.isEmpty || safe.hasPrefix(".") ? "Transcript" : safe
+    return type.preferredFilenameExtension.map { "\(stem).\($0)" } ?? stem
+  }
+
+  /// Rust's transcript stamp, the one Copy prints.
+  nonisolated static func timestamp(_ nanoseconds: Int64) -> String {
+    transcriptClock(nanoseconds: nanoseconds)
+  }
+}
+
+struct ConversationExportOptions: View {
+  let session: RuntimeSessionPresentation
+  @ObservedObject var transcripts: TranscriptLibraryModel
+
+  private var loaded: LoadedConversation? { transcripts.loaded(session.sessionId) }
+  private var title: String { ConversationIdentityPresentation.title(for: session) }
+
+  var body: some View {
+    Menu("Export Options") {
+      Section("Transcript") {
+        Group {
+          Button("Plain Text…") { export(.plainText, type: .plainText) }
+          Button("WebVTT Subtitles…") {
+            export(.webVtt, type: UTType(filenameExtension: "vtt") ?? .plainText)
           }
-          .disabled(session.transcriptionUnavailableReason != nil || loaded?.segments.isEmpty != false)
-        }
-        Section("Audio") { audioExports }
-        Section("Conversation") {
-          Button("Session Manifest (JSON)…") {
-            exportConversation(.sessionManifest, type: .json, suffix: " manifest")
+          Button("SubRip Subtitles…") {
+            export(.subRip, type: UTType(filenameExtension: "srt") ?? .plainText)
           }
-          .disabled(session.transcriptionUnavailableReason != nil)
-          Button("Portable Package…") { exportPackage() }
-            .disabled(
-              session.transcriptionUnavailableReason != nil || packageUnavailableReason != nil
-            )
-            .help(packageUnavailableReason ?? "Export a portable conversation package")
+          Button("Transcript JSON…") { export(.transcriptJson, type: .json) }
         }
+        .disabled(session.transcriptionUnavailableReason != nil || loaded?.segments.isEmpty != false)
       }
-      .fixedSize()
-      .disabled(transcripts.isExporting || !transcripts.hasLoaded(session.sessionId))
-      .help("Export the transcript, audio, or a portable package of this conversation")
+      Section("Audio") { audioExports }
+      Section("Conversation") {
+        Button("Session Manifest (JSON)…") {
+          exportConversation(.sessionManifest, type: .json, suffix: " manifest")
+        }
+        .disabled(session.transcriptionUnavailableReason != nil)
+        Button("Portable Package…") { exportPackage() }
+          .disabled(session.transcriptionUnavailableReason != nil || packageUnavailableReason != nil)
+        if let packageUnavailableReason { Text(packageUnavailableReason) }
+      }
     }
+    .fixedSize()
+    .disabled(transcripts.isExporting || !transcripts.hasLoaded(session.sessionId))
+    .help("Export the transcript, audio, or a portable package of this conversation")
   }
 
   /// Only exports the session can honestly produce are offered.
@@ -334,9 +332,9 @@ struct TranscriptSection: View {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [type]
     panel.canCreateDirectories = true
-    panel.nameFieldStringValue = Self.fileName(ConversationIdentityPresentation.title(for: session), type: type)
+    panel.nameFieldStringValue = TranscriptSection.fileName(title, type: type)
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    Task { await transcripts.export(format: format, to: url, from: session.sessionId) }
+    Task { await transcripts.export(format: format, to: url, from: session.sessionId, conversationTitle: title) }
   }
 
   private func exportConversation(
@@ -345,9 +343,9 @@ struct TranscriptSection: View {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [type]
     panel.canCreateDirectories = true
-    panel.nameFieldStringValue = Self.fileName(ConversationIdentityPresentation.title(for: session) + suffix, type: type)
+    panel.nameFieldStringValue = TranscriptSection.fileName(title + suffix, type: type)
     guard panel.runModal() == .OK, let url = panel.url else { return }
-    Task { await transcripts.export(kind, to: url, from: session.sessionId) }
+    Task { await transcripts.export(kind, to: url, from: session.sessionId, conversationTitle: title) }
   }
 
   private var hasTurnSpeakerNames: Bool {
@@ -376,27 +374,14 @@ struct TranscriptSection: View {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [packageType]
     panel.canCreateDirectories = true
-    panel.nameFieldStringValue = Self.fileName(ConversationIdentityPresentation.title(for: session), type: packageType)
+    panel.nameFieldStringValue = TranscriptSection.fileName(title, type: packageType)
     panel.message =
       "This format carries supported PCM audio, a compressed M4A import, selected transcripts, speaker labels, and markers. Context evidence is omitted; failed transcript status restores as pending. Passage-level names are not included."
     guard panel.runModal() == .OK, var url = panel.url else { return }
     if url.pathExtension != "openscribe" { url.appendPathExtension("openscribe") }
-    Task { await transcripts.export(.portablePackage, to: url, from: session.sessionId) }
+    Task { await transcripts.export(.portablePackage, to: url, from: session.sessionId, conversationTitle: title) }
   }
 
-  static func fileName(_ title: String, type: UTType) -> String {
-    let safe = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(
-      separator: "-"
-    )
-    .trimmingCharacters(in: .whitespacesAndNewlines)
-    let stem = safe.isEmpty || safe.hasPrefix(".") ? "Transcript" : safe
-    return type.preferredFilenameExtension.map { "\(stem).\($0)" } ?? stem
-  }
-
-  /// Rust's transcript stamp, the one Copy prints.
-  nonisolated static func timestamp(_ nanoseconds: Int64) -> String {
-    transcriptClock(nanoseconds: nanoseconds)
-  }
 }
 
 /// Interpretation while local intelligence is disabled. The field is created

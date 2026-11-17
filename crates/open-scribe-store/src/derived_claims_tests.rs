@@ -1,5 +1,5 @@
 use super::*;
-use crate::transcripts::tests::{complete_all, identity, imported_fixture, plan};
+use crate::transcripts::test_support::{imported_fixture, transcribed_fixture};
 use open_scribe_evidence::{
     AdjudicationAction, ClaimKind, ClaimProducer, ClaimStatus, DERIVED_CLAIM_SCHEMA, DerivedClaim,
 };
@@ -33,12 +33,7 @@ fn body(store: &SessionStore, revision_id: &str) -> String {
 
 #[test]
 fn human_adjudication_stays_effective_and_navigates_to_the_transcript() {
-    let mut fixture = imported_fixture(144_000);
-    let run = fixture
-        .store
-        .begin_transcription_run(&identity(&fixture, "options-a"), &plan())
-        .unwrap();
-    let revision = complete_all(&mut fixture, &run, ["alpha", "bravo"]);
+    let (mut fixture, revision) = transcribed_fixture("options-a", ["alpha", "bravo"]);
     let session = fixture.session.clone();
     let cited = fixture
         .store
@@ -145,12 +140,7 @@ fn an_unsupported_claim_is_not_canonical_navigation() {
 
 #[test]
 fn adjudicate_derived_claim_locks_human_text_without_advancing_meeting_memory() {
-    let mut fixture = imported_fixture(144_000);
-    let run = fixture
-        .store
-        .begin_transcription_run(&identity(&fixture, "options-a"), &plan())
-        .unwrap();
-    let revision = complete_all(&mut fixture, &run, ["alpha", "bravo"]);
+    let (mut fixture, revision) = transcribed_fixture("options-a", ["alpha", "bravo"]);
     let session = fixture.session.clone();
     let cited = fixture
         .store

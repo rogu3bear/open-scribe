@@ -10,7 +10,6 @@ final class LiveCaptionModel: ObservableObject {
   enum Status: Equatable {
     /// Not checked yet, or no recording has asked.
     case idle
-    /// Listening with this recognizer language.
     case listening(language: String)
     /// Turned off in Settings.
     case off
@@ -219,7 +218,6 @@ final class LiveCaptionModel: ObservableObject {
     Task { for cancel in cancellers { await cancel() } }
   }
 
-  /// Forgets the transcript of a finished recording.
   func clear() {
     sessionId = nil
     lines = []

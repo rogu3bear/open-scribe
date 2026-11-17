@@ -201,36 +201,21 @@ final class ProviderAuthorizationTests: XCTestCase {
   }
 
   private func view(identified identifier: String, in root: NSView) -> NSView? {
-    if root.accessibilityIdentifier() == identifier { return root }
-    for subview in root.subviews {
-      if let found = view(identified: identifier, in: subview) { return found }
-    }
-    return nil
+    root.firstHostedView(of: NSView.self) { $0.accessibilityIdentifier() == identifier }
   }
 
   private func button(titled title: String, in root: NSView) -> NSButton? {
-    if let button = root as? NSButton, button.title == title { return button }
-    for subview in root.subviews {
-      if let found = button(titled: title, in: subview) { return found }
-    }
-    return nil
+    root.firstHostedView(of: NSButton.self) { $0.title == title }
   }
 
   private func field(labeled label: String, in root: NSView) -> NSTextField? {
-    if let field = root as? NSTextField, field.accessibilityLabel() == label { return field }
-    for subview in root.subviews {
-      if let found = field(labeled: label, in: subview) { return found }
-    }
-    return nil
+    root.firstHostedView(of: NSTextField.self) { $0.accessibilityLabel() == label }
   }
 
   private func textFields(in root: NSView) -> [NSTextField] {
-    var found: [NSTextField] = []
-    if let field = root as? NSTextField { found.append(field) }
-    for subview in root.subviews {
-      found.append(contentsOf: textFields(in: subview))
-    }
-    return found
+    var fields: [NSTextField] = []
+    root.visitHostedViews { if let field = $0 as? NSTextField { fields.append(field) } }
+    return fields
   }
 
   private func replaceText(_ field: NSTextField, with value: String) {
@@ -256,17 +241,4 @@ final class ProviderAuthorizationTests: XCTestCase {
     }
   }
 
-  private func waitUntil(
-    timeoutNanoseconds: UInt64 = 3_000_000_000,
-    _ predicate: () -> Bool
-  ) async -> Bool {
-    let started = DispatchTime.now().uptimeNanoseconds
-    while !predicate() {
-      if DispatchTime.now().uptimeNanoseconds - started >= timeoutNanoseconds {
-        return false
-      }
-      try? await Task.sleep(nanoseconds: 10_000_000)
-    }
-    return true
-  }
 }

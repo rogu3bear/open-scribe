@@ -507,6 +507,22 @@ private struct FfiConverterUInt32: FfiConverterPrimitive {
 #if swift(>=5.8)
   @_documentation(visibility: private)
 #endif
+private struct FfiConverterInt32: FfiConverterPrimitive {
+  typealias FfiType = Int32
+  typealias SwiftType = Int32
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Int32 {
+    return try lift(readInt(&buf))
+  }
+
+  public static func write(_ value: Int32, into buf: inout [UInt8]) {
+    writeInt(&buf, lower(value))
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
 private struct FfiConverterUInt64: FfiConverterPrimitive {
   typealias FfiType = UInt64
   typealias SwiftType = UInt64
@@ -624,6 +640,8 @@ private struct FfiConverterString: FfiConverter {
 
 public protocol NativeImportedPlaybackLeaseProtocol: AnyObject, Sendable {
 
+  func playbackDescriptor() -> NativePlaybackDescriptor
+
   func playbackPath() -> String
 
 }
@@ -677,6 +695,16 @@ open class NativeImportedPlaybackLease: NativeImportedPlaybackLeaseProtocol, @un
     }
 
     try! rustCall { uniffi_open_scribe_uniffi_fn_free_nativeimportedplaybacklease(handle, $0) }
+  }
+
+  open func playbackDescriptor() -> NativePlaybackDescriptor {
+    return try! FfiConverterTypeNativePlaybackDescriptor_lift(
+      try! rustCall {
+        uniffiCallStatus in
+        uniffi_open_scribe_uniffi_fn_method_nativeimportedplaybacklease_playback_descriptor(
+          self.uniffiCloneHandle(), uniffiCallStatus
+        )
+      })
   }
 
   open func playbackPath() -> String {
@@ -6298,6 +6326,84 @@ public func FfiConverterTypeNativePackageImportReceipt_lower(_ value: NativePack
   return FfiConverterTypeNativePackageImportReceipt.lower(value)
 }
 
+/// The file descriptor is borrowed. Keep the originating lease alive while reading it.
+public struct NativePlaybackDescriptor: Equatable, Hashable {
+  public let strategy: NativePlaybackStrategy
+  public let fileDescriptor: Int32
+  public let byteLength: UInt64
+  public let digestSha256: String
+  /**
+   * Maximum snapshot length, or the verification chunk length for chunked playback.
+   */
+  public let readLimitBytes: UInt64
+
+  // Default memberwise initializers are never public by default, so we
+  // declare one manually.
+  public init(
+    strategy: NativePlaybackStrategy, fileDescriptor: Int32, byteLength: UInt64,
+    digestSha256: String,
+    /**
+     * Maximum snapshot length, or the verification chunk length for chunked playback.
+     */
+    readLimitBytes: UInt64
+  ) {
+    self.strategy = strategy
+    self.fileDescriptor = fileDescriptor
+    self.byteLength = byteLength
+    self.digestSha256 = digestSha256
+    self.readLimitBytes = readLimitBytes
+  }
+
+}
+
+#if compiler(>=6)
+  extension NativePlaybackDescriptor: Sendable {}
+#endif
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativePlaybackDescriptor: FfiConverterRustBuffer {
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> NativePlaybackDescriptor
+  {
+    return
+      try NativePlaybackDescriptor(
+        strategy: FfiConverterTypeNativePlaybackStrategy.read(from: &buf),
+        fileDescriptor: FfiConverterInt32.read(from: &buf),
+        byteLength: FfiConverterUInt64.read(from: &buf),
+        digestSha256: FfiConverterString.read(from: &buf),
+        readLimitBytes: FfiConverterUInt64.read(from: &buf)
+      )
+  }
+
+  public static func write(_ value: NativePlaybackDescriptor, into buf: inout [UInt8]) {
+    FfiConverterTypeNativePlaybackStrategy.write(value.strategy, into: &buf)
+    FfiConverterInt32.write(value.fileDescriptor, into: &buf)
+    FfiConverterUInt64.write(value.byteLength, into: &buf)
+    FfiConverterString.write(value.digestSha256, into: &buf)
+    FfiConverterUInt64.write(value.readLimitBytes, into: &buf)
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativePlaybackDescriptor_lift(_ buf: RustBuffer) throws
+  -> NativePlaybackDescriptor
+{
+  return try FfiConverterTypeNativePlaybackDescriptor.lift(buf)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativePlaybackDescriptor_lower(_ value: NativePlaybackDescriptor)
+  -> RustBuffer
+{
+  return FfiConverterTypeNativePlaybackDescriptor.lower(value)
+}
+
 public struct NativePortableSummary: Equatable, Hashable {
   public let sourceSessionId: String
   public let title: String
@@ -11618,6 +11724,74 @@ public func FfiConverterTypeNativePlayableMediaAvailability_lower(
   return FfiConverterTypeNativePlayableMediaAvailability.lower(value)
 }
 
+public enum NativePlaybackStrategy: Equatable, Hashable {
+
+  case snapshotCaf
+  case chunkedCaf
+  case chunkedM4a
+
+}
+
+#if compiler(>=6)
+  extension NativePlaybackStrategy: Sendable {}
+#endif
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativePlaybackStrategy: FfiConverterRustBuffer {
+  typealias SwiftType = NativePlaybackStrategy
+
+  public static func read(from buf: inout (data: Data, offset: Data.Index)) throws
+    -> NativePlaybackStrategy
+  {
+    let variant: Int32 = try readInt(&buf)
+    switch variant {
+
+    case 1: return .snapshotCaf
+
+    case 2: return .chunkedCaf
+
+    case 3: return .chunkedM4a
+
+    default: throw UniffiInternalError.unexpectedEnumCase
+    }
+  }
+
+  public static func write(_ value: NativePlaybackStrategy, into buf: inout [UInt8]) {
+    switch value {
+
+    case .snapshotCaf:
+      writeInt(&buf, Int32(1))
+
+    case .chunkedCaf:
+      writeInt(&buf, Int32(2))
+
+    case .chunkedM4a:
+      writeInt(&buf, Int32(3))
+
+    }
+  }
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativePlaybackStrategy_lift(_ buf: RustBuffer) throws
+  -> NativePlaybackStrategy
+{
+  return try FfiConverterTypeNativePlaybackStrategy.lift(buf)
+}
+
+#if swift(>=5.8)
+  @_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativePlaybackStrategy_lower(_ value: NativePlaybackStrategy)
+  -> RustBuffer
+{
+  return FfiConverterTypeNativePlaybackStrategy.lower(value)
+}
+
 public
   enum NativeProviderError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError
 {
@@ -16205,6 +16379,11 @@ private let initializationResult: InitializationResult = {
     return InitializationResult.apiChecksumMismatch
   }
   if uniffi_open_scribe_uniffi_checksum_func_verify_portable_package() != 50136 {
+    return InitializationResult.apiChecksumMismatch
+  }
+  if uniffi_open_scribe_uniffi_checksum_method_nativeimportedplaybacklease_playback_descriptor()
+    != 49912
+  {
     return InitializationResult.apiChecksumMismatch
   }
   if uniffi_open_scribe_uniffi_checksum_method_nativeimportedplaybacklease_playback_path() != 168 {

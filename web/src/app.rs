@@ -135,11 +135,10 @@ pub fn HomePage() -> impl IntoView {
                     <li><strong>"Use the result."</strong>" Export reviewed text and source audio. Return to the saved conversation when you need it."</li>
                 </ol>
             </section>
-            <details id="development-status" class="development-status">
-                <summary>"Development status"</summary>
+            <div id="development-status" class="development-status">
                 <p>"The checked capability manifest records what has been qualified. Development fixtures are not available to users."</p>
                 <CapabilityStatus/>
-            </details>
+            </div>
         </SiteLayout>
     }
 }
@@ -148,25 +147,13 @@ pub fn HomePage() -> impl IntoView {
 /// manifest order. A malformed manifest renders no claims rather than
 /// inventing them.
 fn capability_rows() -> Vec<(String, &'static str)> {
-    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(CAPABILITY_MANIFEST) else {
-        return Vec::new();
-    };
-    manifest["capabilities"]
-        .as_array()
-        .map(|capabilities| {
-            capabilities
-                .iter()
-                .filter_map(|capability| {
-                    let terminology = capability["terminology"].as_str()?;
-                    let maturity = capability["maturity"].as_str()?;
-                    Some((
-                        terminology.to_owned(),
-                        open_scribe_types::public_capability_label(maturity),
-                    ))
-                })
-                .collect()
+    open_scribe_types::capability_rows_from_json(CAPABILITY_MANIFEST)
+        .into_iter()
+        .map(|row| {
+            let label = row.public_label();
+            (row.terminology, label)
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 #[component]
@@ -503,7 +490,7 @@ mod tests {
 
     #[test]
     fn static_routes_have_specific_metadata_and_no_hydration_request() {
-        for (path, title) in [
+        let expected = [
             (
                 "/",
                 "Open Scribe — local evidence for important conversations",
@@ -517,7 +504,14 @@ mod tests {
             ("/privacy", "Privacy — Open Scribe"),
             ("/terms", "Terms — Open Scribe"),
             ("/security", "Security — Open Scribe"),
-        ] {
+        ];
+        let registered = crate::snapshot_paths();
+        assert_eq!(registered.len(), expected.len());
+        for (path, title) in expected {
+            assert!(
+                registered.iter().any(|route| route == path),
+                "missing {path}"
+            );
             let html = super::render_ssr_snapshot_at(path);
             assert!(html.contains(&format!("<title>{title}</title>")), "{path}");
             assert!(

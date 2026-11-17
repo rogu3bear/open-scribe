@@ -1,73 +1,19 @@
 use super::*;
+use crate::export_test_support::{transcribed, validate};
 use crate::transcription::tests::{BurstRecognizer, Imported, SECOND, imported, run};
 use open_scribe_asr::RecognizerError;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 use tempfile::TempDir;
 
 const EXPORTED_AT_MS: i64 = 1_790_000_000_000;
-
-fn transcribed(seconds: u64) -> (Imported, String) {
-    let mut imported = imported(seconds);
-    let outcome = run(&mut imported, &mut BurstRecognizer::new(&"a".repeat(64))).unwrap();
-    (imported, outcome.revision_id)
-}
 
 fn collect(imported: &Imported) -> TranscriptExport {
     TranscriptExport::collect(&imported.store, &imported.session, EXPORTED_AT_MS).unwrap()
 }
 
-fn keys(value: &Value) -> BTreeSet<String> {
-    value.as_object().unwrap().keys().cloned().collect()
-}
-
-fn schema_keys(schema: &Value, field: &str) -> BTreeSet<String> {
-    match field {
-        "required" => schema["required"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|key| key.as_str().unwrap().to_owned())
-            .collect(),
-        _ => keys(&schema["properties"]),
-    }
-}
-
-/// Every required key is present and nothing outside the declared
-/// properties appears, for the envelope, each track, and each segment.
 fn assert_matches_schema(document: &Value) {
     let schema: Value = serde_json::from_str(TRANSCRIPT_V1_SCHEMA_JSON).unwrap();
-    let levels = [
-        (&schema, vec![document]),
-        (
-            &schema["properties"]["tracks"]["items"],
-            document["tracks"].as_array().unwrap().iter().collect(),
-        ),
-        (
-            &schema["properties"]["segments"]["items"],
-            document["segments"].as_array().unwrap().iter().collect(),
-        ),
-    ];
-    for (level, values) in levels {
-        for value in values {
-            let present = keys(value);
-            assert!(
-                schema_keys(level, "required").is_subset(&present),
-                "{value}"
-            );
-            assert!(
-                present.is_subset(&schema_keys(level, "properties")),
-                "{value}"
-            );
-        }
-    }
-    let evidence_required = schema_keys(
-        &schema["properties"]["segments"]["items"]["properties"]["evidence_ref"],
-        "required",
-    );
-    for segment in document["segments"].as_array().unwrap() {
-        assert!(evidence_required.is_subset(&keys(&segment["evidence_ref"])));
-    }
+    validate(&schema, document, "transcript");
 }
 
 fn cue_times(rendered: &str, separator: char) -> Vec<(String, String)> {
@@ -87,7 +33,7 @@ fn cue_times(rendered: &str, separator: char) -> Vec<(String, String)> {
 
 #[test]
 fn every_format_renders_the_selected_final_transcript_with_provenance() {
-    let (mut imported, revision) = transcribed(90);
+    let (mut imported, revision) = transcribed(90, &"a".repeat(64));
     let (session, track) = (imported.session.clone(), imported.track.clone());
     imported
         .store
@@ -177,7 +123,7 @@ fn every_format_renders_the_selected_final_transcript_with_provenance() {
 
 #[test]
 fn turn_names_render_in_every_format_without_replacing_source_labels_or_evidence() {
-    let (mut imported, revision) = transcribed(90);
+    let (mut imported, revision) = transcribed(90, &"a".repeat(64));
     let before = collect(&imported);
     for (sequence, name) in [(0, "Dana"), (1, "Morgan")] {
         imported
@@ -281,7 +227,7 @@ fn unavailable_and_failed_transcripts_are_disclosed_without_invented_text() {
 
 #[test]
 fn markup_and_cue_syntax_in_corrections_stay_literal() {
-    let (mut imported, revision) = transcribed(30);
+    let (mut imported, revision) = transcribed(30, &"a".repeat(64));
     let session = imported.session.clone();
     imported
         .store
@@ -306,7 +252,7 @@ fn markup_and_cue_syntax_in_corrections_stay_literal() {
 
 #[test]
 fn writes_are_atomic_and_invalid_destinations_are_rejected() {
-    let (imported, _) = transcribed(30);
+    let (imported, _) = transcribed(30, &"a".repeat(64));
     let directory = TempDir::new().unwrap();
     let destination = directory.path().join("Bursts.json");
     std::fs::write(&destination, b"stale").unwrap();

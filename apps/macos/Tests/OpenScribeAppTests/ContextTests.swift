@@ -64,7 +64,7 @@ private struct RecordingFixture {
 private final class FrameScript: ContextFrameCapturing, @unchecked Sendable {
   private let lock = NSLock()
   var frames: [CGImage] = []
-  var delay: UInt64 = 0
+  var captureGate: PauseStartGate?
   private(set) var recognitions = 0
   private var captures = 0
 
@@ -75,7 +75,7 @@ private final class FrameScript: ContextFrameCapturing, @unchecked Sendable {
   }
 
   func captureFrame(_ target: ContextCaptureTarget) async throws -> CGImage {
-    if delay > 0 { try await Task.sleep(nanoseconds: delay) }
+    await captureGate?.wait()
     return try lock.withLock {
       captures += 1
       guard !frames.isEmpty else { throw ContextCaptureError.noFrame }
@@ -264,11 +264,16 @@ final class ContextTests: XCTestCase {
 
     // Revocation during a slow capture: the frame is discarded locally.
     script.frames = [frame(["Revoked during capture"])]
-    script.delay = 300_000_000
+    let gate = PauseStartGate(description: "Frame capture entered before revocation")
+    script.captureGate = gate
     async let raced = worker.process(request())
-    try await Task.sleep(nanoseconds: 50_000_000)
+    await fulfillment(of: [gate.entered], timeout: 2)
     worker.invalidate()
-    _ = try fixture.preparation.contextAction(sessionId: fixture.sessionId, action: .revoke)
+    let revocation = Result {
+      try fixture.preparation.contextAction(sessionId: fixture.sessionId, action: .revoke)
+    }
+    await gate.release()
+    _ = try revocation.get()
     let racedOutcome = await raced
     XCTAssertEqual(racedOutcome, .invalidated)
     // Even a proposal that bypassed the local token is refused by Rust.
@@ -300,28 +305,36 @@ final class ContextTests: XCTestCase {
 
   func testTheCandidateSlotHoldsOneAndCountsWhatItDrops() async throws {
     let script = FrameScript()
-    script.delay = 200_000_000
-    script.frames = (0..<4).map { frame(["Frame \($0)"]) }
-    let proposals = ProposalCounter()
+    let gate = PauseStartGate(description: "First frame capture entered before replacement")
+    script.captureGate = gate
+    script.frames = [frame(["First"]), frame(["Latest"])]
     let worker = ContextWorker(
-      frames: script, propose: { _ in proposals.increment(); return .rejected(reason: .duplicate) },
+      frames: script, propose: { _ in .rejected(reason: .duplicate) },
       recognize: { _ in [NativeContextTextBlock(text: "x", x: 0, y: 0, width: 0.5, height: 0.5)] })
     let token = ContextEpochToken(scopeId: "s", epoch: 1)
     worker.activate(token)
-    let request = ContextCaptureRequest(
-      token: token, reason: .fixedScopeChange, target: .window(1),
-      source: NativeContextSource(platformId: "1", name: "W", application: nil), bounds: nil)
-    // The first request is taken at once; while its capture is held, three
-    // more arrive and only the newest survives in the one slot.
-    worker.offer(request)
-    try await Task.sleep(nanoseconds: 50_000_000)
-    for _ in 0..<3 { worker.offer(request) }
-    // Another epoch's work is not admitted at all.
-    worker.offer(ContextCaptureRequest(token: ContextEpochToken(scopeId: "s", epoch: 2), reason: .fixedScopeChange, target: .window(1), source: request.source, bounds: nil))
-    for _ in 0..<40 where !worker.isIdle { try await Task.sleep(nanoseconds: 50_000_000) }
-    XCTAssertTrue(worker.isIdle)
+    func request(_ id: UInt32, epoch: UInt32 = 1) -> ContextCaptureRequest {
+      ContextCaptureRequest(
+        token: ContextEpochToken(scopeId: "s", epoch: epoch), reason: .userMarked, target: .window(id),
+        source: NativeContextSource(platformId: String(id), name: "W", application: nil), bounds: nil)
+    }
+    let first = expectation(description: "First request processed")
+    let latest = expectation(description: "Latest pending request processed")
+    worker.onOutcome { request, result in
+      XCTAssertEqual(result, .rejected(.duplicate))
+      switch request.source.platformId {
+      case "1": first.fulfill()
+      case "4": latest.fulfill()
+      default: XCTFail("Unexpected request \(request.source.platformId)")
+      }
+    }
+    worker.offer(request(1))
+    await fulfillment(of: [gate.entered], timeout: 2)
+    for id: UInt32 in 2...4 { worker.offer(request(id)) }
+    worker.offer(request(5, epoch: 2))
+    await gate.release()
+    await fulfillment(of: [first, latest], timeout: 2, enforceOrder: true)
     XCTAssertEqual(worker.droppedCandidates, 2)
-    XCTAssertEqual(proposals.count, 2)
   }
 
   /// Opt-in: reads one real frame of the main display in memory through the
@@ -923,7 +936,7 @@ final class ContextTests: XCTestCase {
     window.orderFrontRegardless()
     defer { window.close() }
 
-    let offered = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let offered = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       guard let button = self.button(titled: "Pause Context", in: host) else { return false }
@@ -932,7 +945,7 @@ final class ContextTests: XCTestCase {
     let pause = try XCTUnwrap(self.button(titled: "Pause Context", in: host))
     XCTAssertTrue(offered && pause.isDescendant(of: host) && window.contentView === host)
     pause.performClick(nil)
-    let paused = await waitUntil {
+    let paused = await waitUntil(intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       return model.current?.condition == .paused
     }
@@ -966,7 +979,7 @@ final class ContextTests: XCTestCase {
       }
     XCTAssertEqual(images ?? [], [])
 
-    let revokeOffered = await waitUntil {
+    let revokeOffered = await waitUntil(intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       guard let button = self.button(titled: "Revoke", in: host) else { return false }
@@ -975,7 +988,7 @@ final class ContextTests: XCTestCase {
     let revoke = try XCTUnwrap(self.button(titled: "Revoke", in: host))
     XCTAssertTrue(revokeOffered && window.contentView === host)
     revoke.performClick(nil)
-    let revoked = await waitUntil { model.current?.condition == .revoked }
+    let revoked = await waitUntil(intervalNanoseconds: 50_000_000) { model.current?.condition == .revoked }
     XCTAssertTrue(revoked)
     let afterRevoke = try fixture.preparation.proposeContextEvent(
       sessionId: fixture.sessionId,
@@ -1048,7 +1061,7 @@ final class ContextTests: XCTestCase {
     window.orderFrontRegardless()
     defer { window.close() }
 
-    let offered = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let offered = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       guard let button = self.button(titled: "Pause Context", in: host) else { return false }
@@ -1057,7 +1070,7 @@ final class ContextTests: XCTestCase {
     let pause = try XCTUnwrap(self.button(titled: "Pause Context", in: host))
     XCTAssertTrue(offered && pause.isDescendant(of: host) && window.contentView === host)
     pause.performClick(nil)
-    let paused = await waitUntil {
+    let paused = await waitUntil(intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       return model.current?.condition == .paused
     }
@@ -1111,7 +1124,7 @@ final class ContextTests: XCTestCase {
     reviewWindow.makeKeyAndOrderFront(nil)
     reviewWindow.orderFrontRegardless()
     defer { reviewWindow.close() }
-    let saw = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let saw = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       reviewHost.layoutSubtreeIfNeeded()
       reviewWindow.displayIfNeeded()
       let text = self.visibleText(in: reviewHost)
@@ -1155,7 +1168,7 @@ final class ContextTests: XCTestCase {
       ContextInspector(model: model).frame(width: 520, height: 180),
       size: NSSize(width: 520, height: 180))
     defer { off.window.close() }
-    let offShown = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let offShown = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       off.host.layoutSubtreeIfNeeded()
       off.window.displayIfNeeded()
       return self.visibleText(in: off.host).contains(ContextScopeSummary.off)
@@ -1205,7 +1218,7 @@ final class ContextTests: XCTestCase {
       ContextInspector(model: model).frame(width: 520, height: 280),
       size: NSSize(width: 520, height: 280))
     defer { live.window.close() }
-    let offered = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let offered = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       live.host.layoutSubtreeIfNeeded()
       live.window.displayIfNeeded()
       guard let button = self.button(titled: "Revoke", in: live.host) else { return false }
@@ -1213,12 +1226,12 @@ final class ContextTests: XCTestCase {
     }
     let revoke = try XCTUnwrap(self.button(titled: "Revoke", in: live.host))
     XCTAssertTrue(offered && revoke.isDescendant(of: live.host) && live.window.contentView === live.host)
-    let sampled = await waitUntil(timeoutNanoseconds: 3_000_000_000) {
+    let sampled = await waitUntil(timeoutNanoseconds: 3_000_000_000, intervalNanoseconds: 50_000_000) {
       model.current?.condition == .active && script.captureCount > 0
     }
     XCTAssertTrue(sampled)
     revoke.performClick(nil)
-    let revoked = await waitUntil {
+    let revoked = await waitUntil(intervalNanoseconds: 50_000_000) {
       live.host.layoutSubtreeIfNeeded()
       return model.current?.condition == .revoked
     }
@@ -1260,7 +1273,7 @@ final class ContextTests: XCTestCase {
       ContextInspector(model: model).frame(width: 520, height: 180),
       size: NSSize(width: 520, height: 180))
     defer { status.window.close() }
-    let stopped = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let stopped = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       status.host.layoutSubtreeIfNeeded()
       status.window.displayIfNeeded()
       return self.visibleText(in: status.host).contains("Stopped")
@@ -1276,7 +1289,7 @@ final class ContextTests: XCTestCase {
       ContextEventsSection(detail: model.detail, events: events).frame(width: 640, height: 420),
       size: NSSize(width: 640, height: 420))
     defer { review.window.close() }
-    let saw = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let saw = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       review.host.layoutSubtreeIfNeeded()
       review.window.displayIfNeeded()
       let text = self.visibleText(in: review.host)
@@ -1310,26 +1323,7 @@ final class ContextTests: XCTestCase {
   }
 
   private func button(titled title: String, in root: NSView) -> NSButton? {
-    if let button = root as? NSButton,
-      button.title == title || button.accessibilityLabel() == title
-    {
-      return button
-    }
-    for subview in root.subviews {
-      if let found = button(titled: title, in: subview) { return found }
-    }
-    return nil
-  }
-
-  private func waitUntil(
-    timeoutNanoseconds: UInt64 = 3_000_000_000, _ body: () -> Bool
-  ) async -> Bool {
-    let deadline = DispatchTime.now().uptimeNanoseconds + timeoutNanoseconds
-    while DispatchTime.now().uptimeNanoseconds < deadline {
-      if body() { return true }
-      try? await Task.sleep(nanoseconds: 50_000_000)
-    }
-    return body()
+    root.firstHostedView(of: NSButton.self) { $0.title == title || $0.accessibilityLabel() == title }
   }
 
   private func visibleText(in root: NSView) -> String {
@@ -1348,13 +1342,6 @@ final class ContextTests: XCTestCase {
     walk(root)
     return parts.joined(separator: "\n")
   }
-}
-
-private final class ProposalCounter: @unchecked Sendable {
-  private let lock = NSLock()
-  private var value = 0
-  var count: Int { lock.withLock { value } }
-  func increment() { lock.withLock { value += 1 } }
 }
 
 /// Turns on the "changed screen" blocks only after the pause snapshot.

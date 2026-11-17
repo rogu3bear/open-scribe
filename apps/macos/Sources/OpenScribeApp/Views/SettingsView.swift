@@ -22,13 +22,6 @@ struct SettingsView: View {
 
   var body: some View {
     Form {
-      Section("Release") {
-        Text(release.noPublicRelease)
-          .font(.callout)
-        ForEach(release.capabilities, id: \.id) { claim in
-          LabeledContent(claim.terminology, value: claim.publicLabel)
-        }
-      }
       Section("Transcription") {
         Toggle("Transcribe new recordings automatically", isOn: $scheduler.isAutomatic)
         Toggle("Pause automatic transcription", isOn: $scheduler.isPaused)
@@ -64,6 +57,13 @@ struct SettingsView: View {
         .fixedSize(horizontal: false, vertical: true)
       }
       Section("Advanced") {
+        DisclosureGroup("Release status") {
+          Text(release.noPublicRelease)
+            .font(.callout)
+          ForEach(release.capabilities, id: \.id) { claim in
+            LabeledContent(claim.terminology, value: claim.publicLabel)
+          }
+        }
         if let warning = recovery.transcriptMaintenanceWarning {
           CaptureIssueLabel(message: warning).font(.callout)
         }

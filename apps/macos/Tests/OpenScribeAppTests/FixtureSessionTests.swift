@@ -241,7 +241,7 @@ final class FixtureSessionTests: XCTestCase {
     XCTAssertEqual(
       symbol, SymbolResolver.resolve(primary: "pause.circle.fill", fallback: "pause.fill"))
     XCTAssertEqual(live.statusSymbol, symbol)
-    XCTAssertEqual(MenuBarContent.statusSymbol(for: paused), symbol)
+    XCTAssertEqual(paused.captureStatus.symbolName, symbol)
     for current in [Optional(paused), nil] {
       XCTAssertEqual(
         MenuBarLabel.presentation(
@@ -256,7 +256,7 @@ final class FixtureSessionTests: XCTestCase {
     XCTAssertEqual(pausedWithElapsedTime.text, "Paused · 1:01:01")
     XCTAssertEqual(pausedWithElapsedTime.accessibilityText, "Paused, 1 hr, 1 min")
     XCTAssertEqual(
-      MenuBarContent.statusSymbol(for: captureSession(.interrupted, health: .degraded)),
+      captureSession(.interrupted, health: .degraded).captureStatus.symbolName,
       SymbolResolver.captureSymbol(for: .recoveryRequired)
     )
   }
@@ -294,7 +294,7 @@ final class FixtureSessionTests: XCTestCase {
     ]
     for (session, state) in sessions {
       let symbol = SymbolResolver.captureSymbol(for: state)
-      XCTAssertEqual(MenuBarContent.statusSymbol(for: session), symbol)
+      XCTAssertEqual(session.captureStatus.symbolName, symbol)
       XCTAssertEqual(
         MenuBarLabel.presentation(
           session: session, snapshotStale: false, livePhase: .capturing, liveStatus: "Recording"
@@ -523,10 +523,10 @@ final class FixtureSessionTests: XCTestCase {
       sessionId: preserved.sessionId, segmentId: "preserved-segment",
       sampleCount: 48_000, durationNanoseconds: 1_000_000_000, byteLength: 96_068
     )
-    XCTAssertNil(MenuBarContent.preservedConversation(in: [unavailable], media: [media]))
-    XCTAssertNil(MenuBarContent.preservedConversation(in: [preserved], media: []))
+    XCTAssertNil(LibraryPresentation.preservedConversation(in: [unavailable], media: [media]))
+    XCTAssertNil(LibraryPresentation.preservedConversation(in: [preserved], media: []))
     XCTAssertEqual(
-      MenuBarContent.preservedConversation(in: [unavailable, preserved], media: [media])?.sessionId,
+      LibraryPresentation.preservedConversation(in: [unavailable, preserved], media: [media])?.sessionId,
       preserved.sessionId
     )
   }
@@ -866,12 +866,12 @@ final class FixtureSessionTests: XCTestCase {
     XCTAssertTrue(degraded.needsAttention)
     XCTAssertEqual(degraded.statusText, "Recording — a source stopped")
     XCTAssertEqual(
-      MenuBarLabel.accessibilityStatus(
+      CaptureStatusPresentation.current(
         session: degraded,
         snapshotStale: false,
         livePhase: .capturing,
-        liveStatus: "Recording microphone + system audio"
-      ),
+        liveText: "Recording microphone + system audio"
+      ).accessibilityText,
       "Recording Mac system audio; a source stopped, 42 sec"
     )
   }
@@ -913,12 +913,12 @@ final class FixtureSessionTests: XCTestCase {
     )
 
     XCTAssertTrue(recording.isRecording)
-    let spoken = MenuBarLabel.accessibilityStatus(
+    let spoken = CaptureStatusPresentation.current(
       session: recording,
       snapshotStale: false,
       livePhase: .capturing,
-      liveStatus: "Recording microphone + Example Call"
-    )
+      liveText: "Recording microphone + Example Call"
+    ).accessibilityText
     XCTAssertTrue(spoken.hasPrefix("Recording "), spoken)
     XCTAssertTrue(spoken.hasSuffix(", 1 min"), spoken)
     XCTAssertTrue(spoken.contains("Mac microphone"), spoken)
@@ -1214,7 +1214,7 @@ final class FixtureSessionTests: XCTestCase {
     XCTAssertNil(healthy.interruptionText)
   }
 
-  func testSlowSnapshotIsPublishedDespiteRepeatedPolling() async {
+  func testSlowSnapshotIsPublishedDespiteRepeatedRefreshes() async {
     let firstRead = FixtureBlockingGate()
     let nextRead = FixtureBlockingGate()
     let counter = SnapshotInvocationCounter()
@@ -1238,10 +1238,11 @@ final class FixtureSessionTests: XCTestCase {
             )
           ]
         )
-      }
+      }, startsPolling: false
     )
     await assertEventually { firstRead.hasEntered }
-    try? await Task.sleep(for: .milliseconds(2_200))
+    store.refresh()
+    store.refresh()
     firstRead.release()
     await assertEventually { nextRead.hasEntered }
     XCTAssertEqual(store.savedSessions.map(\.sessionId), [saved.sessionId])
@@ -1308,38 +1309,16 @@ final class FixtureSessionTests: XCTestCase {
     XCTAssertTrue(store.isSnapshotStale)
     XCTAssertNotNil(store.errorMessage)
     XCTAssertEqual(
-      MenuBarLabel.accessibilityStatus(
+      CaptureStatusPresentation.current(
         session: store.currentSession,
         snapshotStale: store.isSnapshotStale,
         livePhase: .capturing,
-        liveStatus: "Recording microphone + system audio"
-      ),
+        liveText: "Recording microphone + system audio"
+      ).accessibilityText,
       "Recording status unavailable"
     )
   }
 
-  private func waitUntil(
-    timeoutNanoseconds: UInt64 = 3_000_000_000,
-    _ predicate: () -> Bool
-  ) async -> Bool {
-    let started = DispatchTime.now().uptimeNanoseconds
-    while !predicate() {
-      if DispatchTime.now().uptimeNanoseconds - started >= timeoutNanoseconds {
-        return false
-      }
-      try? await Task.sleep(nanoseconds: 10_000_000)
-    }
-    return true
-  }
-
-  private func assertEventually(
-    file: StaticString = #filePath,
-    line: UInt = #line,
-    _ predicate: () -> Bool
-  ) async {
-    let observed = await waitUntil(predicate)
-    XCTAssertTrue(observed, file: file, line: line)
-  }
 
   private func recoveredSessionPresentation(sessionId: String) -> RuntimeSessionPresentation {
     RuntimeSessionPresentation(

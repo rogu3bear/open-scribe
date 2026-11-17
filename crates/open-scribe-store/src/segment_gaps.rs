@@ -6,12 +6,8 @@ use super::*;
 type UnstartedSegment = (String, String, String);
 
 impl SessionStore {
-    /// Turns journaled-but-unstarted successors into explicit gaps, then
-    /// finalizes sessions whose sources have all sealed. An interrupted session
-    /// whose accepted files never took a sample is closed the same way and is
-    /// not promoted. An authorization that never received a file stays put.
-    /// Each session is handled on its own; `blocked` sessions
-    /// keep their earlier finding untouched.
+    /// Blocked sessions keep their earlier finding. An authorization without a file
+    /// remains pending. Accepted files without samples cannot qualify for playback.
     pub(super) fn recover_unstarted_successors(
         &mut self,
         blocked: &BTreeSet<String>,

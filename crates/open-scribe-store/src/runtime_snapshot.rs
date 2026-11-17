@@ -446,7 +446,6 @@ impl SessionStore {
         })
     }
 
-    /// Derived-transcript posture over the session's transcribable tracks.
     pub(super) fn runtime_transcript_snapshot(
         &self,
         connection: &rusqlite::Connection,

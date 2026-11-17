@@ -70,13 +70,16 @@ struct ImportedAudioRoundTrip {
     let imported = try preparation.importCompressedM4a(
       title: name, sourcePath: prepared.cafURL.path, metadata: metadata)
     let companion = directory.appendingPathComponent("\(name).caf")
-    try TranscriptionCompanionDecoder.decode(
-      lease: preparation.leaseImportedPlayback(sessionId: imported.sessionId),
-      to: companion, isCancelled: { false })
+    let lease = try preparation.leaseImportedPlayback(sessionId: imported.sessionId)
+    guard lease.playbackDescriptor().strategy == .chunkedM4a else {
+      throw Failure(message: "compressed import did not return a chunked M4A lease")
+    }
+    try TranscriptionCompanionDecoder.decode(lease: lease, to: companion, isCancelled: { false })
     guard try digest(original) == originalDigest else {
       throw Failure(message: "original source changed")
     }
     if checkFailureTransport {
+      try checkChunkedCAFPlayback(companion, frames: frames)
       // A deferred explicit request remains queued by design. Exercise transport
       // once so it cannot hold admission ahead of the next independent fixture.
       let speech = try NativeSpeechModels.open(managedRoot: root.path)
@@ -99,6 +102,28 @@ struct ImportedAudioRoundTrip {
     guard process.terminationReason == .exit, process.terminationStatus == 0 else {
       throw Failure(message: "Rust rejected the production decoder output")
     }
+  }
+
+  /// Exercise the same chunked CAF branch as an above-cap import using the small
+  /// synthetic companion. The Rust boundary test checks when this strategy is selected.
+  private static func checkChunkedCAFPlayback(_ url: URL, frames: Int) throws {
+    let file = try FileHandle(forReadingFrom: url)
+    defer { try? file.close() }
+    let descriptor = NativePlaybackDescriptor(
+      strategy: .chunkedCaf, fileDescriptor: file.fileDescriptor,
+      byteLength: try file.seekToEnd(),
+      digestSha256: try digest(url).map { String(format: "%02x", $0) }.joined(),
+      readLimitBytes: nativeCapturePolicy().playbackChunkBytes)
+    let source = try ImportedPlaybackSource(descriptor: descriptor, isCancelled: { false })
+    guard source.bytes is VerifiedDescriptorPlaybackSource, source.fileTypeHint == kAudioFileCAFType
+    else { throw Failure(message: "chunked CAF did not select verified descriptor playback") }
+    let decoder = try CallbackCAFDecoder(source: source.bytes, fileTypeHint: source.fileTypeHint, onClose: {})
+    defer { decoder.close() }
+    try decoder.seek(toFrame: Int64(frames - 1))
+    guard try decoder.read(maximumFrames: 1)?.frameLength == 1 else {
+      throw Failure(message: "could not read the final frame of the chunked CAF")
+    }
+    print("IMPORTED_CHUNKED_CAF_PLAYBACK_GREEN frames=\(frames)")
   }
 
   private static func synthesize(to url: URL, codec: AudioFormatID, frames: Int) throws {
@@ -128,7 +153,7 @@ struct ImportedAudioRoundTrip {
       (.DecodedAudioChannelsMismatch(expected: 2, actual: 1), "number of channels"),
       (.DecodedAudioLengthMismatch(expected: 48_000, actual: 47_999), "length does not match"),
       (.TranscriptionFailed(reason: "transcript_validation"), "transcript could not be assembled"),
-      (.EvidenceChanged, "no longer matches"),
+      (.EvidenceChanged, "conversation changed while it was being transcribed. Transcription stopped without changing any recording"),
     ]
     for (failure, fragment) in failures {
       let result = NativeTranscriptionResult(
@@ -136,7 +161,7 @@ struct ImportedAudioRoundTrip {
       let message = SpeechFailurePresentation.text(for: result)
       guard message.contains(fragment), !message.contains("PRIVATE_PATH_CANARY"),
         !message.contains("nothing was transcribed")
-      else { throw Failure(message: "typed failure presentation lost its meaning") }
+      else { throw Failure(message: "typed failure presentation mismatch for \(SpeechFailurePresentation.diagnostic(failure))") }
       let safe = "stage=transcription code=\(SpeechFailurePresentation.diagnostic(failure))"
       guard DiagnosticPrivacy.sanitize(category: "Library", message: safe).message == safe else {
         throw Failure(message: "typed failure diagnostic was redacted")

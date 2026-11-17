@@ -1,19 +1,13 @@
 use std::io::Read;
 
 use super::*;
-use crate::transcripts::tests::{
-    complete_all, identity, imported_fixture, plan, sample, write_caf,
+use crate::transcripts::test_support::{
+    complete_all, identity, imported_fixture, plan, sample, transcribed_fixture, write_caf,
 };
 use crate::{ImportMediaRequest, TranscriptDocumentSegment, TranscriptionRunIdentity};
 
-fn transcribed(words: [&str; 2]) -> (crate::transcripts::tests::Fixture, String) {
-    let mut fixture = imported_fixture(144_000);
-    let run = fixture
-        .store
-        .begin_transcription_run(&identity(&fixture, "options-a"), &plan())
-        .unwrap();
-    let revision = complete_all(&mut fixture, &run, words);
-    (fixture, revision)
+fn transcribed(words: [&str; 2]) -> (crate::transcripts::test_support::Fixture, String) {
+    transcribed_fixture("options-a", words)
 }
 
 fn texts(hits: &[TranscriptSearchHit]) -> Vec<&str> {

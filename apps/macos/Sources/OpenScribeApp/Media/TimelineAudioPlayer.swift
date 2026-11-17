@@ -70,8 +70,7 @@ final class TimelinePCMReader: @unchecked Sendable {
       if entries[index].decoder == nil {
         let lease = try entries[index].segment.media.lease()
         entries[index].lease = lease
-        let receipt = try RecoveredPlaybackDescriptorReceipt(
-          serialized: lease.playbackPath())
+        let receipt = try RecoveredPlaybackDescriptorReceipt(lease.playbackDescriptor())
         let source = try VerifiedDescriptorPlaybackSource.prepare(
           receipt: receipt, isCancelled: { false })
         entries[index].decoder = try CallbackCAFDecoder(source: source, onClose: {})

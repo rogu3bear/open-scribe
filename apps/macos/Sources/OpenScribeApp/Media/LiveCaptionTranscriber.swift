@@ -63,7 +63,6 @@ final class LiveCaptionTranscriber: LiveAudioListening, @unchecked Sendable {
     track: LiveCaptionTrack, locale: Locale,
     onEvent: @escaping @Sendable (LiveCaptionTranscriberEvent) -> Void
   ) async throws -> LiveCaptionTranscriber {
-    // Words appear as they are heard: volatile results biased for speed.
     let transcriber = SpeechTranscriber(
       locale: locale, transcriptionOptions: [],
       reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])

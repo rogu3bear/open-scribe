@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 use super::*;
-use crate::transcripts::tests::{SECOND, sample, write_caf};
+use crate::transcripts::test_support::{SECOND, sample, write_caf};
 use crate::{SESSIONS_DIRECTORY, SessionInventory};
 
 const SOURCE_SESSION: &str = "0190aaaa-0000-7000-8000-000000000001";

@@ -353,8 +353,7 @@ struct TranscriptParagraph: Identifiable, Equatable {
   }
 }
 
-/// The transcript typeset as an interview: run-in speaker names in small
-/// caps, New York text at a readable measure, and timestamps in the left
+/// The transcript uses uppercase speaker names, New York text, and timestamps in the left
 /// shoulder that play from that moment. Find and the person menu sit above
 /// the text; naming and correction open in the review tray.
 struct TranscriptReader: View {
@@ -592,7 +591,6 @@ private struct TranscriptParagraphRow: View {
   let speakerActions: SpeakerActionController?
   let correctionActions: CorrectionActionController?
   let onSeek: @MainActor (Int64) -> Void
-  @State private var hovering = false
   @State private var showsMachineReading = false
 
   private var lead: NativeTranscriptSegment { paragraph.lead }
@@ -602,10 +600,6 @@ private struct TranscriptParagraphRow: View {
     !paragraph.isDraft && transcripts.claimEvidenceOpen
       && paragraph.segments.contains { $0.id == transcripts.claimHighlightSegmentId }
   }
-  private var isEditing: Bool {
-    speakerActions?.passageId == lead.id || correctionActions?.segmentId == lead.id
-  }
-
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
       // The state word (Draft, Final, Corrected) is spoken, not printed.
@@ -638,8 +632,6 @@ private struct TranscriptParagraphRow: View {
       )
       .padding(.horizontal, isPlaying || isCited ? -8 : 0)
       if !paragraph.isDraft, let speakerActions, let correctionActions {
-        // Name and Correct fade in on hover but never leave the view tree, so
-        // keyboard, VoiceOver, and hosted proofs reach what a pointer does.
         HStack(spacing: 4) {
           HostedButton(
             title: "Name", symbol: "person.crop.circle.badge.plus",
@@ -658,8 +650,6 @@ private struct TranscriptParagraphRow: View {
             correctionActions.begin(lead.id)
           }
         }
-        .opacity(hovering || isEditing ? 1 : 0)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovering || isEditing)
         .padding(.leading, 8)
         .padding(.top, 2)
       }
@@ -667,12 +657,7 @@ private struct TranscriptParagraphRow: View {
     }
     .interviewMargins()
     .contentShape(Rectangle())
-    .onHover { hovering = $0 }
     .accessibilityElement(children: .contain)
-  }
-
-  private var reduceMotion: Bool {
-    NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   }
 
   private var seekLabel: String {

@@ -41,7 +41,7 @@ struct MenuBarContent: View {
   var body: some View {
     let library = store.library
     let status = CaptureStatusPresentation.current(
-      session: store.currentSession, snapshotStale: false, livePhase: liveRecording.phase,
+      session: store.currentSession, snapshotStale: store.isSnapshotStale, livePhase: liveRecording.phase,
       liveText: liveRecording.statusText)
     CaptureStatusLabel(text: status.text, symbolName: status.symbolName)
       .accessibilityLabel(status.accessibilityText)
@@ -173,20 +173,9 @@ struct MenuBarContent: View {
     )
   }
 
-  /// The one capture action in an idle menu. An interrupted session offers a
-  /// new recording; every other idle menu names the selected sources.
   static func recordTitle(lifecycle: NativeSessionLifecycle?, summary: String) -> String {
-    lifecycle == .interrupted ? "Start New Recording" : "Record — \(summary)"
-  }
-
-  static func statusSymbol(for session: RuntimeSessionPresentation) -> String {
-    session.captureStatusSymbolName
-  }
-
-  static func preservedConversation(
-    in sessions: [RuntimeSessionPresentation], media: [NativeRecoveredPlayableSession]
-  ) -> RuntimeSessionPresentation? {
-    LibraryPresentation.preservedConversation(in: sessions, media: media)
+    let action = lifecycle == .interrupted ? "Start New Recording" : ConversationControlLabels.record
+    return "\(action) — \(summary)"
   }
 
   private func openPrimaryWindow() {
@@ -225,20 +214,6 @@ struct MenuBarLabel: View {
           }
         #endif
       }
-  }
-
-  static func accessibilityStatus(
-    session: RuntimeSessionPresentation?,
-    snapshotStale: Bool,
-    livePhase: LiveMicrophoneRecordingPhase,
-    liveStatus: String
-  ) -> String {
-    presentation(
-      session: session,
-      snapshotStale: snapshotStale,
-      livePhase: livePhase,
-      liveStatus: liveStatus
-    ).accessibilityText
   }
 
   static func presentation(

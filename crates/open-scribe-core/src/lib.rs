@@ -31,6 +31,8 @@ pub use session_export::{
     render_session_manifest, verify_portable_package, write_portable_package,
     write_session_manifest,
 };
+#[cfg(test)]
+mod export_test_support;
 mod package_import;
 #[cfg(test)]
 mod session_export_tests;
@@ -460,7 +462,6 @@ pub fn fixture_snapshots() -> Vec<(Fixture, SessionSnapshot)> {
     open_scribe_domain::fixture_catalog()
 }
 
-/// Current non-media state owned by the Rust core.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CoreStatus {
     pub product_name: &'static str,
@@ -502,24 +503,15 @@ pub struct CapabilityClaim {
 /// claims, so a broken registry cannot invent an Available capability.
 #[must_use]
 pub fn capability_claims() -> Vec<CapabilityClaim> {
-    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(RUNTIME_CAPABILITY_MANIFEST_JSON)
-    else {
-        return Vec::new();
-    };
-    let Some(capabilities) = manifest["capabilities"].as_array() else {
-        return Vec::new();
-    };
-    capabilities
-        .iter()
-        .filter_map(|capability| {
-            let id = capability["id"].as_str()?.to_owned();
-            let terminology = capability["terminology"].as_str()?.to_owned();
-            let maturity = capability["maturity"].as_str()?.to_owned();
+    open_scribe_types::capability_rows_from_json(RUNTIME_CAPABILITY_MANIFEST_JSON)
+        .into_iter()
+        .filter_map(|row| {
+            let public_label = row.public_label().to_owned();
             Some(CapabilityClaim {
-                id,
-                terminology,
-                maturity: maturity.clone(),
-                public_label: public_capability_label(&maturity).to_owned(),
+                id: row.id?,
+                terminology: row.terminology,
+                maturity: row.maturity,
+                public_label,
             })
         })
         .collect()

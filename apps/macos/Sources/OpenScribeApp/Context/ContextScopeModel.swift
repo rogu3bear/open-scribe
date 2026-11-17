@@ -2,7 +2,6 @@ import AppKit
 import Combine
 @preconcurrency import ScreenCaptureKit
 
-/// The recording writer and the capture session context attaches to.
 struct ContextBinding: @unchecked Sendable {
   let preparation: NativeRecordingPreparationProtocol
   let sessionId: String
@@ -21,7 +20,6 @@ struct ContextChoice: Identifiable, Equatable, Sendable {
   let frame: CGRect
 }
 
-/// What the user is about to authorize.
 struct ContextSelection: Equatable, Sendable {
   var mode: NativeContextMode = .watchWindow
   var choiceId: String?
@@ -333,7 +331,6 @@ final class ContextScopeModel: ObservableObject {
     }
   }
 
-  /// Stops the sampler and, unless told otherwise, invalidates local work.
   private func stopSampling(invalidate: Bool = true, keepPermissionWatch: Bool = false) {
     sampler?.cancel()
     sampler = nil

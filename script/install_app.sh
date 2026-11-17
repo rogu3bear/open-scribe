@@ -8,9 +8,9 @@ export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:${PATH:-}"
 
 script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd)"
-bundle_id="app.open-scribe.dev"
+# shellcheck source=script/local_app_registration.sh
+source "$script_dir/local_app_registration.sh"
 destination="/Applications/Open Scribe.app"
-lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 default_source="$repo_root/apps/macos/.build/xcode/Build/Products/Debug/OpenScribeApp.app"
 
 usage() {
@@ -46,17 +46,6 @@ quit_app() {
 		printf 'INSTALL_RED: Open Scribe is still running\n' >&2
 		exit 1
 	fi
-}
-
-registered_copies() {
-	"$lsregister" -dump | awk '
-		/^path:/ {
-			path = $0
-			sub(/^path:[[:space:]]+/, "", path)
-			sub(/ \(.*/, "", path)
-		}
-		/^identifier:[[:space:]]+app\.open-scribe\.dev[[:space:]]*$/ { print path }
-	' | sort -u
 }
 
 quit_app

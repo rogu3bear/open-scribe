@@ -83,10 +83,19 @@ extension TranscriptLibraryModel {
         recordingElapsed: session.lifecycle.isOpenCapture() ? session.timerText : nil)
       guard ConversationClipboard.copy(text) else { throw CocoaError(.featureUnsupported) }
       let note = ConversationClipboard.note(conversation)
-      AccessibilityAnnouncer.post(note)
+      if self.sessionId == sessionId {
+        AccessibilityAnnouncer.post(note)
+      } else {
+        reportBackgroundOutput(note, title: title, failure: false)
+      }
       return note
     } catch {
-      AccessibilityAnnouncer.post(ConversationClipboard.failureAnnouncement)
+      let message = ConversationClipboard.failureAnnouncement
+      if self.sessionId == sessionId {
+        AccessibilityAnnouncer.post(message)
+      } else {
+        reportBackgroundOutput(message, title: title, failure: true)
+      }
       return nil
     }
   }

@@ -617,7 +617,6 @@ impl SessionStore {
     }
 }
 
-/// Transcripts, speaker names, search, and the move to reviewable.
 fn complete_restoration(
     transaction: &Transaction<'_>,
     session: &str,

@@ -22,7 +22,6 @@ use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
-/// Neither document may exceed this.
 const MAX_DOCUMENT_BYTES: u64 = 64 << 20;
 const PCM_MEDIA_FORMAT: &str = "caf-pcm-s16le";
 /// The store's compressed-import format. A package may carry that one file.
@@ -38,7 +37,6 @@ pub struct PackageImportReceipt {
     pub markers: u32,
 }
 
-/// One declared file: role, length, and digest.
 type Declared = BTreeMap<String, (String, u64, String)>;
 
 pub fn import_portable_package(

@@ -58,7 +58,6 @@ final class ContextOverlayController {
     show(rectangles.mapValues { ($0, state) })
   }
 
-  /// Shows each perimeter in its own state and removes any other.
   func show(_ perimeters: [String: (frame: CGRect, state: ContextOverlayState)]) {
     for key in Array(panels.keys) where perimeters[key] == nil {
       panels.removeValue(forKey: key)?.orderOut(nil)
@@ -116,7 +115,6 @@ final class ContextOverlayController {
 final class PerimeterView: NSView {
   private let line = CAShapeLayer()
   private let keyline = CAShapeLayer()
-  /// Keeps the bloom outside the perimeter.
   private let outside = CAShapeLayer()
 
   override init(frame: NSRect) {

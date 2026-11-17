@@ -162,10 +162,8 @@ struct RuntimeTranscriptPresentation: Equatable, Sendable {
     draftWindows = 0
   }
 
-  /// Whether the conversation has sealed audio a transcript can cover.
   var hasTranscribableAudio: Bool { totalTracks > 0 }
 
-  /// Progress of the running runs as a fraction, when chunk counts exist.
   var runningFraction: Double? {
     guard attempt == .running, totalChunks > 0 else { return nil }
     return min(1, Double(completedChunks) / Double(totalChunks))
@@ -274,7 +272,6 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
   }
 
   var captureStatus: CaptureStatusPresentation { CaptureStatusPresentation(session: self) }
-  var captureStatusSymbolName: String { captureStatus.symbolName }
   var statusText: String { captureStatus.text }
   /// What happened to a conversation that needs attention, in one sentence.
   var interruptionText: String? { CaptureStatusPresentation.attentionText(for: self) }

@@ -1802,7 +1802,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
     window.orderFrontRegardless()
     defer { window.close() }
 
-    let shown = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let shown = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       guard let field = self.provenanceField(in: host) else { return false }
@@ -1922,7 +1922,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
     window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
     defer { window.close() }
-    let shown = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let shown = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       return self.seekButton(containing: "Play from", in: host) != nil
@@ -1935,7 +1935,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
     XCTAssertEqual(passage.finality, .draft)
     XCTAssertTrue(button.accessibilityLabel()?.contains("Draft") == true)
     button.performClick(nil)
-    let opened = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let opened = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       playback.timelinePlayer.lastOpenedStartNanoseconds == passage.startNanoseconds
     }
     XCTAssertTrue(opened, playback.errorMessage ?? "timeline did not open")
@@ -2050,7 +2050,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
     let stamp = TranscriptSection.timestamp(marker.sessionNanoseconds)
     let markerLabel = ConversationControlLabels.markerAccessibility(
       stamp: stamp, label: "Decision", canSeek: true)
-    let shown = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let shown = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
       return self.seekButton(containing: "Marker, Decision", in: host) != nil
@@ -2060,7 +2060,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
     XCTAssertEqual(button.accessibilityLabel(), markerLabel)
     XCTAssertTrue(button.isEnabled)
     button.performClick(nil)
-    let opened = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
+    let opened = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {
       guard let started = playback.timelinePlayer.lastOpenedStartNanoseconds else { return false }
       let delta = abs(started - marker.sessionNanoseconds)
       return delta <= 1_000_000
@@ -2355,25 +2355,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
 
   @MainActor
   private func readout(labeled label: String, in root: NSView) -> NSTextField? {
-    if let field = root as? NSTextField, field.accessibilityLabel() == label {
-      return field
-    }
-    for subview in root.subviews {
-      if let found = readout(labeled: label, in: subview) { return found }
-    }
-    return nil
-  }
-
-  @MainActor
-  private func waitUntil(
-    timeoutNanoseconds: UInt64 = 3_000_000_000, _ body: @MainActor () -> Bool
-  ) async -> Bool {
-    let deadline = DispatchTime.now().uptimeNanoseconds + timeoutNanoseconds
-    while DispatchTime.now().uptimeNanoseconds < deadline {
-      if body() { return true }
-      try? await Task.sleep(nanoseconds: 50_000_000)
-    }
-    return body()
+    root.firstHostedView(of: NSTextField.self) { $0.accessibilityLabel() == label }
   }
 
   private func openedMicrophone(title: String) throws -> OpenedMicrophone {

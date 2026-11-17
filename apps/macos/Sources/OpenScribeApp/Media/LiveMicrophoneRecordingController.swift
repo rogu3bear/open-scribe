@@ -30,7 +30,6 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   @Published var recorderDetail: NativeRecorderDetail?
   @Published private(set) var mixdownStatus: String?
   @Published private(set) var lastSavedSessionId: String?
-  /// The live transcript for the current recording; see `LiveCaptionModel`.
   let liveCaptions: LiveCaptionModel
   /// No recording or import may begin while launch recovery scans the library.
   var isLaunchRecoveryPending: @MainActor () -> Bool
@@ -1210,8 +1209,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     return true
   }
 
-  /// Both the timer and the injected process proof use the same storage probe
-  /// and Rust policy. Unknown capacity is never treated as unlimited space.
+  /// Capture stops if the storage probe fails. Rotation checks available space again
+  /// before opening the next segment.
   func checkStorage() async {
     guard phase == .capturing, let preparation, let sessionId = activeSessionId,
       let path = writers.values.first?.authorization.absolutePath
@@ -1230,7 +1229,6 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     }
   }
 
-  /// A stale or unrelated application exit cannot change this recording.
   func selectedApplicationExited(processId: pid_t) async {
     guard captureSelection.kind == .applicationAudio,
       captureSelection.processId == processId

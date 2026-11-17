@@ -10,7 +10,8 @@ enum TranscriptionCompanionDecoder {
   static func decode(
     lease: NativeImportedPlaybackLease, to destination: URL, isCancelled: () -> Bool
   ) throws {
-    let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: lease.playbackPath())
+    defer { withExtendedLifetime(lease) {} }
+    let receipt = try RecoveredPlaybackDescriptorReceipt(lease.playbackDescriptor())
     let decoder = try CallbackCAFDecoder(
       source: try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt),
       fileTypeHint: receipt.fileTypeHint,

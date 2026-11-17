@@ -19,100 +19,37 @@ if [[ "$#" -ge 3 && "$2" == --candidate ]]; then
 	--m1-two-hour) exec "$script_dir/check_m1_two_hour.sh" "$@" ;;
 	--m1-complete) exec "$script_dir/check_m1_complete.sh" "$@" ;;
 	--m2-complete) exec "$script_dir/check_m2_complete.sh" "$@" ;;
+	--m3-complete)
+		[[ -f "$script_dir/check_m3_complete.sh" && ! -L "$script_dir/check_m3_complete.sh" ]] || exit 2
+		exec "$script_dir/check_m3_complete.sh" "$@"
+		;;
 	--m4-local-only) exec "$script_dir/check_m4_local_only.sh" "$@" ;;
 	--m4-complete) exec "$script_dir/check_m4_complete.sh" "$@" ;;
 	esac
 fi
 
-if [[ "$#" -eq 1 && "$1" == "--scaffold" ]]; then
-	exec "$script_dir/check_scaffold.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m0-native" ]]; then
-	exec "$script_dir/check_m0_native.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m0" ]]; then
-	exec "$script_dir/check_m0.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--state-fixtures" ]]; then
-	exec "$script_dir/check_state_fixtures.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m1-xcode-fixture" ]]; then
-	exec "$script_dir/check_m1_xcode_fixture.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m1-storage" ]]; then
-	exec "$script_dir/check_m1_storage.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m1-media-open" ]]; then
-	exec "$script_dir/check_m1_media_open.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m1-microphone-foundation" ]]; then
-	exec "$script_dir/check_m1_microphone_foundation.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m1-segment-sealing" ]]; then
-	exec "$script_dir/check_m1_segment_sealing.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m1-interruption-state" ]]; then
-	exec "$script_dir/check_m1_interruption_state.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m1-live-microphone" ]]; then
-	exec "$script_dir/build_and_run.sh" --m1-dual-source-runtime-proof
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m1-dual-source-runtime" ]]; then
-	exec "$script_dir/build_and_run.sh" --m1-dual-source-runtime-proof
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m1-forced-termination-recovery" ]]; then
-	exec "$script_dir/check_m1_forced_termination_recovery.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m1-complete" ]]; then
-	[[ -f "$script_dir/check_m1_complete.sh" && ! -L "$script_dir/check_m1_complete.sh" ]] || exit 2
-	exec "$script_dir/check_m1_complete.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m2-complete" ]]; then
-	[[ -f "$script_dir/check_m2_complete.sh" && ! -L "$script_dir/check_m2_complete.sh" ]] || exit 2
-	exec "$script_dir/check_m2_complete.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m3-complete" ]]; then
-	[[ -f "$script_dir/check_m3_complete.sh" && ! -L "$script_dir/check_m3_complete.sh" ]] || exit 2
-	exec "$script_dir/check_m3_complete.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m4-local-only" ]]; then
-	exec "$script_dir/check_m4_local_only.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--m4-complete" ]]; then
-	[[ -f "$script_dir/check_m4_complete.sh" && ! -L "$script_dir/check_m4_complete.sh" ]] || exit 2
-	exec "$script_dir/check_m4_complete.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--release-prepare" ]]; then
-	[[ -f "$script_dir/check_release_prepare.sh" && ! -L "$script_dir/check_release_prepare.sh" ]] || exit 2
-	exec "$script_dir/check_release_prepare.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--release-evidence" ]]; then
-	[[ -f "$script_dir/check_release_evidence.sh" && ! -L "$script_dir/check_release_evidence.sh" ]] || exit 2
-	exec "$script_dir/check_release_evidence.sh"
-fi
-
-if [[ "$#" -eq 1 && "$1" == "--release-claim-structure" ]]; then
-	[[ -f "$script_dir/check_release_claim_structure.sh" && ! -L "$script_dir/check_release_claim_structure.sh" ]] || exit 2
-	exec "$script_dir/check_release_claim_structure.sh"
+if [[ "$#" == 1 ]]; then
+	case "$1" in
+	--scaffold) exec "$script_dir/check_scaffold.sh" ;;
+	--m0-native) exec "$script_dir/check_m0_native.sh" ;;
+	--m0) exec "$script_dir/check_m0.sh" ;;
+	--state-fixtures) exec "$script_dir/check_state_fixtures.sh" ;;
+	--m1-xcode-fixture) exec "$script_dir/check_m1_xcode_fixture.sh" ;;
+	--m1-storage) exec "$script_dir/check_m1_storage.sh" ;;
+	--m1-media-open) exec "$script_dir/check_m1_media_open.sh" ;;
+	--m1-microphone-foundation) exec "$script_dir/check_m1_microphone_foundation.sh" ;;
+	--m1-segment-sealing) exec "$script_dir/check_m1_segment_sealing.sh" ;;
+	--m1-interruption-state) exec "$script_dir/check_m1_interruption_state.sh" ;;
+	--m1-live-microphone | --m1-dual-source-runtime) exec "$script_dir/build_and_run.sh" --m1-dual-source-runtime-proof ;;
+	--m1-forced-termination-recovery) exec "$script_dir/check_m1_forced_termination_recovery.sh" ;;
+	--m4-local-only) exec "$script_dir/check_m4_local_only.sh" ;;
+	--m1-complete | --m2-complete | --m3-complete | --m4-complete | --release-prepare | --release-evidence | --release-claim-structure)
+		gate="${1#--}"
+		verifier="$script_dir/check_${gate//-/_}.sh"
+		[[ -f "$verifier" && ! -L "$verifier" ]] || exit 2
+		exec "$verifier"
+		;;
+	esac
 fi
 
 printf '%s\n' \

@@ -21,7 +21,8 @@ struct RecorderControls: View {
     }
     if recorder.canResume {
       HostedButton(
-        title: ConversationControlLabels.resume, identifier: "Resume recording",
+        title: "\(ConversationControlLabels.resume) — \(recorder.sourceSelectionPresentation.summary)",
+        identifier: "Resume recording",
         shortcut: ConversationControlLabels.pauseShortcut
       ) {
         Task {

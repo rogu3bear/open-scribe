@@ -4,6 +4,8 @@ set -euo pipefail
 script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 cd "$repo_root"
+# shellcheck source=script/swift_build_support.sh
+source "$script_dir/swift_build_support.sh"
 
 if [[ "$#" != 1 || "$1" != /* ]]; then
 	printf 'usage: bash script/check_import_components.sh /absolute/new-output-directory\n' >&2
@@ -21,13 +23,7 @@ export CARGO_INCREMENTAL=0
 bash "$script_dir/check_apple_toolchain.sh"
 rust_target_dir="$output_dir/rust"
 rust_library="$(bash "$script_dir/build_rust_macos.sh" "$rust_target_dir")"
-CARGO_TARGET_DIR="$rust_target_dir" cargo run --locked --offline -p open-scribe-uniffi \
-	--features bindgen --bin uniffi-bindgen -- generate \
-	--library "$rust_library" --language swift --out-dir "$output_dir/bindings"
-xcrun swift-format format --in-place "$output_dir/bindings/OpenScribeCore.swift"
-xcrun clang-format -i "$output_dir/bindings/OpenScribeFFI.h"
-cmp "$output_dir/bindings/OpenScribeCore.swift" apps/macos/Sources/OpenScribeApp/Generated/OpenScribeCore.swift
-cmp "$output_dir/bindings/OpenScribeFFI.h" apps/macos/Sources/OpenScribeFFI/include/OpenScribeFFI.h
+check_swift_bindings "$rust_target_dir" "$rust_library" "$output_dir/bindings" --offline
 
 sources=(
 	apps/macos/Sources/OpenScribeApp/Generated/OpenScribeCore.swift
@@ -38,7 +34,7 @@ sources=(
 	apps/macos/Tests/Offscreen/ImportComponents.swift
 )
 proof_inputs=(
-	"${sources[@]}" "$script_dir/check_import_components.sh" "$rust_library"
+	"${sources[@]}" "$script_dir/swift_build_support.sh" "$script_dir/check_import_components.sh" "$rust_library"
 	apps/macos/Sources/OpenScribeFFI/include/OpenScribeFFI.h
 	apps/macos/Sources/OpenScribeFFI/module.modulemap
 )
@@ -47,10 +43,7 @@ fingerprint() {
 	ruby -rdigest -e 'ARGV.each { |p| puts "#{Digest::SHA256.file(p).hexdigest}  #{p}" }' "${proof_inputs[@]}"
 }
 fingerprint >"$output_dir/inputs-before.sha256"
-xcrun swiftc -warnings-as-errors -swift-version 6 -target arm64-apple-macosx13.0 -parse-as-library \
-	-I apps/macos/Sources/OpenScribeFFI -L "$(dirname "$rust_library")" \
-	-lc++ -framework Accelerate -framework Metal -framework MetalKit -framework Foundation \
-	"${sources[@]}" -o "$output_dir/import-components"
+compile_import_fixture "$rust_library" "$output_dir/import-components" "${sources[@]}"
 "$output_dir/import-components"
 fingerprint >"$output_dir/inputs-after.sha256"
 cmp "$output_dir/inputs-before.sha256" "$output_dir/inputs-after.sha256"

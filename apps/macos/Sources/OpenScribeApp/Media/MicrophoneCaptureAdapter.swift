@@ -328,11 +328,8 @@ final class MicrophoneCaptureAdapter: @unchecked Sendable {
     self.monotonicClock = monotonicClock
   }
 
-  /// Installs admission of sealed provisional windows. `hypothesis` is nil in
-  /// the shipped app until a real recognizer supplies text. A nil or empty
-  /// hypothesis does not create transcript words. A sealed window whose
-  /// accepted frames are all silent is not admitted. The writer queue only
-  /// counts accepted frames; the store call runs on the queue's own serial queue.
+  /// This queue skips digitally silent windows and commits nonempty hypotheses
+  /// outside the writer queue. Live captions use a separate audio listener.
   func installProvisionalDraftAdmission(
     preparation: NativeRecordingPreparationProtocol,
     hypothesis: ProvisionalHypothesisProvider? = nil,

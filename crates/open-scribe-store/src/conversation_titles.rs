@@ -1,5 +1,3 @@
-//! Conversation titles.
-//!
 //! The stored title stays the user-visible name of record. A capture starts
 //! with a placeholder (`Conversation <timestamp>`) until a person renames it.
 //! A suggested title is derived interpretation (founding PRD 2.3): it is kept
@@ -40,7 +38,6 @@ impl TitleSource {
     }
 }
 
-/// The resolved title of one conversation and its parts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConversationTitle {
     pub stored_title: String,
@@ -267,7 +264,6 @@ pub(super) fn conversation_title(
 }
 
 impl SessionStore {
-    /// The resolved title, including any stored suggestion and its basis.
     pub fn conversation_title(&self, session: &SessionId) -> Result<ConversationTitle, StoreError> {
         conversation_title(&self.connection, &session.0)
     }

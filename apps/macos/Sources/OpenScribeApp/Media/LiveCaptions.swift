@@ -163,7 +163,6 @@ struct LiveCaptionPhrase: Sendable {
   let words: [Word]
 }
 
-/// The identity a live caption track writes Draft windows under.
 struct LiveCaptionEngineIdentity: Sendable {
   static let engine = "apple-speech-transcriber"
   static let reconciliationVersion = "live-captions-1"
@@ -280,7 +279,6 @@ final class LiveDraftCommitter: @unchecked Sendable {
   }
 }
 
-/// The track a live caption transcriber listens to and writes for.
 struct LiveCaptionTrack: Sendable {
   let sessionId: String
   let trackId: String

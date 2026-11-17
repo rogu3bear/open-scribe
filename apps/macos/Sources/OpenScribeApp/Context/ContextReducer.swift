@@ -87,7 +87,6 @@ enum ContextReducer {
     return ContextFingerprint(luma: canvas)
   }
 
-  /// Whether a frame differs enough from the last candidate to justify OCR.
   static func changed(_ current: ContextFingerprint, from previous: ContextFingerprint?) -> Bool {
     guard let previous else { return true }
     return current.delta(to: previous) >= changeThreshold

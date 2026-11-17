@@ -439,24 +439,8 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Stereo memo.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 2,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channels = try XCTUnwrap(buffer.floatChannelData)
-      for frame in 0..<48_000 {
-        channels[0][frame] = 0.25
-        channels[1][frame] = -0.125
-      }
-      try file.write(from: buffer)
+    try writeLosslessAudio(to: source, frames: 48_000, channels: 2) { channel, _ in
+      channel == 0 ? 0.25 : -0.125
     }
     let original = try Data(contentsOf: source)
     let managedRoot = root.appendingPathComponent("Library", isDirectory: true)
@@ -469,8 +453,8 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     let saved = try XCTUnwrap(try reopened.runtimeLibrarySnapshot().savedSessions.first)
     XCTAssertEqual(saved.playableMedia?.availability, .available)
     let lease = try reopened.leaseImportedPlayback(sessionId: evidence.sessionId)
-    XCTAssertTrue(lease.playbackPath().hasPrefix("v3;"))
-    let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: lease.playbackPath())
+    XCTAssertEqual(lease.playbackDescriptor().strategy, .chunkedM4a)
+    let receipt = try RecoveredPlaybackDescriptorReceipt(lease.playbackDescriptor())
     let bytes = try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt)
     let decoder = try CallbackCAFDecoder(
       source: bytes, fileTypeHint: receipt.fileTypeHint, onClose: {})
@@ -493,24 +477,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Finder repeat.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Library", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
@@ -543,13 +510,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: importRoot),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: importRoot, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -645,24 +606,8 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Stereo memo.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 2,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channels = try XCTUnwrap(buffer.floatChannelData)
-      for frame in 0..<48_000 {
-        channels[0][frame] = 0.25
-        channels[1][frame] = -0.125
-      }
-      try file.write(from: buffer)
+    try writeLosslessAudio(to: source, frames: 48_000, channels: 2) { channel, _ in
+      channel == 0 ? 0.25 : -0.125
     }
     let original = try Data(contentsOf: source)
     let managedRoot = root.appendingPathComponent("Library", isDirectory: true)
@@ -691,7 +636,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     XCTAssertEqual(secondSaved.playableMedia?.availability, .available)
     for sessionId in [first.sessionId, second.sessionId] {
       let lease = try reopened.leaseImportedPlayback(sessionId: sessionId)
-      let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: lease.playbackPath())
+      let receipt = try RecoveredPlaybackDescriptorReceipt(lease.playbackDescriptor())
       let decoder = try CallbackCAFDecoder(
         source: try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt),
         fileTypeHint: receipt.fileTypeHint, onClose: {})
@@ -718,32 +663,14 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Two halves.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 2,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 96_000))
-      buffer.frameLength = 96_000
-      let channels = try XCTUnwrap(buffer.floatChannelData)
-      for frame in 0..<96_000 {
-        channels[0][frame] = frame < 48_000 ? 0.25 : -0.5
-        channels[1][frame] = channels[0][frame]
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source, frames: 96_000, channels: 2)
     let managedRoot = root.appendingPathComponent("Library", isDirectory: true)
     let evidence = try RuntimeLibraryStore(managedRoot: managedRoot)
       .importManagedAudio(title: "Two halves", sourceURL: source)
     XCTAssertTrue(evidence.relativePath.hasSuffix(".m4a"))
     let lease = try NativeRecordingPreparation.open(managedRoot: managedRoot.path)
       .leaseImportedPlayback(sessionId: evidence.sessionId)
-    let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: lease.playbackPath())
+    let receipt = try RecoveredPlaybackDescriptorReceipt(lease.playbackDescriptor())
     let decoder = try CallbackCAFDecoder(
       source: try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt),
       fileTypeHint: receipt.fileTypeHint, onClose: {})
@@ -783,7 +710,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     let snapshot = try controller.runtimeLibrarySnapshot()
     XCTAssertEqual(snapshot.savedSessions.first?.playableMedia?.availability, .available)
     let lease = try controller.leaseImportedPlayback(sessionId: evidence.sessionId)
-    let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: lease.playbackPath())
+    let receipt = try RecoveredPlaybackDescriptorReceipt(lease.playbackDescriptor())
     let bytes = try await StructuredNativeIO.read {
       try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt)
     }
@@ -797,7 +724,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     XCTAssertGreaterThan(try XCTUnwrap(decoder.read(maximumFrames: 4_096)).frameLength, 0)
     let player = RecoveredAudioPlayer(outputMode: .silent)
     try await player.playImported(
-      receipt: lease.playbackPath(), retaining: lease, generation: UUID())
+      lease: lease, generation: UUID())
     player.stop()
     let memoryGrowth = max(0, peakResidentBytes() - baselineMemory)
     XCTAssertLessThan(
@@ -816,25 +743,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Two halves.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 2,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 96_000))
-      buffer.frameLength = 96_000
-      let channels = try XCTUnwrap(buffer.floatChannelData)
-      for frame in 0..<96_000 {
-        channels[0][frame] = frame < 48_000 ? 0.25 : -0.5
-        channels[1][frame] = channels[0][frame]
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source, frames: 96_000, channels: 2)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Imported", isDirectory: true)
     let evidence = try RuntimeLibraryStore(managedRoot: importRoot)
@@ -883,7 +792,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
 
     let lease = try NativeRecordingPreparation.open(managedRoot: importRoot.path)
       .leaseImportedPlayback(sessionId: evidence.sessionId)
-    let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: lease.playbackPath())
+    let receipt = try RecoveredPlaybackDescriptorReceipt(lease.playbackDescriptor())
     let decoder = try CallbackCAFDecoder(
       source: try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt),
       fileTypeHint: receipt.fileTypeHint, onClose: {})
@@ -1246,11 +1155,37 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     XCTAssertEqual(adapter.importedSessionId, acceptedEvidence().sessionId)
   }
 
-  func testAFileDropProviderKeepsTheAudioURL() async {
-    let source = URL(fileURLWithPath: "/tmp/Dropped memo.m4a")
-    let provider = NSItemProvider(object: source as NSURL)
-    let urls = await ImportedMediaAuthorityAdapter.fileURLs(from: [provider])
-    XCTAssertEqual(urls, [source])
+  func testFileDropPasteboardRepresentationsStageUniqueFilesInOrder() {
+    let first = URL(fileURLWithPath: "/tmp/Dropped memo.m4a")
+    let second = URL(fileURLWithPath: "/tmp/Another memo.caf")
+    let filenames = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+    let drag = FinderFileDrag(fileURL: first, window: nil, location: .zero)
+    let board = drag.draggingPasteboard
+    defer { board.releaseGlobally() }
+    let target = AudioDropControl(frame: .zero)
+    var received: [[URL]] = []
+    target.bind { received.append($0) }
+
+    board.clearContents()
+    XCTAssertFalse(target.performDragOperation(drag))
+    XCTAssertTrue(received.isEmpty)
+
+    XCTAssertTrue(board.writeObjects([first as NSURL]))
+    XCTAssertTrue(target.performDragOperation(drag))
+    XCTAssertEqual(received, [[first]])
+
+    board.clearContents()
+    board.declareTypes([filenames], owner: nil)
+    XCTAssertTrue(board.setPropertyList([second.path, first.path], forType: filenames))
+    XCTAssertTrue(target.performDragOperation(drag))
+    XCTAssertEqual(received.last, [second, first])
+
+    board.clearContents()
+    XCTAssertTrue(board.writeObjects([first as NSURL]))
+    board.addTypes([filenames], owner: nil)
+    XCTAssertTrue(board.setPropertyList([first.path, second.path], forType: filenames))
+    XCTAssertTrue(target.performDragOperation(drag))
+    XCTAssertEqual(received, [[first], [second, first], [first, second]])
   }
 
   /// The library drop copies a supported file only after confirmation.
@@ -1261,24 +1196,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Dropped memo.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Library", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
@@ -1333,24 +1251,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Dropped memo.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Library", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
@@ -1407,7 +1308,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     for start in [Int64(0), later] {
       let lease = try preparation.leaseImportedPlayback(sessionId: sessionId)
       try await player.playImported(
-        receipt: lease.playbackPath(), retaining: lease, generation: UUID(),
+        lease: lease, generation: UUID(),
         startNanoseconds: start)
       player.stop()
       withExtendedLifetime(lease) {}
@@ -1416,7 +1317,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     let laterSample: Float
     do {
       let lease = try preparation.leaseImportedPlayback(sessionId: sessionId)
-      let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: lease.playbackPath())
+      let receipt = try RecoveredPlaybackDescriptorReceipt(lease.playbackDescriptor())
       let decoder = try CallbackCAFDecoder(
         source: try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt),
         fileTypeHint: receipt.fileTypeHint, onClose: {})
@@ -1470,24 +1371,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Dropped memo.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Library", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
@@ -1528,7 +1412,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       TranscriptSection.showsInstallSpeechModel(session: session, speech: speech))
     XCTAssertEqual(
       TranscriptSection.statusLine(session: session, transcripts: model, speech: speech),
-      TranscriptSection.speechModelUnavailableStatus)
+      TranscriptStatusPresentation.modelUnavailable)
     let speechNative = try NativeSpeechModels.open(managedRoot: importRoot.path)
     XCTAssertTrue(
       try speechNative.needsDecodedCompanionForIntent(
@@ -1553,7 +1437,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     XCTAssertNil(afterSession.transcriptionUnavailableReason)
     XCTAssertEqual(
       TranscriptSection.statusLine(session: afterSession, transcripts: model, speech: speech),
-      TranscriptSection.speechModelUnavailableStatus)
+      TranscriptStatusPresentation.modelUnavailable)
     XCTAssertEqual(try Data(contentsOf: managedCopy), managedBefore)
     XCTAssertEqual(try Data(contentsOf: source), original)
     withExtendedLifetime(preparation) {}
@@ -1568,24 +1452,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Dropped memo.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Library", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
@@ -1659,7 +1526,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     XCTAssertEqual(model.segments, [])
     XCTAssertEqual(
       TranscriptSection.statusLine(session: saved, transcripts: model, speech: speech),
-      TranscriptSection.speechModelUnavailableStatus)
+      TranscriptStatusPresentation.modelUnavailable)
     XCTAssertEqual(try Data(contentsOf: source), original)
     withExtendedLifetime(scheduler) {}
     withExtendedLifetime(store) {}
@@ -1835,9 +1702,10 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     let sessionId = try XCTUnwrap(adapter.importedSessionId)
     let queued = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
       scheduler.queue.map(\.sessionId) == [sessionId] && scheduler.hold == .noSpeechModel
-        && scheduler.runningSessionId == nil
+        && scheduler.runningSessionId == nil && speech.transcribingSessionId == nil
     }
     XCTAssertTrue(queued, "hold=\(String(describing: scheduler.hold))")
+    XCTAssertEqual(scheduler.queue.first?.requestedByUser, false)
     let managedCopy = try XCTUnwrap(importedAudioFile(under: importRoot))
     let managedBefore = try Data(contentsOf: managedCopy)
     let record = try XCTUnwrap(speech.models.first { $0.modelId == "whisper-small.en-q5_1" })
@@ -1954,24 +1822,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Dropped memo.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Library", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
@@ -2000,13 +1851,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: importRoot),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: importRoot, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -2057,24 +1902,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Library drop.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Library", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
@@ -2102,13 +1930,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: importRoot),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: importRoot, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -2178,24 +2000,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Cancelled drop.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Library", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
@@ -2220,13 +2025,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: importRoot),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: importRoot, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -2310,24 +2109,8 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: exchange, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: exchange) }
     let source = exchange.appendingPathComponent("Memo.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 2,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channels = try XCTUnwrap(buffer.floatChannelData)
-      for frame in 0..<48_000 {
-        channels[0][frame] = 0.2
-        channels[1][frame] = -0.1
-      }
-      try file.write(from: buffer)
+    try writeLosslessAudio(to: source, frames: 48_000, channels: 2) { channel, _ in
+      channel == 0 ? 0.2 : -0.1
     }
     let original = try Data(contentsOf: source)
     let sourceLibrary = exchange.appendingPathComponent("Source", isDirectory: true)
@@ -2372,13 +2155,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -2466,13 +2243,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -2562,13 +2333,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -2592,7 +2357,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     let libraryRecord = self.recordConversationButton(in: host)
     XCTAssertTrue(ready && window.contentView === host)
     XCTAssertTrue(record.isEnabled)
-    XCTAssertEqual(record.title, ConversationControlLabels.record)
+    XCTAssertEqual(record.title, "Record — Microphone + Mac system audio")
     XCTAssertEqual(record.accessibilityIdentifier(), "Toolbar record")
     XCTAssertEqual(record.keyEquivalent, "r")
     XCTAssertEqual(record.keyEquivalentModifierMask, [.command, .shift])
@@ -2666,13 +2431,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -2695,8 +2454,8 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     let record = try XCTUnwrap(self.toolbarRecordButton(in: window))
     XCTAssertTrue(ready && window.contentView === host)
     XCTAssertTrue(record.isEnabled)
-    XCTAssertEqual(record.title, ConversationControlLabels.record)
-    XCTAssertEqual(record.accessibilityLabel(), ConversationControlLabels.record)
+    XCTAssertEqual(record.title, "Record — Microphone + Mac system audio")
+    XCTAssertEqual(record.accessibilityLabel(), record.title)
     XCTAssertEqual(record.accessibilityIdentifier(), "Toolbar record")
     XCTAssertEqual(record.keyEquivalent, "r")
     XCTAssertEqual(record.keyEquivalentModifierMask, [.command, .shift])
@@ -2743,7 +2502,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       liveStatus: harness.controller.statusText)
     XCTAssertFalse(preparingMenu.text.hasPrefix("Recording"))
     XCTAssertFalse(preparingMenu.accessibilityText.hasPrefix("Recording"))
-    XCTAssertEqual(record.accessibilityLabel(), ConversationControlLabels.record)
+    XCTAssertEqual(record.accessibilityLabel(), "Record — Microphone + Mac system audio")
     XCTAssertTrue(window.contentView === host)
     withExtendedLifetime(store) {}
     withExtendedLifetime(harness) {}
@@ -2781,13 +2540,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -2939,13 +2692,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -3090,13 +2837,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -3250,13 +2991,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -3376,13 +3111,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -3544,13 +3273,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -3688,13 +3411,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -3791,8 +3508,8 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     }
     let resume = try XCTUnwrap(self.resumeRecordingButton(in: window))
     XCTAssertTrue(resumeReady)
-    XCTAssertEqual(resume.title, ConversationControlLabels.resume)
-    XCTAssertEqual(resume.accessibilityLabel(), ConversationControlLabels.resume)
+    XCTAssertEqual(resume.title, "Resume — Microphone + Mac system audio")
+    XCTAssertEqual(resume.accessibilityLabel(), resume.title)
     XCTAssertEqual(resume.accessibilityIdentifier(), "Resume recording")
     XCTAssertEqual(resume.keyEquivalent, "p")
     XCTAssertEqual(resume.keyEquivalentModifierMask, [.command, .shift])
@@ -3868,13 +3585,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: harness.root),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: harness.root, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -4022,13 +3733,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
         },
         player: RecoveredAudioPlayerFake()
       ),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation(),
       scheduler: TranscriptionScheduler.inert(),
       speech: SpeechTranscriptionModel(managedRoot: harness.root)
@@ -4123,13 +3828,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
         },
         player: RecoveredAudioPlayerFake()
       ),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation(),
       scheduler: TranscriptionScheduler.inert(),
       speech: SpeechTranscriptionModel(managedRoot: harness.root)
@@ -4276,13 +3975,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
         },
         player: RecoveredAudioPlayerFake()
       ),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation(),
       scheduler: TranscriptionScheduler.inert(),
       speech: SpeechTranscriptionModel(managedRoot: harness.root)
@@ -4393,13 +4086,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
         },
         player: RecoveredAudioPlayerFake()
       ),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation(),
       scheduler: TranscriptionScheduler.inert(),
       speech: SpeechTranscriptionModel(managedRoot: harness.root)
@@ -4538,24 +4225,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Opened recording.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Library", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
@@ -4592,13 +4262,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: importRoot),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: importRoot, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -4669,24 +4333,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Finder drop.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
+    try writeTwoHalvesAudio(to: source)
     let original = try Data(contentsOf: source)
     let importRoot = root.appendingPathComponent("Library", isDirectory: true)
     try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
@@ -4720,13 +4367,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: importRoot),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: importRoot, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -4738,6 +4379,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     window.contentView = host
     window.setContentSize(NSSize(width: 1100, height: 720))
     host.frame = window.contentLayoutRect
+    if #available(macOS 14, *) { NSApplication.shared.activate() }
     window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
     defer { window.close() }
@@ -4748,6 +4390,8 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     }
     let destination = try XCTUnwrap(self.dropDestination(in: host))
     XCTAssertTrue(ready && window.contentView === host)
+    XCTAssertNil(self.bannerImportButton(in: host))
+    XCTAssertNil(self.playConversationButton(in: host))
     XCTAssertEqual(destination.accessibilityIdentifier(), "Audio drop")
     XCTAssertTrue(destination.registeredDraggedTypes.contains(.fileURL))
     XCTAssertTrue(
@@ -4781,8 +4425,15 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     }
     XCTAssertTrue(staged && window.contentView === host, adapter.statusMessage ?? "nil")
     XCTAssertTrue(store.savedSessions.isEmpty)
+    XCTAssertEqual(adapter.phase, .idle)
+    XCTAssertNil(adapter.importedSessionId)
+    XCTAssertNil(self.playConversationButton(in: host))
     let confirm = try XCTUnwrap(self.bannerImportButton(in: host))
-    confirm.performClick(nil)
+    XCTAssertTrue(confirm.isDescendant(of: host))
+    XCTAssertTrue(confirm.window === window)
+    XCTAssertFalse(confirm.isHidden)
+    window.displayIfNeeded()
+    click(confirm)
     let imported = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
@@ -4794,157 +4445,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       imported,
       "phase=\(adapter.phase) message=\(adapter.statusMessage ?? "nil")"
     )
-    let sessionId = try XCTUnwrap(adapter.importedSessionId)
-    let saved = try XCTUnwrap(store.savedSessions.first { $0.sessionId == sessionId })
-    XCTAssertEqual(saved.playableMedia?.isPlayable, true)
-    let play = try XCTUnwrap(self.playConversationButton(in: host))
-    play.performClick(nil)
-    let playing = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      return recovery.playingSessionId == sessionId
-        && player.importedReceipt?.isEmpty == false
-    }
-    XCTAssertTrue(playing, recovery.errorMessage ?? "not playing")
-    XCTAssertEqual(try Data(contentsOf: source), original)
-    withExtendedLifetime(store) {}
-    withExtendedLifetime(live) {}
-    withExtendedLifetime(recovery) {}
-    withExtendedLifetime(window) {}
-    withExtendedLifetime(drag) {}
-  }
-
-  /// A file dropped on the hosted library imports when that same hosting view's
-  /// banner button is pressed, then plays when that same view's Play button is
-  /// pressed. The original file stays unchanged. The test does not call
-  /// `stageDroppedAudio`, `confirmPendingAudioImport`, or `play`.
-  func testAHostedDropConfirmedFromTheBannerPlaysAndLeavesTheOriginal() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "open-scribe-drop-play-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let source = root.appendingPathComponent("Played drop.m4a")
-    do {
-      let file = try AVAudioFile(
-        forWriting: source,
-        settings: [
-          AVFormatIDKey: kAudioFormatAppleLossless,
-          AVSampleRateKey: 48_000.0,
-          AVNumberOfChannelsKey: 1,
-          AVEncoderBitDepthHintKey: 16,
-        ])
-      let buffer = try XCTUnwrap(
-        AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 48_000))
-      buffer.frameLength = 48_000
-      let channel = try XCTUnwrap(buffer.floatChannelData?[0])
-      for frame in 0..<48_000 {
-        channel[frame] = frame < 24_000 ? 0.25 : -0.5
-      }
-      try file.write(from: buffer)
-    }
-    let original = try Data(contentsOf: source)
-    let importRoot = root.appendingPathComponent("Library", isDirectory: true)
-    try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
-    let store = RuntimeLibraryStore(managedRoot: importRoot, refreshesImmediately: false)
-    let player = RecoveredAudioPlayerFake()
-    let recovery = RecoveredSessionController(
-      recoveryFactory: {
-        try NativeRecordingPreparation.open(managedRoot: importRoot.path)
-      },
-      importedPlaybackLeaseProvider: { sessionId in
-        try NativeRecordingPreparation.open(managedRoot: importRoot.path)
-          .leaseImportedPlayback(sessionId: sessionId)
-      },
-      player: player
-    )
-    let live = LiveMicrophoneRecordingController(managedRoot: importRoot)
-    let adapter = ImportedMediaAuthorityAdapter(
-      startSecurityScope: { _ in true },
-      stopSecurityScope: { _ in },
-      canBeginImport: { live.canStart },
-      importer: { title, url in
-        try store.importManagedAudio(title: title, sourceURL: url)
-      }
-    )
-    let view = ContentView(
-      store: store,
-      importedMediaAuthority: adapter,
-      liveRecording: live,
-      recoveredSessions: recovery,
-      transcripts: TranscriptLibraryModel(managedRoot: importRoot),
-      speech: SpeechTranscriptionModel(managedRoot: importRoot),
-      scheduler: TranscriptionScheduler.inert(),
-      pressure: SystemPressureMonitor(libraryRoot: importRoot, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
-      navigation: MainWorkspaceNavigation()
-    )
-    let host = NSHostingView(rootView: view)
-    host.sizingOptions = []
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
-      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = host
-    window.setContentSize(NSSize(width: 1100, height: 720))
-    host.frame = window.contentLayoutRect
-    if #available(macOS 14, *) {
-      NSApplication.shared.activate()
-    }
-    window.makeKeyAndOrderFront(nil)
-    window.orderFrontRegardless()
-    defer { window.close() }
-    let ready = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      return self.dropDestination(in: host) != nil
-    }
-    let destination = try XCTUnwrap(self.dropDestination(in: host))
-    XCTAssertTrue(ready && window.contentView === host, "class=\(type(of: destination))")
-    XCTAssertNil(self.bannerImportButton(in: host))
-    XCTAssertNil(self.playConversationButton(in: host))
-    let location = destination.convert(
-      NSPoint(x: destination.bounds.midX, y: destination.bounds.midY), to: nil)
-    let drag = AudioFileDrag(fileURL: source, window: window, location: location)
-    defer { drag.draggingPasteboard.releaseGlobally() }
-    let entered = destinationDragOperation("draggingEntered:", on: destination, info: drag)
-    let updated = destinationDragOperation("draggingUpdated:", on: destination, info: drag)
-    let prepared = destinationDragAccepted("prepareForDragOperation:", on: destination, info: drag)
-    let performed = destinationDragAccepted("performDragOperation:", on: destination, info: drag)
-    destinationDragEnded("concludeDragOperation:", on: destination, info: drag)
-    destinationDragEnded("draggingEnded:", on: destination, info: drag)
-    let operation = updated == 0 ? entered : updated
-    XCTAssertNotEqual(operation, 0)
-    XCTAssertTrue(prepared && performed)
-    let staged = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      return adapter.pendingAudioImport?.urls == [source]
-        && self.bannerImportButton(in: host) != nil
-    }
-    XCTAssertTrue(
-      staged && window.contentView === host,
-      self.bannerProbe(in: host).joined(separator: "\n"))
-    XCTAssertNil(self.playConversationButton(in: host))
-    XCTAssertTrue(store.savedSessions.isEmpty)
-    XCTAssertNil(adapter.importedSessionId)
-    let confirm = try XCTUnwrap(self.bannerImportButton(in: host))
-    XCTAssertTrue(confirm.isDescendant(of: host))
-    confirm.performClick(nil)
-    let imported = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      return adapter.phase == .succeeded
-        && adapter.importedSessionId != nil
-        && self.playConversationButton(in: host) != nil
-    }
-    XCTAssertTrue(
-      imported && window.contentView === host,
-      "phase=\(adapter.phase) message=\(adapter.statusMessage ?? "nil") pending=\(String(describing: adapter.pendingAudioImport)) play=\(self.playProbe(in: host))"
-    )
+    XCTAssertTrue(window.contentView === host)
     XCTAssertNil(adapter.pendingAudioImport)
     let sessionId = try XCTUnwrap(adapter.importedSessionId)
     let saved = try XCTUnwrap(store.savedSessions.first { $0.sessionId == sessionId })
@@ -4956,14 +4457,10 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     XCTAssertNil(recovery.playingSessionId)
     play.performClick(nil)
     let playing = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      host.layoutSubtreeIfNeeded()
       return recovery.playingSessionId == sessionId
-        && player.importedReceipt?.isEmpty == false
+        && player.importedReceipt != nil
     }
-    XCTAssertTrue(
-      playing,
-      "playing=\(recovery.playingSessionId ?? "nil") error=\(recovery.errorMessage ?? "nil") receipt=\(player.importedReceipt ?? "nil")"
-    )
+    XCTAssertTrue(playing, recovery.errorMessage ?? "not playing")
     XCTAssertEqual(recovery.activePlaybackSessionId, sessionId)
     XCTAssertEqual(player.importedStartNanoseconds, 0)
     XCTAssertNotNil(player.retainedLease)
@@ -4972,7 +4469,6 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     withExtendedLifetime(store) {}
     withExtendedLifetime(live) {}
     withExtendedLifetime(recovery) {}
-    withExtendedLifetime(player) {}
     withExtendedLifetime(window) {}
     withExtendedLifetime(drag) {}
   }
@@ -5022,13 +4518,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: SpeechTranscriptionModel(managedRoot: importRoot),
       scheduler: TranscriptionScheduler.inert(),
       pressure: SystemPressureMonitor(libraryRoot: importRoot, samplesAutomatically: false),
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
     let host = NSHostingView(rootView: view)
@@ -5109,7 +4599,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     let playing = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
       host.layoutSubtreeIfNeeded()
       return recovery.playingSessionId == sessionId
-        && player.importedReceipt?.isEmpty == false
+        && player.importedReceipt != nil
     }
     XCTAssertTrue(
       playing,
@@ -5207,13 +4697,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: speech,
       scheduler: scheduler,
       pressure: pressure,
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -5325,7 +4809,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     let key = try XCTUnwrap(match.identifier?.rawValue)
     match.performClick(nil)
     let playing = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      recovery.playingSessionId == sessionId && player.importedReceipt?.isEmpty == false
+      recovery.playingSessionId == sessionId && player.importedReceipt != nil
     }
     let hit = transcripts.searchResults.first { "\($0.sessionId)#\($0.sequence)" == key }
     XCTAssertTrue(
@@ -5452,13 +4936,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: speech,
       scheduler: scheduler,
       pressure: pressure,
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation
     )
     let host = NSHostingView(rootView: view)
@@ -5516,7 +4994,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       let key = try XCTUnwrap(match.identifier?.rawValue)
       match.performClick(nil)
       let playing = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-        recovery.playingSessionId == sessionId && player.importedReceipt?.isEmpty == false
+        recovery.playingSessionId == sessionId && player.importedReceipt != nil
       }
       let hit = try XCTUnwrap(
         transcripts.searchResults.first { "\($0.sessionId)#\($0.sequence)" == key })
@@ -5541,220 +5019,6 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     withExtendedLifetime(player) {}
     withExtendedLifetime(speech) {}
     withExtendedLifetime(scheduler) {}
-  }
-
-  /// A confirmed drop is transcribed by the automatic queue. Typing in the
-  /// sidebar field and pressing the match opens that passage. The test does
-  /// not call `stageDroppedAudio`, `confirmPendingAudioImport`, `search`, or
-  /// `playTranscriptSearchHit`.
-  func testAHostedDropConfirmedFromTheBannerOpensTheSearchHit() async throws {
-    let environment = ProcessInfo.processInfo.environment
-    guard let modelPath = environment["OPEN_SCRIBE_WHISPER_MODEL"],
-      let speechPath = environment["OPEN_SCRIBE_WHISPER_SPEECH_M4A"]
-    else {
-      throw XCTSkip(
-        "Set OPEN_SCRIBE_WHISPER_MODEL and OPEN_SCRIBE_WHISPER_SPEECH_M4A for the hosted drop.")
-    }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "open-scribe-drop-search-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let source = root.appendingPathComponent("Searched drop.m4a")
-    try FileManager.default.copyItem(at: URL(fileURLWithPath: speechPath), to: source)
-    let original = try Data(contentsOf: source)
-    let modelURL = URL(fileURLWithPath: modelPath)
-    let modelBytes = try XCTUnwrap(modelURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
-    let importRoot = root.appendingPathComponent("Library", isDirectory: true)
-    try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
-    let player = RecoveredAudioPlayerFake()
-    let recovery = RecoveredSessionController(
-      recoveryFactory: {
-        try NativeRecordingPreparation.open(managedRoot: importRoot.path)
-      },
-      importedPlaybackLeaseProvider: { sessionId in
-        try NativeRecordingPreparation.open(managedRoot: importRoot.path)
-          .leaseImportedPlayback(sessionId: sessionId)
-      },
-      player: player
-    )
-    let live = LiveMicrophoneRecordingController(managedRoot: importRoot)
-    live.isLaunchRecoveryPending = { !recovery.captureSafetyComplete }
-    let store = RuntimeLibraryStore(
-      managedRoot: importRoot,
-      isLaunchRecoveryPending: { !recovery.captureSafetyComplete })
-    let speech = SpeechTranscriptionModel(managedRoot: importRoot)
-    let pressure = SystemPressureMonitor(libraryRoot: importRoot, samplesAutomatically: false)
-    let defaults = UserDefaults(
-      suiteName: "OpenScribe.Proof.HostedDropSearch.\(UUID().uuidString)")!
-    let scheduler = TranscriptionScheduler(
-      managedRoot: importRoot, speech: speech, store: store, liveRecording: live,
-      recovery: recovery, pressure: pressure, defaults: defaults)
-    recovery.recoverOnLaunch()
-    await recovery.waitForLaunchRecovery()
-    XCTAssertTrue(recovery.captureSafetyComplete)
-    await speech.refreshAndWait()
-    XCTAssertEqual(speech.readiness, .absent)
-    scheduler.reconsider()
-    let idle = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      scheduler.queue.isEmpty && scheduler.runningSessionId == nil && scheduler.hold == nil
-    }
-    XCTAssertTrue(idle, "queue=\(scheduler.queue) hold=\(String(describing: scheduler.hold))")
-    let adapter = ImportedMediaAuthorityAdapter(
-      startSecurityScope: { _ in true },
-      stopSecurityScope: { _ in },
-      canBeginImport: { live.canStart },
-      importer: { title, url in
-        try store.importManagedAudio(title: title, sourceURL: url)
-      }
-    )
-    let transcripts = TranscriptLibraryModel(managedRoot: importRoot)
-    let navigation = MainWorkspaceNavigation()
-    let view = ContentView(
-      store: store,
-      importedMediaAuthority: adapter,
-      liveRecording: live,
-      recoveredSessions: recovery,
-      transcripts: transcripts,
-      speech: speech,
-      scheduler: scheduler,
-      pressure: pressure,
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
-      navigation: navigation
-    )
-    let host = NSHostingView(rootView: view)
-    host.sizingOptions = []
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
-      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = host
-    window.setContentSize(NSSize(width: 1100, height: 720))
-    host.frame = window.contentLayoutRect
-    if #available(macOS 14, *) {
-      NSApplication.shared.activate()
-    }
-    window.makeKeyAndOrderFront(nil)
-    window.orderFrontRegardless()
-    defer { window.close() }
-    let ready = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      return self.dropDestination(in: host) != nil && self.hostedSearchField(in: host) != nil
-    }
-    let destination = try XCTUnwrap(self.dropDestination(in: host))
-    let field = try XCTUnwrap(self.hostedSearchField(in: host))
-    XCTAssertTrue(ready && window.contentView === host && field.isDescendant(of: host))
-    XCTAssertNil(self.bannerImportButton(in: host))
-    XCTAssertTrue(self.hostedResultButtons(containing: "recording", in: host).isEmpty)
-    let location = destination.convert(
-      NSPoint(x: destination.bounds.midX, y: destination.bounds.midY), to: nil)
-    let drag = AudioFileDrag(fileURL: source, window: window, location: location)
-    defer { drag.draggingPasteboard.releaseGlobally() }
-    let entered = destinationDragOperation("draggingEntered:", on: destination, info: drag)
-    let updated = destinationDragOperation("draggingUpdated:", on: destination, info: drag)
-    let prepared = destinationDragAccepted("prepareForDragOperation:", on: destination, info: drag)
-    let performed = destinationDragAccepted("performDragOperation:", on: destination, info: drag)
-    destinationDragEnded("concludeDragOperation:", on: destination, info: drag)
-    destinationDragEnded("draggingEnded:", on: destination, info: drag)
-    XCTAssertNotEqual(updated == 0 ? entered : updated, 0)
-    XCTAssertTrue(prepared && performed)
-    let staged = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      return adapter.pendingAudioImport?.urls == [source]
-        && self.bannerImportButton(in: host) != nil
-    }
-    XCTAssertTrue(staged && window.contentView === host, self.bannerProbe(in: host).joined(separator: "\n"))
-    let confirm = try XCTUnwrap(self.bannerImportButton(in: host))
-    XCTAssertTrue(confirm.isDescendant(of: host))
-    confirm.performClick(nil)
-    let imported = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
-      adapter.phase == .succeeded && adapter.importedSessionId != nil
-    }
-    XCTAssertTrue(imported, "phase=\(adapter.phase) message=\(adapter.statusMessage ?? "nil")")
-    XCTAssertNil(adapter.pendingAudioImport)
-    XCTAssertEqual(try Data(contentsOf: source), original)
-    let sessionId = try XCTUnwrap(adapter.importedSessionId)
-    let queued = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
-      scheduler.queue.map(\.sessionId) == [sessionId] && scheduler.hold == .noSpeechModel
-        && scheduler.runningSessionId == nil && speech.transcribingSessionId == nil
-    }
-    XCTAssertTrue(
-      queued,
-      "queue=\(scheduler.queue.map(\.sessionId)) hold=\(String(describing: scheduler.hold))"
-    )
-    let record = try XCTUnwrap(speech.models.first { $0.modelId == "whisper-small.en-q5_1" })
-    let installed = await speech.install(record, from: modelURL)
-    XCTAssertTrue(installed, speech.message ?? "")
-    let finished = await waitUntil(timeoutNanoseconds: 180_000_000_000) {
-      if case .finished = scheduler.state(for: sessionId) { return true }
-      return false
-    }
-    XCTAssertTrue(
-      finished,
-      "state=\(String(describing: scheduler.state(for: sessionId))) hold=\(String(describing: scheduler.hold)) running=\(String(describing: scheduler.runningSessionId)) message=\(speech.message ?? "")"
-    )
-    XCTAssertNil(recovery.playingSessionId)
-    XCTAssertNil(player.importedReceipt)
-    let listed = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      store.savedSessions.contains { $0.sessionId == sessionId && $0.playableMedia?.isPlayable == true }
-    }
-    XCTAssertTrue(listed, "saved=\(store.savedSessions.map(\.sessionId))")
-    let queryField = try XCTUnwrap(self.hostedSearchField(in: host))
-    XCTAssertTrue(queryField.isDescendant(of: host))
-    queryField.stringValue = "recording"
-    let matched = await waitUntil(timeoutNanoseconds: 10_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      return self.hostedResultButtons(containing: "recording", in: host).contains {
-        ($0.identifier?.rawValue ?? "").hasPrefix(sessionId + "#")
-      }
-    }
-    XCTAssertTrue(
-      matched && window.contentView === host,
-      "results=\(transcripts.searchResults.map(\.effectiveText)) message=\(transcripts.message ?? "nil")"
-    )
-    let match = try XCTUnwrap(
-      self.hostedResultButtons(containing: "recording", in: host).first {
-        ($0.identifier?.rawValue ?? "").hasPrefix(sessionId + "#")
-      })
-    XCTAssertTrue(match.isDescendant(of: host))
-    let key = try XCTUnwrap(match.identifier?.rawValue)
-    match.performClick(nil)
-    let playing = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      recovery.playingSessionId == sessionId && player.importedReceipt?.isEmpty == false
-    }
-    let hit = transcripts.searchResults.first { "\($0.sessionId)#\($0.sequence)" == key }
-    XCTAssertTrue(
-      playing,
-      "playing=\(recovery.playingSessionId ?? "nil") error=\(recovery.errorMessage ?? "nil") start=\(String(describing: player.importedStartNanoseconds)) hit=\(String(describing: hit?.startNanoseconds))"
-    )
-    let opened = try XCTUnwrap(hit)
-    XCTAssertEqual(opened.sessionId, sessionId)
-    XCTAssertTrue(opened.effectiveText.localizedCaseInsensitiveContains("recording"))
-    XCTAssertGreaterThan(opened.endNanoseconds, opened.startNanoseconds)
-    XCTAssertEqual(navigation.selectedSessionId, sessionId)
-    XCTAssertEqual(recovery.activePlaybackSessionId, sessionId)
-    XCTAssertEqual(player.importedStartNanoseconds, opened.startNanoseconds)
-    XCTAssertNotNil(player.retainedLease)
-    XCTAssertNil(recovery.errorMessage)
-    XCTAssertEqual(try Data(contentsOf: source), original)
-    XCTAssertEqual(try modelURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, modelBytes)
-    withExtendedLifetime(store) {}
-    withExtendedLifetime(live) {}
-    withExtendedLifetime(recovery) {}
-    withExtendedLifetime(player) {}
-    withExtendedLifetime(speech) {}
-    withExtendedLifetime(scheduler) {}
-    withExtendedLifetime(pressure) {}
-    withExtendedLifetime(window) {}
-    withExtendedLifetime(drag) {}
   }
 
   /// A Finder-format file URL dropped on the hosted library imports when the
@@ -5838,13 +5102,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       speech: speech,
       scheduler: scheduler,
       pressure: pressure,
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
+      context: idleHostedContext(),
       navigation: navigation,
       exportTranscriptDestination: { _ in exportURL }
     )
@@ -6021,542 +5279,6 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     withExtendedLifetime(drag) {}
   }
 
-  /// A confirmed drop is transcribed by the automatic queue. The hosted review
-  /// strip then names the speaker, saves a correction, and exports Markdown.
-  /// The test does not call `stageDroppedAudio`, `confirmPendingAudioImport`,
-  /// `load`, `assignSpeaker`, `renameSpeaker`, `correct`, or `export`.
-  func testAHostedDropConfirmedFromTheBannerReviewsAndExports() async throws {
-    let environment = ProcessInfo.processInfo.environment
-    guard let modelPath = environment["OPEN_SCRIBE_WHISPER_MODEL"],
-      let speechPath = environment["OPEN_SCRIBE_WHISPER_SPEECH_M4A"]
-    else {
-      throw XCTSkip(
-        "Set OPEN_SCRIBE_WHISPER_MODEL and OPEN_SCRIBE_WHISPER_SPEECH_M4A for the hosted drop.")
-    }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "open-scribe-drop-review-export-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let source = root.appendingPathComponent("Reviewed drop.m4a")
-    try FileManager.default.copyItem(at: URL(fileURLWithPath: speechPath), to: source)
-    let original = try Data(contentsOf: source)
-    let modelURL = URL(fileURLWithPath: modelPath)
-    let modelBytes = try XCTUnwrap(modelURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
-    let exportURL = root.appendingPathComponent("Reviewed drop.md")
-    let importRoot = root.appendingPathComponent("Library", isDirectory: true)
-    try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
-    let recovery = RecoveredSessionController(
-      recoveryFactory: {
-        try NativeRecordingPreparation.open(managedRoot: importRoot.path)
-      },
-      importedPlaybackLeaseProvider: { sessionId in
-        try NativeRecordingPreparation.open(managedRoot: importRoot.path)
-          .leaseImportedPlayback(sessionId: sessionId)
-      },
-      player: RecoveredAudioPlayerFake()
-    )
-    let live = LiveMicrophoneRecordingController(managedRoot: importRoot)
-    live.isLaunchRecoveryPending = { !recovery.captureSafetyComplete }
-    let store = RuntimeLibraryStore(
-      managedRoot: importRoot,
-      isLaunchRecoveryPending: { !recovery.captureSafetyComplete })
-    let speech = SpeechTranscriptionModel(managedRoot: importRoot)
-    let pressure = SystemPressureMonitor(libraryRoot: importRoot, samplesAutomatically: false)
-    let defaults = UserDefaults(
-      suiteName: "OpenScribe.Proof.HostedDropReview.\(UUID().uuidString)")!
-    let scheduler = TranscriptionScheduler(
-      managedRoot: importRoot, speech: speech, store: store, liveRecording: live,
-      recovery: recovery, pressure: pressure, defaults: defaults)
-    recovery.recoverOnLaunch()
-    await recovery.waitForLaunchRecovery()
-    XCTAssertTrue(recovery.captureSafetyComplete)
-    await speech.refreshAndWait()
-    XCTAssertEqual(speech.readiness, .absent)
-    scheduler.reconsider()
-    let idle = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      scheduler.queue.isEmpty && scheduler.runningSessionId == nil && scheduler.hold == nil
-    }
-    XCTAssertTrue(idle, "queue=\(scheduler.queue) hold=\(String(describing: scheduler.hold))")
-    let adapter = ImportedMediaAuthorityAdapter(
-      startSecurityScope: { _ in true },
-      stopSecurityScope: { _ in },
-      canBeginImport: { live.canStart },
-      importer: { title, url in
-        try store.importManagedAudio(title: title, sourceURL: url)
-      }
-    )
-    let transcripts = TranscriptLibraryModel(managedRoot: importRoot)
-    let navigation = MainWorkspaceNavigation()
-    let speakerName = "Riley"
-    let revised = "The recording stays on this Mac after review."
-    let view = ContentView(
-      store: store,
-      importedMediaAuthority: adapter,
-      liveRecording: live,
-      recoveredSessions: recovery,
-      transcripts: transcripts,
-      speech: speech,
-      scheduler: scheduler,
-      pressure: pressure,
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
-      navigation: navigation,
-      exportTranscriptDestination: { _ in exportURL }
-    )
-    let host = NSHostingView(rootView: view)
-    host.sizingOptions = []
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
-      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = host
-    window.setContentSize(NSSize(width: 1100, height: 720))
-    host.frame = window.contentLayoutRect
-    if #available(macOS 14, *) {
-      NSApplication.shared.activate()
-    }
-    window.makeKeyAndOrderFront(nil)
-    window.orderFrontRegardless()
-    defer { window.close() }
-    let ready = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      return self.dropDestination(in: host) != nil
-    }
-    let destination = try XCTUnwrap(self.dropDestination(in: host))
-    XCTAssertTrue(ready && window.contentView === host && destination.isDescendant(of: host))
-    XCTAssertNil(self.bannerImportButton(in: host))
-    let location = destination.convert(
-      NSPoint(x: destination.bounds.midX, y: destination.bounds.midY), to: nil)
-    let drag = AudioFileDrag(fileURL: source, window: window, location: location)
-    defer { drag.draggingPasteboard.releaseGlobally() }
-    let entered = destinationDragOperation("draggingEntered:", on: destination, info: drag)
-    let updated = destinationDragOperation("draggingUpdated:", on: destination, info: drag)
-    let prepared = destinationDragAccepted("prepareForDragOperation:", on: destination, info: drag)
-    let performed = destinationDragAccepted("performDragOperation:", on: destination, info: drag)
-    destinationDragEnded("concludeDragOperation:", on: destination, info: drag)
-    destinationDragEnded("draggingEnded:", on: destination, info: drag)
-    XCTAssertNotEqual(updated == 0 ? entered : updated, 0)
-    XCTAssertTrue(prepared && performed)
-    let staged = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      return adapter.pendingAudioImport?.urls == [source]
-        && self.bannerImportButton(in: host) != nil
-    }
-    XCTAssertTrue(staged && window.contentView === host, self.bannerProbe(in: host).joined(separator: "\n"))
-    let confirm = try XCTUnwrap(self.bannerImportButton(in: host))
-    XCTAssertTrue(confirm.isDescendant(of: host))
-    confirm.performClick(nil)
-    let imported = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
-      adapter.phase == .succeeded && adapter.importedSessionId != nil
-    }
-    XCTAssertTrue(imported, "phase=\(adapter.phase) message=\(adapter.statusMessage ?? "nil")")
-    XCTAssertNil(adapter.pendingAudioImport)
-    XCTAssertEqual(try Data(contentsOf: source), original)
-    let sessionId = try XCTUnwrap(adapter.importedSessionId)
-    let queued = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
-      scheduler.queue.map(\.sessionId) == [sessionId] && scheduler.hold == .noSpeechModel
-        && scheduler.runningSessionId == nil && speech.transcribingSessionId == nil
-    }
-    XCTAssertTrue(
-      queued,
-      "queue=\(scheduler.queue.map(\.sessionId)) hold=\(String(describing: scheduler.hold))"
-    )
-    let record = try XCTUnwrap(speech.models.first { $0.modelId == "whisper-small.en-q5_1" })
-    let installed = await speech.install(record, from: modelURL)
-    XCTAssertTrue(installed, speech.message ?? "")
-    let finished = await waitUntil(timeoutNanoseconds: 180_000_000_000) {
-      if case .finished = scheduler.state(for: sessionId) { return true }
-      return false
-    }
-    XCTAssertTrue(
-      finished,
-      "state=\(String(describing: scheduler.state(for: sessionId))) hold=\(String(describing: scheduler.hold)) running=\(String(describing: scheduler.runningSessionId)) message=\(speech.message ?? "")"
-    )
-    let listed = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      store.savedSessions.contains { $0.sessionId == sessionId && $0.playableMedia?.isPlayable == true }
-        && navigation.selectedSessionId == sessionId
-    }
-    XCTAssertTrue(listed, "saved=\(store.savedSessions.map(\.sessionId)) selected=\(navigation.selectedSessionId ?? "nil")")
-    let reviewReady = await waitUntil(timeoutNanoseconds: 20_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      guard let segment = transcripts.segments.first(where: { $0.finality != .draft }),
-        transcripts.sessionId == sessionId
-      else { return false }
-      let stamp = TranscriptSection.timestamp(segment.startNanoseconds)
-      let nameLabel = ConversationControlLabels.nameSpeakerAccessibility(
-        stamp: stamp, label: segment.speakerLabel)
-      return self.hostedActionButton(labeled: nameLabel, in: host) != nil
-        && self.hostedActionButton(
-          labeled: ConversationControlLabels.correctAccessibility(stamp: stamp), in: host) != nil
-        && self.hostedActionButton(
-          labeled: ConversationControlLabels.exportTranscript, in: host) != nil
-    }
-    XCTAssertTrue(
-      reviewReady && window.contentView === host,
-      "segments=\(transcripts.segments.map(\.effectiveText)) message=\(transcripts.message ?? "nil")\n\(self.reviewProbe(in: host))"
-    )
-    let segment = try XCTUnwrap(transcripts.segments.first { $0.finality != .draft })
-    let stamp = TranscriptSection.timestamp(segment.startNanoseconds)
-    let nameLabel = ConversationControlLabels.nameSpeakerAccessibility(
-      stamp: stamp, label: segment.speakerLabel)
-    let nameButton = try XCTUnwrap(self.hostedActionButton(labeled: nameLabel, in: host))
-    XCTAssertTrue(nameButton.isDescendant(of: host))
-    nameButton.performClick(nil)
-    let nameShown = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      return self.hostedLabeledField(labeled: "Person's name", in: host) != nil
-        && self.hostedActionButton(labeled: "Save speaker", in: host) != nil
-    }
-    XCTAssertTrue(nameShown && window.contentView === host, self.reviewProbe(in: host))
-    let nameField = try XCTUnwrap(self.hostedLabeledField(labeled: "Person's name", in: host))
-    nameField.stringValue = speakerName
-    let saveSpeaker = try XCTUnwrap(self.hostedActionButton(labeled: "Save speaker", in: host))
-    XCTAssertTrue(saveSpeaker.isEnabled && saveSpeaker.isDescendant(of: host), self.reviewProbe(in: host))
-    saveSpeaker.performClick(nil)
-    let named = await waitUntil(timeoutNanoseconds: 10_000_000_000) {
-      transcripts.segments.first { $0.id == segment.id }?.speakerLabel == speakerName
-    }
-    XCTAssertTrue(named, "labels=\(transcripts.segments.map(\.speakerLabel)) message=\(transcripts.message ?? "nil")")
-    let correctLabel = ConversationControlLabels.correctAccessibility(stamp: stamp)
-    let correctButton = try XCTUnwrap(self.hostedActionButton(labeled: correctLabel, in: host))
-    XCTAssertTrue(correctButton.isDescendant(of: host))
-    correctButton.performClick(nil)
-    let editor = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      return self.hostedLabeledField(labeled: "Corrected text", in: host) != nil
-        && self.hostedActionButton(labeled: "Save correction", in: host) != nil
-    }
-    XCTAssertTrue(editor && window.contentView === host, self.reviewProbe(in: host))
-    let correctionField = try XCTUnwrap(self.hostedLabeledField(labeled: "Corrected text", in: host))
-    correctionField.stringValue = revised
-    let saveCorrection = try XCTUnwrap(self.hostedActionButton(labeled: "Save correction", in: host))
-    XCTAssertTrue(
-      saveCorrection.isEnabled && saveCorrection.isDescendant(of: host), self.reviewProbe(in: host))
-    saveCorrection.performClick(nil)
-    let corrected = await waitUntil(timeoutNanoseconds: 10_000_000_000) {
-      let passage = transcripts.segments.first { $0.id == segment.id }
-      return passage?.effectiveText == revised && passage?.corrected == true
-        && passage?.speakerLabel == speakerName
-    }
-    XCTAssertTrue(
-      corrected, "text=\(transcripts.segments.map(\.effectiveText)) message=\(transcripts.message ?? "nil")")
-    let export = try XCTUnwrap(
-      self.hostedActionButton(labeled: ConversationControlLabels.exportTranscript, in: host))
-    XCTAssertTrue(export.isEnabled && export.isDescendant(of: host))
-    export.performClick(nil)
-    let wrote = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
-      guard let text = try? String(contentsOf: exportURL, encoding: .utf8) else { return false }
-      return text.contains(speakerName) && text.contains(revised)
-    }
-    XCTAssertTrue(wrote, "message=\(transcripts.message ?? "nil")")
-    let markdown = try String(contentsOf: exportURL, encoding: .utf8)
-    XCTAssertTrue(markdown.contains(speakerName))
-    XCTAssertTrue(markdown.contains(revised))
-    XCTAssertEqual(try Data(contentsOf: source), original)
-    XCTAssertEqual(try modelURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, modelBytes)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: exportURL.path) == false)
-    withExtendedLifetime(store) {}
-    withExtendedLifetime(live) {}
-    withExtendedLifetime(recovery) {}
-    withExtendedLifetime(speech) {}
-    withExtendedLifetime(scheduler) {}
-    withExtendedLifetime(pressure) {}
-    withExtendedLifetime(window) {}
-    withExtendedLifetime(drag) {}
-  }
-
-  /// A file dropped on the hosted library imports when that same hosting view's
-  /// banner button is pressed. The imported item then plays, transcribes through
-  /// the automatic queue, and accepts speaker review, search, correction, and
-  /// export. The test does not call `stageDroppedAudio`, `confirmPendingAudioImport`,
-  /// or `transcribe`. Set `OPEN_SCRIBE_WHISPER_MODEL` and
-  /// `OPEN_SCRIBE_WHISPER_SPEECH_M4A` (`TEST_RUNNER_` prefix under xcodebuild).
-  func testAHostedDropConfirmedFromTheBannerImportsAndLeavesTheOriginal() async throws {
-    let environment = ProcessInfo.processInfo.environment
-    guard let modelPath = environment["OPEN_SCRIBE_WHISPER_MODEL"],
-      let speechPath = environment["OPEN_SCRIBE_WHISPER_SPEECH_M4A"]
-    else {
-      throw XCTSkip(
-        "Set OPEN_SCRIBE_WHISPER_MODEL and OPEN_SCRIBE_WHISPER_SPEECH_M4A for the hosted drop.")
-    }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "open-scribe-drop-confirm-\(UUID().uuidString)", isDirectory: true)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-    defer { try? FileManager.default.removeItem(at: root) }
-    let source = root.appendingPathComponent("Dropped memo.m4a")
-    try FileManager.default.copyItem(at: URL(fileURLWithPath: speechPath), to: source)
-    let original = try Data(contentsOf: source)
-    let modelURL = URL(fileURLWithPath: modelPath)
-    let modelBytes = try XCTUnwrap(modelURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
-    let importRoot = root.appendingPathComponent("Library", isDirectory: true)
-    try FileManager.default.createDirectory(at: importRoot, withIntermediateDirectories: false)
-    let recovery = RecoveredSessionController(managedRoot: importRoot)
-    let live = LiveMicrophoneRecordingController(managedRoot: importRoot)
-    live.isLaunchRecoveryPending = { !recovery.captureSafetyComplete }
-    let store = RuntimeLibraryStore(
-      managedRoot: importRoot,
-      isLaunchRecoveryPending: { !recovery.captureSafetyComplete })
-    let speech = SpeechTranscriptionModel(managedRoot: importRoot)
-    let pressure = SystemPressureMonitor(libraryRoot: importRoot)
-    let defaults = UserDefaults(
-      suiteName: "OpenScribe.Proof.HostedDrop.\(UUID().uuidString)")!
-    let scheduler = TranscriptionScheduler(
-      managedRoot: importRoot, speech: speech, store: store, liveRecording: live,
-      recovery: recovery, pressure: pressure, defaults: defaults)
-    recovery.recoverOnLaunch()
-    await recovery.waitForLaunchRecovery()
-    XCTAssertTrue(recovery.captureSafetyComplete)
-    await speech.refreshAndWait()
-    XCTAssertEqual(speech.readiness, .absent)
-    scheduler.reconsider()
-    let idle = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      scheduler.queue.isEmpty && scheduler.runningSessionId == nil && scheduler.hold == nil
-    }
-    XCTAssertTrue(idle, "queue=\(scheduler.queue) hold=\(String(describing: scheduler.hold))")
-    let adapter = ImportedMediaAuthorityAdapter(
-      startSecurityScope: { _ in true },
-      stopSecurityScope: { _ in },
-      canBeginImport: { live.canStart },
-      importer: { title, url in
-        try store.importManagedAudio(title: title, sourceURL: url)
-      }
-    )
-    let transcripts = TranscriptLibraryModel(managedRoot: importRoot)
-    let view = ContentView(
-      store: store,
-      importedMediaAuthority: adapter,
-      liveRecording: live,
-      recoveredSessions: recovery,
-      transcripts: transcripts,
-      speech: speech,
-      scheduler: scheduler,
-      pressure: pressure,
-      context: ContextScopeModel(
-        binding: { nil },
-        frames: IdleContextFrames(),
-        permissionCheck: { .denied },
-        permissionRequest: { .denied },
-        topology: { [] }
-      ),
-      navigation: MainWorkspaceNavigation()
-    )
-    let host = NSHostingView(rootView: view)
-    let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
-      styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-    window.isReleasedWhenClosed = false
-    window.contentView = host
-    window.setContentSize(NSSize(width: 1100, height: 720))
-    host.frame = window.contentLayoutRect
-    if #available(macOS 14, *) {
-      NSApplication.shared.activate()
-    }
-    window.makeKeyAndOrderFront(nil)
-    window.orderFrontRegardless()
-    defer { window.close() }
-    let shown = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
-      host.layoutSubtreeIfNeeded()
-      window.displayIfNeeded()
-      return dropDestination(in: host) != nil
-    }
-    let destination = try XCTUnwrap(dropDestination(in: host))
-    XCTAssertTrue(shown, "class=\(type(of: destination))")
-    XCTAssertNil(bannerImportButton(in: host))
-    let location = destination.convert(
-      NSPoint(x: destination.bounds.midX, y: destination.bounds.midY), to: nil)
-    let drag = AudioFileDrag(fileURL: source, window: window, location: location)
-    defer { drag.draggingPasteboard.releaseGlobally() }
-    let entered = destinationDragOperation("draggingEntered:", on: destination, info: drag)
-    let updated = destinationDragOperation("draggingUpdated:", on: destination, info: drag)
-    let prepared = destinationDragAccepted("prepareForDragOperation:", on: destination, info: drag)
-    let performed = destinationDragAccepted("performDragOperation:", on: destination, info: drag)
-    destinationDragEnded("concludeDragOperation:", on: destination, info: drag)
-    destinationDragEnded("draggingEnded:", on: destination, info: drag)
-    XCTAssertTrue(
-      prepared && performed,
-      "class=\(type(of: destination)) entered=\(entered) updated=\(updated) prepared=\(prepared) performed=\(performed) classes=\(drag.requestedClasses)"
-    )
-    let staged = await waitUntil {
-      adapter.pendingAudioImport?.urls == [source]
-    }
-    XCTAssertTrue(
-      staged,
-      "performed=\(performed) classes=\(drag.requestedClasses) phase=\(adapter.phase) message=\(adapter.statusMessage ?? "nil")"
-    )
-    XCTAssertEqual(adapter.phase, .idle)
-    XCTAssertTrue(store.savedSessions.isEmpty)
-    XCTAssertTrue(window.contentView === host)
-    let banner = await waitUntilPumped(host, window: window) {
-      bannerImportButton(in: host) != nil
-    }
-    let button = bannerImportButton(in: host)
-    XCTAssertTrue(
-      banner && button != nil && window.contentView === host,
-      "key=\(window.isKeyWindow) bounds=\(host.bounds) pending=\(String(describing: adapter.pendingAudioImport?.urls)) banner=\(bannerProbe(in: host)) proxies=\(focusProxyProbe(in: host))"
-    )
-    let control = try XCTUnwrap(button)
-    XCTAssertTrue(control.isDescendant(of: host))
-    XCTAssertTrue(control.window === window)
-    XCTAssertFalse(control.isHidden)
-    window.displayIfNeeded()
-    click(control)
-    let imported = await waitUntil { adapter.phase == .succeeded }
-    XCTAssertTrue(
-      imported,
-      "phase=\(adapter.phase) frame=\(control.frame) pending=\(String(describing: adapter.pendingAudioImport))"
-    )
-    XCTAssertNil(adapter.pendingAudioImport)
-    XCTAssertNotNil(adapter.importedSessionId)
-    XCTAssertEqual(try Data(contentsOf: source), original)
-    let sessionId = try XCTUnwrap(adapter.importedSessionId)
-    let queued = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
-      scheduler.queue.map(\.sessionId) == [sessionId] && scheduler.hold == .noSpeechModel
-        && scheduler.runningSessionId == nil && speech.transcribingSessionId == nil
-    }
-    XCTAssertTrue(
-      queued,
-      "queue=\(scheduler.queue.map(\.sessionId)) hold=\(String(describing: scheduler.hold))"
-    )
-    XCTAssertEqual(scheduler.queue.first?.requestedByUser, false)
-    let managedCopy = try XCTUnwrap(importedAudioFile(under: importRoot))
-    let managedBefore = try Data(contentsOf: managedCopy)
-    let record = try XCTUnwrap(speech.models.first { $0.modelId == "whisper-small.en-q5_1" })
-    let installed = await speech.install(record, from: modelURL)
-    XCTAssertTrue(installed, speech.message ?? "")
-    let finished = await waitUntil(timeoutNanoseconds: 180_000_000_000) {
-      if case .finished = scheduler.state(for: sessionId) { return true }
-      return false
-    }
-    XCTAssertTrue(
-      finished,
-      "state=\(String(describing: scheduler.state(for: sessionId))) hold=\(String(describing: scheduler.hold)) running=\(String(describing: scheduler.runningSessionId)) message=\(speech.message ?? "")"
-    )
-    await transcripts.load(sessionId: sessionId)
-    XCTAssertEqual(transcripts.availability, .final)
-    let machine = try XCTUnwrap(
-      transcripts.segments.first {
-        $0.effectiveText.localizedCaseInsensitiveContains("recording safe")
-      })
-    await transcripts.search("recording")
-    let hit = try XCTUnwrap(
-      transcripts.searchResults.first {
-        $0.sessionId == sessionId && $0.effectiveText.localizedCaseInsensitiveContains("recording")
-      })
-    XCTAssertGreaterThan(hit.endNanoseconds, hit.startNanoseconds)
-    let preparation = try NativeRecordingPreparation.open(managedRoot: importRoot.path)
-    let saved = try XCTUnwrap(
-      try preparation.runtimeLibrarySnapshot().savedSessions.first { $0.sessionId == sessionId })
-    let session = RuntimeSessionPresentation(native: saved)
-    XCTAssertEqual(session.playableMedia?.isPlayable, true)
-    let player = RecoveredAudioPlayer(outputMode: .silent)
-    let playback = RecoveredSessionController(
-      recoveryFactory: { try NativeRecordingPreparation.open(managedRoot: importRoot.path) },
-      importedPlaybackLeaseProvider: { id in
-        try NativeRecordingPreparation.open(managedRoot: importRoot.path)
-          .leaseImportedPlayback(sessionId: id)
-      },
-      player: player)
-    playback.play(session, startNanoseconds: hit.startNanoseconds)
-    await assertEventually { playback.playingSessionId == sessionId }
-    XCTAssertNil(playback.errorMessage)
-    playback.stopPlayback()
-    let beginning = try sampleImported(preparation: preparation, sessionId: sessionId, frame: 0)
-    let later = try sampleImported(preparation: preparation, sessionId: sessionId, frame: 24_000)
-    XCTAssertEqual(beginning.count, later.count)
-    XCTAssertGreaterThan(beginning.count, 1)
-    XCTAssertNotEqual(beginning, later)
-    XCTAssertFalse(beginning.allSatisfy { $0 == 0 } && later.allSatisfy { $0 == 0 })
-    let renamed = await transcripts.renameSpeaker(trackId: machine.trackId, label: " Dana ")
-    XCTAssertTrue(renamed, transcripts.message ?? "")
-    let named = try XCTUnwrap(transcripts.segments.first { $0.sequence == machine.sequence })
-    XCTAssertEqual(named.speakerLabel, "Dana")
-    XCTAssertTrue(named.speakerNamedByUser)
-    XCTAssertEqual(named.verbatimText, machine.verbatimText)
-    let savedCorrection = await transcripts.correct(named, text: "The recording stays on this Mac.")
-    XCTAssertTrue(savedCorrection, transcripts.message ?? "")
-    let corrected = try XCTUnwrap(transcripts.segments.first { $0.sequence == machine.sequence })
-    XCTAssertEqual(corrected.verbatimText, machine.verbatimText)
-    XCTAssertEqual(corrected.effectiveText, "The recording stays on this Mac.")
-    XCTAssertTrue(corrected.corrected)
-    XCTAssertEqual(corrected.speakerLabel, "Dana")
-    await transcripts.search("stays on this Mac")
-    XCTAssertTrue(
-      transcripts.searchResults.contains {
-        $0.sessionId == sessionId
-          && $0.effectiveText.localizedCaseInsensitiveContains("stays on this Mac")
-      })
-    let markdown = root.appendingPathComponent("Dropped.md")
-    let wroteMarkdown = await transcripts.export(format: .markdown, to: markdown)
-    XCTAssertTrue(wroteMarkdown, transcripts.message ?? "")
-    let markdownText = try String(contentsOf: markdown, encoding: .utf8)
-    XCTAssertTrue(markdownText.localizedCaseInsensitiveContains("Dana"))
-    XCTAssertTrue(markdownText.localizedCaseInsensitiveContains("stays on this Mac"))
-    let jsonURL = root.appendingPathComponent("Dropped.json")
-    let wroteJSON = await transcripts.export(format: .transcriptJson, to: jsonURL)
-    XCTAssertTrue(wroteJSON, transcripts.message ?? "")
-    let document = try XCTUnwrap(
-      JSONSerialization.jsonObject(with: Data(contentsOf: jsonURL)) as? [String: Any])
-    let exportedSegments = try XCTUnwrap(document["segments"] as? [[String: Any]])
-    let exported = try XCTUnwrap(
-      exportedSegments.first {
-        ($0["effective_text"] as? String) == "The recording stays on this Mac."
-      })
-    XCTAssertEqual(exported["verbatim_text"] as? String, machine.verbatimText)
-    XCTAssertNotEqual(exported["verbatim_text"] as? String, exported["effective_text"] as? String)
-    let exportedAudio = root.appendingPathComponent("Exported.m4a")
-    let wroteAudio = await transcripts.export(.original, to: exportedAudio)
-    XCTAssertTrue(wroteAudio, transcripts.message ?? "")
-    XCTAssertEqual(try Data(contentsOf: exportedAudio), managedBefore)
-    XCTAssertEqual(try Data(contentsOf: managedCopy), managedBefore)
-    XCTAssertEqual(try Data(contentsOf: source), original)
-    XCTAssertEqual(try modelURL.resourceValues(forKeys: [.fileSizeKey]).fileSize, modelBytes)
-    withExtendedLifetime(store) {}
-    withExtendedLifetime(live) {}
-    withExtendedLifetime(recovery) {}
-    withExtendedLifetime(window) {}
-    withExtendedLifetime(drag) {}
-    withExtendedLifetime(scheduler) {}
-    withExtendedLifetime(speech) {}
-    withExtendedLifetime(pressure) {}
-    withExtendedLifetime(playback) {}
-    withExtendedLifetime(player) {}
-  }
-
-  /// Mono 16-bit 48 kHz CAF the uncompressed importer accepts. The first
-  /// sample is the same formula the later assertion reads back.
-  private func recoverableCaf(frames: Int) -> Data {
-    var data = Data()
-    data.append(contentsOf: [0x63, 0x61, 0x66, 0x66, 0x00, 0x01, 0x00, 0x00])
-    data.append(contentsOf: Array("desc".utf8))
-    func appendBig(_ value: some FixedWidthInteger) {
-      withUnsafeBytes(of: value.bigEndian) { data.append(contentsOf: $0) }
-    }
-    func appendLittle(_ value: some FixedWidthInteger) {
-      withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
-    }
-    appendBig(Int64(32))
-    appendBig(UInt64(Double(48_000).bitPattern))
-    data.append(contentsOf: Array("lpcm".utf8))
-    for value in [UInt32(2), 2, 1, 1, 16] {
-      appendBig(value)
-    }
-    data.append(contentsOf: Array("data".utf8))
-    appendBig(Int64(-1))
-    appendBig(UInt32(0))
-    for frame in 0..<frames {
-      appendLittle(Int16(((frame % 997) - 498) * 31))
-    }
-    return data
-  }
-
   private func cafFiles(under root: URL) throws -> [Data] {
     guard let enumerator = FileManager.default.enumerator(
       at: root, includingPropertiesForKeys: [.isRegularFileKey])
@@ -6572,21 +5294,10 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   }
 
   private func dropDestination(in root: NSView) -> NSView? {
-    var matched: NSView?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if view.accessibilityIdentifier() == "Audio drop",
-        view.responds(to: NSSelectorFromString("performDragOperation:"))
-      {
-        matched = view
-        return
-      }
-      for child in view.subviews {
-        walk(child)
-      }
+    root.firstHostedView(of: NSView.self) {
+      $0.accessibilityIdentifier() == "Audio drop"
+        && $0.responds(to: NSSelectorFromString("performDragOperation:"))
     }
-    walk(root)
-    return matched
   }
 
   private func destinationDragOperation(
@@ -6655,22 +5366,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
 
   /// The AppKit Cancel button the drop host reveals beside Import.
   private func bannerCancelButton(in root: NSView) -> NSButton? {
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityLabel() == cancelControlLabel,
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedAction { $0.accessibilityLabel() == cancelControlLabel }
   }
 
   /// Seatbelt profile matching the local-only harness: default allow, IP denied.
@@ -6710,47 +5406,11 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   }
 
   private func hostedSearchField(in root: NSView) -> NSSearchField? {
-    var matched: NSSearchField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSSearchField {
-        let label = field.accessibilityLabel() ?? ""
-        let placeholder = field.placeholderString ?? ""
-        let identifier = field.accessibilityIdentifier() ?? ""
-        let named =
-          label == "Search transcripts" || placeholder == "Search transcripts"
-          || identifier == "Search transcripts"
-        if named, field.isHidden == false, field.isHiddenOrHasHiddenAncestor == false,
-          field.frame.width > 1, field.frame.height > 1
-        {
-          matched = field
-        }
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.hostedTranscriptSearchField
   }
 
   private func hostedResultButtons(containing text: String, in root: NSView) -> [NSButton] {
-    var matched: [NSButton] = []
-    func walk(_ view: NSView) {
-      if let button = view as? NSButton, !(button is NSPopUpButton) {
-        let label = button.accessibilityLabel() ?? ""
-        let visible =
-          button.isHidden == false && button.isHiddenOrHasHiddenAncestor == false
-          && button.frame.width > 1 && button.frame.height > 1
-        if visible,
-          button.title.localizedCaseInsensitiveContains(text)
-            || label.localizedCaseInsensitiveContains(text)
-        {
-          matched.append(button)
-        }
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.hostedResultButtons { $0.localizedCaseInsensitiveContains(text) }
   }
 
   private let playConversationLabel = "Play conversation audio"
@@ -6771,62 +5431,17 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
 
   private func recordingShortcutButton(_ identifier: String, in window: NSWindow) -> NSButton? {
     guard let root = window.contentView?.superview ?? window.contentView else { return nil }
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityIdentifier() == identifier,
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    return root.firstHostedAction { $0.accessibilityIdentifier() == identifier }
   }
 
   private func pauseRecordingButton(in window: NSWindow) -> NSButton? {
     guard let root = window.contentView?.superview ?? window.contentView else { return nil }
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityIdentifier() == "Pause recording",
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    return root.firstHostedAction { $0.accessibilityIdentifier() == "Pause recording" }
   }
 
   private func toolbarStopButton(in window: NSWindow) -> NSButton? {
     guard let root = window.contentView?.superview ?? window.contentView else { return nil }
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityIdentifier() == "Toolbar stop",
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    return root.firstHostedAction { $0.accessibilityIdentifier() == "Toolbar stop" }
   }
 
   private func keyDownEvent(
@@ -6848,149 +5463,46 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
 
   private func toolbarRecordButton(in window: NSWindow) -> NSButton? {
     guard let root = window.contentView?.superview ?? window.contentView else { return nil }
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityIdentifier() == "Toolbar record",
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    return root.firstHostedAction { $0.accessibilityIdentifier() == "Toolbar record" }
   }
 
   private func menuBarStopButton(in root: NSView) -> NSButton? {
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityIdentifier() == "Menu bar stop",
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedAction { $0.accessibilityIdentifier() == "Menu bar stop" }
   }
 
   private func menuBarRecordButton(in root: NSView) -> NSButton? {
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityIdentifier() == "Menu bar record",
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedAction { $0.accessibilityIdentifier() == "Menu bar record" }
   }
 
   private func recordConversationButton(in root: NSView) -> NSButton? {
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityIdentifier() == "Record conversation",
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedAction { $0.accessibilityIdentifier() == "Record conversation" }
   }
 
   private func hostedActionButton(labeled label: String, in root: NSView) -> NSButton? {
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityLabel() == label,
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedAction { $0.accessibilityLabel() == label }
   }
 
   /// The live marker stamp. Its spoken label is "Marker at" or "Marker, … at".
   private func liveMarkerStampField(in root: NSView) -> NSTextField? {
-    var matched: NSTextField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSTextField,
-        let label = field.accessibilityLabel(),
-        (label.hasPrefix("Marker at ") || label.hasPrefix("Marker, ")),
-        field.isHidden == false,
-        field.isHiddenOrHasHiddenAncestor == false,
-        field.frame.width > 1,
-        field.frame.height > 1
-      {
-        matched = field
-      }
-      for child in view.subviews { walk(child) }
+    root.firstHostedView(of: NSTextField.self) { field in
+      guard let label = field.accessibilityLabel() else { return false }
+      return field.isVisibleHostedControl && (label.hasPrefix("Marker at ") || label.hasPrefix("Marker, "))
     }
-    walk(root)
-    return matched
   }
 
   private func hostedLabeledField(labeled label: String, in root: NSView) -> NSTextField? {
-    var matched: NSTextField?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let field = view as? NSTextField,
-        field.accessibilityLabel() == label,
-        field.isHidden == false,
-        field.isHiddenOrHasHiddenAncestor == false,
-        field.frame.width > 1,
-        field.frame.height > 1
-      {
-        matched = field
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedView(of: NSTextField.self) { $0.isVisibleHostedControl && $0.accessibilityLabel() == label }
   }
 
   private func reviewProbe(in root: NSView) -> String {
     var lines: [String] = []
-    func walk(_ view: NSView) {
+    root.visitHostedViews { view in
       if view.accessibilityIdentifier() == "Imported review"
         || view.accessibilityIdentifier() == "Speaker review"
         || view.accessibilityIdentifier() == "Correct transcript text"
       {
         lines.append(
-          "banner id=\(view.accessibilityIdentifier() ?? "") frame=\(view.frame) hidden=\(view.isHidden)"
+          "banner id=\(view.accessibilityIdentifier()) frame=\(view.frame) hidden=\(view.isHidden)"
         )
       }
       if let button = view as? NSButton {
@@ -7005,105 +5517,65 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
           )
         }
       }
-      for child in view.subviews { walk(child) }
     }
-    walk(root)
     return lines.joined(separator: "\n")
   }
 
   /// The AppKit Play button the host reveals after a confirmed import is selected.
   private func playConversationButton(in root: NSView) -> NSButton? {
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton, !(button is NSPopUpButton),
-        button.accessibilityLabel() == playConversationLabel,
-        button.isHidden == false,
-        button.isHiddenOrHasHiddenAncestor == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews { walk(child) }
-    }
-    walk(root)
-    return matched
+    root.firstHostedAction { $0.accessibilityLabel() == playConversationLabel }
   }
 
   private func playProbe(in root: NSView) -> String {
     var lines: [String] = []
-    func walk(_ view: NSView) {
+    root.visitHostedViews { view in
       let name = String(describing: type(of: view))
       if name.contains("ImportedPlayback") || view.accessibilityIdentifier() == "Imported playback"
         || view is NSButton
       {
         let label = (view as? NSButton)?.accessibilityLabel() ?? ""
         lines.append(
-          "\(name) frame=\(view.frame) hidden=\(view.isHidden) enabled=\((view as? NSButton)?.isEnabled.description ?? "") label=\(label) id=\(view.accessibilityIdentifier() ?? "")"
+          "\(name) frame=\(view.frame) hidden=\(view.isHidden) enabled=\((view as? NSButton)?.isEnabled.description ?? "") label=\(label) id=\(view.accessibilityIdentifier())"
         )
       }
-      for child in view.subviews { walk(child) }
     }
-    walk(root)
     return lines.joined(separator: "\n")
   }
 
   /// The AppKit Import button the drop host reveals after a file is staged.
   private func bannerImportButton(in root: NSView) -> NSButton? {
-    var matched: NSButton?
-    func walk(_ view: NSView) {
-      if matched != nil { return }
-      if let button = view as? NSButton,
-        button.accessibilityLabel() == confirmControlLabel,
-        button.isHidden == false,
-        button.frame.width > 1,
-        button.frame.height > 1
-      {
-        matched = button
-      }
-      for child in view.subviews {
-        walk(child)
-      }
+    root.firstHostedView(of: NSButton.self) { button in
+      button.accessibilityLabel() == confirmControlLabel && !button.isHidden
+        && button.frame.width > 1 && button.frame.height > 1
     }
-    walk(root)
-    return matched
   }
 
   private func hostedLabels(in root: NSView) -> [String] {
     var labels: [String] = []
-    func walk(_ view: NSView) {
+    root.visitHostedViews { view in
       if let label = view.accessibilityLabel(), !label.isEmpty {
         labels.append(label)
       }
       if let text = view as? NSTextField, !text.stringValue.isEmpty {
         labels.append(text.stringValue)
       }
-      for child in view.subviews {
-        walk(child)
-      }
     }
-    walk(root)
     return labels
   }
 
   private func bannerProbe(in root: NSView) -> [String] {
     var lines: [String] = []
-    func walk(_ view: NSView) {
+    root.visitHostedViews { view in
       let name = String(describing: type(of: view))
       if name.contains("DropConfirmation") || view.accessibilityIdentifier() == "Drop confirmation"
         || view is NSButton
       {
         let label = (view as? NSButton)?.accessibilityLabel() ?? ""
         lines.append(
-          "\(name) frame=\(view.frame) hidden=\(view.isHidden) label=\(label) id=\(view.accessibilityIdentifier() ?? "")"
+          "\(name) frame=\(view.frame) hidden=\(view.isHidden) label=\(label) id=\(view.accessibilityIdentifier())"
         )
       }
-      for child in view.subviews {
-        walk(child)
-      }
     }
-    walk(root)
     return lines
   }
 
@@ -7132,15 +5604,11 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
 
   private func focusProxies(in root: NSView) -> [NSView] {
     var proxies: [NSView] = []
-    func walk(_ view: NSView) {
+    root.visitHostedViews { view in
       if String(describing: type(of: view)).contains("KeyViewProxy") {
         proxies.append(view)
       }
-      for child in view.subviews {
-        walk(child)
-      }
     }
-    walk(root)
     return proxies
   }
 
@@ -7251,9 +5719,9 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     preparation: NativeRecordingPreparation, sessionId: String, frame: Int64
   ) throws -> [Float] {
     let lease = try preparation.leaseImportedPlayback(sessionId: sessionId)
-    let serialized = lease.playbackPath()
-    XCTAssertTrue(serialized.hasPrefix("v3;"), serialized)
-    let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: serialized)
+    let descriptor = lease.playbackDescriptor()
+    XCTAssertEqual(descriptor.strategy, .chunkedM4a)
+    let receipt = try RecoveredPlaybackDescriptorReceipt(descriptor)
     let source = try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt)
     let decoder = try CallbackCAFDecoder(
       source: source, fileTypeHint: receipt.fileTypeHint, onClose: {})
@@ -7319,34 +5787,6 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     }
   }
 
-  private func waitUntil(
-    timeoutNanoseconds: UInt64 = 3_000_000_000,
-    _ predicate: () -> Bool
-  ) async -> Bool {
-    let started = DispatchTime.now().uptimeNanoseconds
-    while !predicate() {
-      if DispatchTime.now().uptimeNanoseconds - started >= timeoutNanoseconds {
-        return false
-      }
-      try? await Task.sleep(nanoseconds: 10_000_000)
-    }
-    return true
-  }
-
-  private func assertEventually(
-    file: StaticString = #filePath,
-    line: UInt = #line,
-    _ predicate: () -> Bool
-  ) async {
-    let observed = await waitUntil(predicate)
-    XCTAssertTrue(observed, file: file, line: line)
-  }
-}
-
-private struct IdleContextFrames: ContextFrameCapturing {
-  func captureFrame(_ target: ContextCaptureTarget) async throws -> CGImage {
-    throw CancellationError()
-  }
 }
 
 /// A file drop whose pasteboard carries the public types Finder writes.

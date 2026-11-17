@@ -30,7 +30,6 @@ final class RuntimeLibraryStore: ObservableObject {
   /// The result of the last title or details edit, for the workspace notice.
   @Published private(set) var editMessage: String?
   @Published private(set) var editMessageIsFailure = false
-  /// A title edit asked for from the library, before Rust stores it.
   @Published private(set) var pendingRename: RuntimeSessionPresentation?
   @Published private(set) var pendingRenameGeneration = 0
   /// Supplied before the first snapshot starts. A read begun during recovery

@@ -23,7 +23,6 @@ use open_scribe_evidence::{
 };
 use rusqlite::OptionalExtension;
 
-/// A resolved reference and what a surface may navigate to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ResolvedEvidence {
     pub state: ResolutionState,

@@ -330,8 +330,7 @@ final class RecoveredSessionController: ObservableObject {
         try Task.checkCancellation()
         guard self.activePlaybackGeneration == generation else { return }
         try await self.player.playRecovered(
-          receipt: lease.playbackPath(),
-          retaining: lease,
+          lease: lease,
           generation: generation
         )
         guard self.activePlaybackGeneration == generation else { return }
@@ -409,8 +408,7 @@ final class RecoveredSessionController: ObservableObject {
         }
         guard self.activePlaybackGeneration == generation else { return }
         try await self.player.playImported(
-          receipt: lease.playbackPath(),
-          retaining: lease,
+          lease: lease,
           generation: generation,
           startNanoseconds: startNanoseconds
         )
@@ -526,7 +524,7 @@ final class RecoveredSessionController: ObservableObject {
         try Task.checkCancellation()
         guard self.activePlaybackGeneration == generation else { return }
         try await self.player.playImported(
-          receipt: lease.playbackPath(), retaining: lease, generation: generation)
+          lease: lease, generation: generation)
         guard self.activePlaybackGeneration == generation else { return }
         self.playingSessionId = sessionId
         self.notePlayback(.playbackOpened, sessionId: sessionId)

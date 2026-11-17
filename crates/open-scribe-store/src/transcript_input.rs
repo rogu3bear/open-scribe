@@ -22,8 +22,6 @@ use std::path::Path;
 /// A positive placement gap larger than one 48 kHz frame starts a new span.
 const SPAN_GAP_NANOSECONDS: i64 = 1_000_000_000 / MEDIA_SAMPLE_RATE_HZ as i64 + 1;
 
-/// One sealed segment placed on the session timeline: source ID, segment ID,
-/// start and preceding gap in nanoseconds, frame count, and channel count.
 type PlacedSegment = (String, String, i64, i64, u64, u16);
 
 /// Content-free reasons a derived companion cannot represent its sealed source.
