@@ -43,7 +43,7 @@ struct ContentView: View {
       recorderIdle: liveRecording.canStart)
   }
 
-  var body: some View {
+  private var workspaceSplit: some View {
     NavigationSplitView {
       LibrarySidebar(
         store: store, importedMediaAuthority: importedMediaAuthority,
@@ -56,7 +56,25 @@ struct ContentView: View {
       detail
     }
     .navigationSplitViewStyle(.balanced)
-    .safeAreaInset(edge: .bottom, spacing: 0) {
+  }
+
+  var body: some View {
+    GeometryReader { viewport in
+      workspaceSplit.frame(width: viewport.size.width, height: viewport.size.height)
+    }
+    .background {
+      AudioDropMount { urls in
+        importedMediaAuthority.stageDroppedAudio(urls)
+      }
+    }
+    .overlay(alignment: .top) {
+      if importedMediaAuthority.pendingAudioImport != nil {
+        DropConfirmationMount(authority: importedMediaAuthority)
+          .frame(maxWidth: 760)
+          .padding(.horizontal, 16)
+      }
+    }
+    .overlay(alignment: .bottom) {
       if let output = transcripts.backgroundOutput {
         InterviewNotice(
           message: output.message, isProblem: output.isFailure,
@@ -64,11 +82,6 @@ struct ContentView: View {
         )
         .padding(12)
         .background(.regularMaterial)
-      }
-    }
-    .background {
-      AudioDropMount { urls in
-        importedMediaAuthority.stageDroppedAudio(urls)
       }
     }
     .toolbar {
@@ -187,10 +200,6 @@ struct ContentView: View {
     document
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(Interview.paper)
-      .overlay(alignment: .top) {
-        DropConfirmationMount(authority: importedMediaAuthority)
-          .frame(maxWidth: .infinity)
-      }
       .overlay(alignment: .bottom) {
         // Pending rename and deletion are published after the first layout.
         // These strips are created with it and reveal their own controls.

@@ -98,6 +98,7 @@ final class TranscriptionScheduler: ObservableObject {
   private var maintenanceJob: NativeTranscriptionJob?
   private var recoveredIntent = false
   private var maintenanceComplete = false
+  private var refreshAfterMaintenance = false
   private var refreshAgain = false
   /// Process-local wording, never work authority. Rust's completed admission
   /// binds it to one execution, even when a replacement resumes the same intent.
@@ -232,6 +233,7 @@ final class TranscriptionScheduler: ObservableObject {
       memoryCritical: value.memoryCritical, thermalCritical: value.thermalCritical)
   }
   func reconsider() {
+    if maintenanceTask != nil { refreshAfterMaintenance = true }
     if currentObservations.captureActive {
       if workTask != nil { stop(true) }
       maintenanceJob?.preemptForCapture()
@@ -300,7 +302,7 @@ final class TranscriptionScheduler: ObservableObject {
           try coordinator.admit(observations: latest)
         }) {
           start(admitted, coordinator: coordinator)
-        } else if !maintenanceComplete && !automationSuspended {
+        } else if !maintenanceComplete, !automationSuspended, !currentObservations.captureActive {
           startMaintenance(coordinator)
         }
       } catch {
@@ -328,7 +330,9 @@ final class TranscriptionScheduler: ObservableObject {
       }
       maintenanceJob = nil
       maintenanceTask = nil
-      if maintenanceComplete { reconsider() }
+      let shouldRefresh = maintenanceComplete || refreshAfterMaintenance
+      refreshAfterMaintenance = false
+      if shouldRefresh { reconsider() }
     }
   }
   private func start(_ entry: NativeTranscriptionWork, coordinator: NativeWorkCoordinator) {

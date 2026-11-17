@@ -114,7 +114,7 @@ final class TranscriptionSchedulerTests: XCTestCase {
     h.scheduler.isPaused = true
     h.scheduler.request(sessionId: h.session)
     await waitUntil { h.started.count == 1 }
-    XCTAssertTrue(h.started[0].manual)
+    XCTAssertTrue(try XCTUnwrap(h.started.first).manual)
     for _ in 0..<20 { h.scheduler.reconsider() }
     try? await Task.sleep(for: .milliseconds(100))
     XCTAssertEqual(h.started.count, 1, "refresh cannot admit a second runner")
@@ -126,7 +126,7 @@ final class TranscriptionSchedulerTests: XCTestCase {
     h.capture = false
     h.scheduler.reconsider()
     await waitUntil { h.started.count == 2 }
-    XCTAssertTrue(h.started[1].manual)
+    XCTAssertTrue(try XCTUnwrap(h.started.dropFirst().first).manual)
     h.finish(.completed)
     await waitUntil { h.scheduler.runningSessionId == nil }
   }

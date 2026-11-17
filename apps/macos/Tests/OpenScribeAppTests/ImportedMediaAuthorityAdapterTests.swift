@@ -4370,15 +4370,17 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       context: idleHostedContext(),
       navigation: MainWorkspaceNavigation()
     )
-    let host = NSHostingView(rootView: view)
+    let viewport = NSSize(width: 1100, height: 720)
+    let host = NSHostingView(rootView: view.frame(width: viewport.width, height: viewport.height))
     host.sizingOptions = []
     let window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
+      contentRect: NSRect(origin: .zero, size: viewport),
       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
+    window.contentMinSize = viewport
+    window.contentMaxSize = viewport
     window.contentView = host
-    window.setContentSize(NSSize(width: 1100, height: 720))
-    host.frame = window.contentLayoutRect
+    window.setContentSize(viewport)
     if #available(macOS 14, *) { NSApplication.shared.activate() }
     window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
@@ -4433,7 +4435,11 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     XCTAssertTrue(confirm.window === window)
     XCTAssertFalse(confirm.isHidden)
     window.displayIfNeeded()
-    click(confirm)
+    let point = confirm.convert(NSPoint(x: confirm.bounds.midX, y: confirm.bounds.midY), to: nil)
+    let parent = try XCTUnwrap(host.superview)
+    let hit = try XCTUnwrap(host.hitTest(parent.convert(point, from: nil)))
+    XCTAssertTrue(hit === confirm || hit.isDescendant(of: confirm))
+    confirm.performClick(nil)
     let imported = await waitUntil(timeoutNanoseconds: 15_000_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()
