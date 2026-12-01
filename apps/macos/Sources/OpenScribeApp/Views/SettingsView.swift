@@ -198,11 +198,11 @@ struct SettingsView: View {
     return sessions.map {
       DiagnosticsReport.SessionLine(
         sessionId: $0.sessionId,
-        lifecycle: $0.lifecycle.description,
+        lifecycle: $0.captureRecoveryIsolated ? "isolated" : $0.lifecycle.description,
         health: $0.health.description,
         recovered: $0.recovered,
         journalDurable: $0.journalDurable,
-        mediaFilesOpen: $0.mediaFilesOpen
+        mediaFilesOpen: !$0.captureRecoveryIsolated && $0.mediaFilesOpen
       )
     }
   }

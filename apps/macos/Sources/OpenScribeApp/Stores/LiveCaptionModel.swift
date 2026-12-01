@@ -34,6 +34,7 @@ final class LiveCaptionModel: ObservableObject {
   private var sessionId: String?
   /// Increases with every span so a slow start cannot attach to a later one.
   private var generation = 0
+  private var settlingGeneration: Int?
   private var spanTask: Task<Void, Never>?
   private var settleTask: Task<Void, Never>?
   private var clocks: [String: LiveCaptionClock] = [:]
@@ -95,12 +96,15 @@ final class LiveCaptionModel: ObservableObject {
     preparation: NativeRecordingPreparationProtocol,
     tracks: [(LiveCaptionTrack, LiveAudioListenerSlot)]
   ) async {
+    guard span == generation, !Task.isCancelled else { return }
     guard #available(macOS 26.0, *) else {
       release(tracks, span: span)
       status = .unavailable("Live transcript needs macOS 26 or later.")
       return
     }
-    guard let locale = await LiveCaptionTranscriber.installedLocale(closestTo: .current) else {
+    let installedLocale = await LiveCaptionTranscriber.installedLocale(closestTo: .current)
+    guard span == generation, !Task.isCancelled else { return }
+    guard let locale = installedLocale else {
       release(tracks, span: span)
       status = .unavailable(
         "Live transcript needs Apple's speech model for your language. Download it in Settings.")
@@ -113,7 +117,8 @@ final class LiveCaptionModel: ObservableObject {
       let committer = LiveDraftCommitter(
         preparation: preparation, sessionId: track.sessionId, trackId: track.trackId,
         identity: identity)
-      let sink = LiveCaptionEventSink(model: self, committer: committer)
+      let sink = LiveCaptionEventSink(
+        model: self, committer: committer, sessionId: track.sessionId, span: span)
       do {
         let transcriber = try await LiveCaptionTranscriber.make(track: track, locale: locale) {
           event in sink.deliver(event)
@@ -128,7 +133,8 @@ final class LiveCaptionModel: ObservableObject {
         finishers.append { await transcriber.finish() }
         cancellers.append { await transcriber.cancel() }
       } catch {
-        if span == generation { slot.set(nil) }
+        guard span == generation, !Task.isCancelled else { return }
+        slot.set(nil)
         status = .unavailable("Live transcript could not start on this Mac.")
       }
     }
@@ -156,6 +162,7 @@ final class LiveCaptionModel: ObservableObject {
     }
     guard spanTask != nil || !finishers.isEmpty || !listeners.isEmpty else { return }
     // A span that has not attached yet is abandoned rather than awaited.
+    settlingGeneration = generation
     generation += 1
     spanTask?.cancel()
     spanTask = nil
@@ -175,12 +182,19 @@ final class LiveCaptionModel: ObservableObject {
       }
       // Not a task group: a group would wait for a stuck recognizer anyway.
       if await !Self.completes(work, within: timeoutNanoseconds) {
-        for cancel in cancellers { await cancel() }
+        for committer in committers { committer.stopAccepting() }
+        work.cancel()
+        // The OS analyzer's asynchronous cancellation can also stall; never
+        // put that cleanup on the path to sealing durable audio.
+        for cancel in cancellers { Task { await cancel() } }
       }
     }
     settleTask = settle
     await settle.value
-    if settleTask == settle { settleTask = nil }
+    if settleTask == settle {
+      settleTask = nil
+      settlingGeneration = nil
+    }
     if isListening { status = .idle }
   }
 
@@ -205,10 +219,12 @@ final class LiveCaptionModel: ObservableObject {
   /// Ends captions without settling, for a failed or abandoned recording.
   func cancel() {
     generation += 1
+    settlingGeneration = nil
     spanTask?.cancel()
     spanTask = nil
     for slot in listeners { slot.set(nil) }
     let cancellers = self.cancellers
+    for committer in committers { committer.stopAccepting() }
     listeners = []
     finishers = []
     self.cancellers = []
@@ -224,7 +240,11 @@ final class LiveCaptionModel: ObservableObject {
     current = [:]
   }
 
-  fileprivate func apply(_ event: LiveCaptionTranscriberEvent) {
+  fileprivate func apply(_ event: LiveCaptionTranscriberEvent, sessionId: String, span: Int) {
+    guard Self.admitsCaptionEvent(
+      event, sourceSession: sessionId, currentSession: self.sessionId, span: span,
+      activeSpan: generation, settlingSpan: settlingGeneration)
+    else { return }
     switch event {
     case .volatile(let line):
       current[line.source] = line
@@ -232,6 +252,16 @@ final class LiveCaptionModel: ObservableObject {
       current[line.source] = nil
       insert(line)
     }
+  }
+
+  nonisolated static func admitsCaptionEvent(
+    _ event: LiveCaptionTranscriberEvent, sourceSession: String, currentSession: String?,
+    span: Int, activeSpan: Int, settlingSpan: Int?
+  ) -> Bool {
+    guard sourceSession == currentSession else { return false }
+    if span == activeSpan { return true }
+    if case .settled = event { return span == settlingSpan }
+    return false
   }
 
   private func insert(_ line: LiveCaptionLine) {
@@ -253,18 +283,24 @@ enum LiveCaptionTranscriberEvent: Sendable {
 private final class LiveCaptionEventSink: @unchecked Sendable {
   private weak var model: LiveCaptionModel?
   private let committer: LiveDraftCommitter
+  private let sessionId: String
+  private let span: Int
 
   @MainActor
-  init(model: LiveCaptionModel, committer: LiveDraftCommitter) {
+  init(
+    model: LiveCaptionModel, committer: LiveDraftCommitter, sessionId: String, span: Int
+  ) {
     self.model = model
     self.committer = committer
+    self.sessionId = sessionId
+    self.span = span
   }
 
   /// Queues a settled phrase's Draft windows before returning, so a stop
   /// that drains the committer after the transcriber finishes includes it.
   func deliver(_ event: LiveCaptionTranscriberEvent) {
     if case .settled(_, let phrase) = event { committer.commit(phrase) }
-    Task { @MainActor in self.model?.apply(event) }
+    Task { @MainActor in self.model?.apply(event, sessionId: self.sessionId, span: self.span) }
   }
 }
 

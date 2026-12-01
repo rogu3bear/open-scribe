@@ -68,25 +68,6 @@ struct MenuBarContent: View {
     if let libraryError = store.errorMessage {
       CaptureIssueLabel(message: libraryError, isFailure: true)
     }
-    let savedCount = library.saved.count
-    if savedCount > 0 {
-      Text(
-        "\(store.isSnapshotStale ? "Last known: " : "")\(savedCount) saved conversation\(savedCount == 1 ? "" : "s")"
-      )
-      .foregroundStyle(.secondary)
-    }
-    if let copyConversation, let latest = library.latestCopyable {
-      Button("Copy “\(library.titles[latest.sessionId] ?? latest.displayTitle)”") {
-        copyConversation(latest)
-      }
-      .help("Copy the most recent conversation's transcript, ready to paste")
-    }
-    if let activity = scheduler.summaryText(titles: library.titles, progress: speech.progressFraction)
-    {
-      Text(activity)
-        .foregroundStyle(.secondary)
-        .accessibilityLabel(activity)
-    }
     if liveRecording.canStart {
       HostedButton(
         title: Self.recordTitle(
@@ -115,6 +96,28 @@ struct MenuBarContent: View {
     RecorderControls(recorder: liveRecording, store: store)
     RecorderSourcesControl(recorder: liveRecording, store: store, presentation: .menu)
     ContextMenuSection(model: context)
+    let savedCount = library.saved.count
+    let activity = scheduler.summaryText(titles: library.titles, progress: speech.progressFraction)
+    if savedCount > 0 || activity != nil {
+      Divider()
+    }
+    if savedCount > 0 {
+      Text(
+        "\(store.isSnapshotStale ? "Last known: " : "")\(savedCount) saved conversation\(savedCount == 1 ? "" : "s")"
+      )
+      .foregroundStyle(.secondary)
+    }
+    if let copyConversation, let latest = library.latestCopyable {
+      Button("Copy “\(library.titles[latest.sessionId] ?? latest.displayTitle)”") {
+        copyConversation(latest)
+      }
+      .help("Copy the most recent conversation's transcript, ready to paste")
+    }
+    if let activity {
+      Text(activity)
+        .foregroundStyle(.secondary)
+        .accessibilityLabel(activity)
+    }
     if let recovered = library.preservedConversation(media: recoveredSessions.sessions) {
       Divider()
       let title = library.titles[recovered.sessionId] ?? recovered.displayTitle

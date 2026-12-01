@@ -25,7 +25,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   @Published private(set) var savedPaths: [String] = []
   /// Set only by the recorder and its restore extension.
   @Published var microphoneSourceHealth: MicrophoneSourceHealthObservation?
-  @Published private(set) var captureSelection: RecorderCaptureSelection = .system
+  @Published private(set) var captureSelection: RecorderCaptureSelection = .microphoneOnly
   /// Set only by the recorder and its restore extension.
   @Published var recorderDetail: NativeRecorderDetail?
   @Published private(set) var mixdownStatus: String?
@@ -64,6 +64,9 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   init(environment: CaptureEnvironment) {
     self.environment = environment
     requiredSources = environment.requiredSources
+    if environment.requiredSources.contains(.systemAudio) {
+      captureSelection = .system
+    }
     liveCaptions = environment.liveCaptions
     isLaunchRecoveryPending = environment.isLaunchRecoveryPending
     restore = MicrophoneRestoreState(
@@ -545,10 +548,6 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     await settleRestoreForStop()
     guard activeSessionId == sessionToStop else { return }
     guard canStop, let preparation else { return }
-    // Settle the live transcript while its tracks still accept Draft text.
-    await liveCaptions.endSpan()
-    // Settling suspends; another stop or a failure may have ended the span.
-    guard activeSessionId == sessionToStop, canStop else { return }
     watchers.stopStorage()
     if phase == .paused, let activeSessionId {
       do {
@@ -562,15 +561,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       }
       return
     }
-    if pausing {
-      guard canPause, let activeSessionId else { return }
-      do {
-        _ = try preparation.recorderAction(sessionId: activeSessionId, action: .beginPause)
-      } catch {
-        notice = .pauseNotSaved
-        return
-      }
-    }
+    if pausing, !canPause { return }
     phase = pausing ? .pausing : .stopping
     if let activeSessionId {
       environment.observer?.recording(reached: .stop, sessionId: activeSessionId)
@@ -606,7 +597,16 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       )
       return
     }
+    // Stop accepting source audio before waiting on speech. The drained
+    // prefix can still be saved as Draft while its store tracks are open.
+    await liveCaptions.endSpan()
+    guard activeSessionId == sessionToStop, phase == (pausing ? .pausing : .stopping) else {
+      return
+    }
     do {
+      if pausing, let activeSessionId {
+        _ = try preparation.recorderAction(sessionId: activeSessionId, action: .beginPause)
+      }
       for source in requiredSources where continuingSources.contains(source) {
         guard let writer = writers[source], let finalSampleHostTime = finalSampleTimes[source]
         else {

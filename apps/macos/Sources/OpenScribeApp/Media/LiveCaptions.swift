@@ -15,7 +15,7 @@ protocol LiveAudioListening: AnyObject, Sendable {
 /// words of a span are captioned as soon as it is ready instead of lost.
 final class LiveAudioListenerSlot: @unchecked Sendable {
   /// The most audio held while waiting; the oldest is dropped beyond it.
-  static let holdLimitSeconds: Double = 20
+  static let holdLimitSeconds: Double = 2
 
   private struct Held {
     let buffer: AVAudioPCMBuffer
@@ -28,10 +28,12 @@ final class LiveAudioListenerSlot: @unchecked Sendable {
   private var holding = false
   private var held: [Held] = []
   private var heldSeconds: Double = 0
+  private var revision: UInt64 = 0
 
   /// Holds written audio until a listener attaches or the slot is cleared.
   func hold() {
     lock.withLock {
+      revision &+= 1
       holding = listener == nil
       held = []
       heldSeconds = 0
@@ -41,38 +43,59 @@ final class LiveAudioListenerSlot: @unchecked Sendable {
   /// Attaches a listener and hands it the held audio first, in order, or
   /// clears the slot and drops what it held.
   func set(_ listener: LiveAudioListening?) {
-    lock.withLock {
-      self.listener = listener
+    let (pending, revision) = lock.withLock {
+      self.revision &+= 1
+      self.listener = nil
       let pending = held
       holding = false
       held = []
       heldSeconds = 0
-      guard let listener else { return }
-      // Under the lock, so a buffer written meanwhile follows the held ones.
-      for item in pending {
-        listener.receive(item.buffer, writtenFrames: item.writtenFrames, hostTime: item.hostTime)
-      }
+      return (pending, self.revision)
+    }
+    guard let listener else { return }
+    // During replay, newer audio stays on disk. Publishing the listener only
+    // afterward preserves ordering without locking around a listener callback.
+    for item in pending {
+      listener.receive(item.buffer, writtenFrames: item.writtenFrames, hostTime: item.hostTime)
+    }
+    lock.withLock {
+      guard self.revision == revision else { return }
+      self.listener = listener
     }
   }
 
   func deliver(_ buffer: AVAudioPCMBuffer, writtenFrames: AVAudioFrameCount, hostTime: UInt64) {
     guard writtenFrames > 0 else { return }
-    let attached: LiveAudioListening? = lock.withLock {
+    // The writer never queues behind caption startup; its audio is already saved.
+    guard lock.try() else { return }
+    let attached: LiveAudioListening? = {
       if let listener { return listener }
-      guard holding, buffer.format.sampleRate > 0, let copy = buffer.deepCopy() else { return nil }
+      guard holding, buffer.format.sampleRate > 0,
+        buffer.captionByteCount <= LiveCaptionBacklog.maximumBufferBytes,
+        let copy = buffer.deepCopy()
+      else { return nil }
       held.append(Held(buffer: copy, writtenFrames: writtenFrames, hostTime: hostTime))
       heldSeconds += Double(copy.frameLength) / copy.format.sampleRate
-      while heldSeconds > Self.holdLimitSeconds, !held.isEmpty {
+      while heldSeconds > Self.holdLimitSeconds
+        || held.count > LiveCaptionBacklog.maximumPendingBuffers
+      {
         let oldest = held.removeFirst()
         heldSeconds -= Double(oldest.buffer.frameLength) / oldest.buffer.format.sampleRate
       }
       return nil
-    }
+    }()
+    lock.unlock()
     attached?.receive(buffer, writtenFrames: writtenFrames, hostTime: hostTime)
   }
 }
 
 extension AVAudioPCMBuffer {
+  var captionByteCount: Int {
+    let source = UnsafeMutableAudioBufferListPointer(
+      UnsafeMutablePointer(mutating: audioBufferList))
+    return source.reduce(0) { $0 + Int($1.mDataByteSize) }
+  }
+
   /// A deep copy in the same format, or nil for an empty buffer.
   func deepCopy() -> AVAudioPCMBuffer? {
     let count = frameLength
@@ -199,6 +222,7 @@ final class LiveDraftCommitter: @unchecked Sendable {
   private let identity: LiveCaptionEngineIdentity
   private let lock = NSLock()
   private var refused = 0
+  private var accepting = true
 
   init(
     preparation: NativeRecordingPreparationProtocol, sessionId: String, trackId: String,
@@ -212,10 +236,14 @@ final class LiveDraftCommitter: @unchecked Sendable {
 
   var refusedWindows: Int { lock.withLock { refused } }
 
+  func stopAccepting() { lock.withLock { accepting = false } }
+
   func commit(_ phrase: LiveCaptionPhrase) {
+    guard lock.withLock({ accepting }) else { return }
     let windows = Self.windows(for: phrase)
     queue.async { [self] in
       for window in windows {
+        guard lock.withLock({ accepting }) else { return }
         do {
           _ = try preparation.commitLiveDraftWindow(
             window: NativeLiveDraftWindow(

@@ -10,6 +10,21 @@ private struct OwnedBuffer: @unchecked Sendable {
   init(_ buffer: AVAudioPCMBuffer) { self.buffer = buffer }
 }
 
+/// Caps queued audio before allocating its PCM copy.
+final class LiveCaptionBacklog: Sendable {
+  static let maximumPendingBuffers = 24
+  static let maximumBufferBytes = 256 * 1_024
+  private let permits: DispatchSemaphore
+
+  init(capacity: Int = maximumPendingBuffers) {
+    precondition(capacity > 0)
+    permits = DispatchSemaphore(value: capacity)
+  }
+
+  func tryReserve() -> Bool { permits.wait(timeout: .now()) == .success }
+  func release() { permits.signal() }
+}
+
 /// Live captions for one capture track with Apple's on-device speech
 /// transcriber. Audio arrives already written; it is copied, converted off the
 /// writer queue, and streamed to the analyzer with session-timeline times from
@@ -32,6 +47,7 @@ final class LiveCaptionTranscriber: LiveAudioListening, @unchecked Sendable {
   private let targetFormat: AVAudioFormat
   private let continuation: AsyncStream<AnalyzerInput>.Continuation
   private let queue: DispatchQueue
+  private let backlog = LiveCaptionBacklog()
   private let lock = NSLock()
   private var accepting = true
   private var converter: AVAudioConverter?
@@ -68,16 +84,15 @@ final class LiveCaptionTranscriber: LiveAudioListening, @unchecked Sendable {
       reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
     guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
     else { throw Failure.noCompatibleFormat }
-    // The model stays loaded, so Resume and the next recording start at once.
+    // Release live speech resources when this span ends.
     let analyzer = SpeechAnalyzer(
       modules: [transcriber],
-      options: .init(priority: .userInitiated, modelRetention: .processLifetime))
+      options: .init(priority: .utility, modelRetention: .whileInUse))
     try await analyzer.prepareToAnalyze(in: format)
-    // Room for the audio held while the recognizer loaded plus normal flow.
-    // When full, the newest is refused and reported, so the transcriber
-    // knows to restate the next time.
+    // Bound conversion and recognition separately. After a drop, the next
+    // separated input states its own time.
     let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(
-      bufferingPolicy: .bufferingOldest(4_000))
+      bufferingPolicy: .bufferingOldest(LiveCaptionBacklog.maximumPendingBuffers))
     let instance = LiveCaptionTranscriber(
       track: track, analyzer: analyzer, transcriber: transcriber, targetFormat: format,
       continuation: continuation)
@@ -96,18 +111,28 @@ final class LiveCaptionTranscriber: LiveAudioListening, @unchecked Sendable {
     self.targetFormat = targetFormat
     self.continuation = continuation
     queue = DispatchQueue(
-      label: "app.open-scribe.live-captions.\(track.source.rawValue)", qos: .userInitiated)
+      label: "app.open-scribe.live-captions.\(track.source.rawValue)", qos: .utility)
   }
 
   func receive(_ buffer: AVAudioPCMBuffer, writtenFrames: AVAudioFrameCount, hostTime: UInt64) {
     // Writers write whole buffers; `writtenFrames` counts output-format frames.
-    guard lock.withLock({ accepting }),
+    guard lock.try() else { return }
+    defer { lock.unlock() }
+    guard accepting,
       let start = track.clock.sessionNanoseconds(hostTime: hostTime),
-      let copy = buffer.deepCopy()
+      buffer.captionByteCount <= LiveCaptionBacklog.maximumBufferBytes,
+      backlog.tryReserve()
     else { return }
+    guard let copy = buffer.deepCopy() else {
+      backlog.release()
+      return
+    }
     // The copy is owned by this hop alone; nothing else holds it.
     let owned = OwnedBuffer(copy)
-    queue.async { [self] in convertAndYield(owned.buffer, start: start) }
+    queue.async { [self] in
+      defer { backlog.release() }
+      convertAndYield(owned.buffer, start: start)
+    }
   }
 
   /// Stops listening, settles the last phrase, and waits for its result.

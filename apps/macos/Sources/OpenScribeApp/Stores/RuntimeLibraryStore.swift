@@ -347,7 +347,7 @@ final class RuntimeLibraryStore: ObservableObject {
   }
 
   private func noteSnapshotIfChanged(
-    current: RuntimeSessionPresentation?, saved: [RuntimeSessionPresentation]
+    current: RuntimeSessionPresentation?, saved: [RuntimeSessionPresentation], milliseconds: Int
   ) {
     let currentSignature =
       current.map { "\($0.sessionId):\($0.lifecycle):\($0.health)" } ?? "none"
@@ -357,6 +357,9 @@ final class RuntimeLibraryStore: ObservableObject {
     let signature = "\(currentSignature)|\(savedSignature)"
     guard signature != loggedSnapshotSignature else { return }
     loggedSnapshotSignature = signature
+    // Every read is signposted. Keep its timing in the diagnostic history only
+    // alongside a change in capture or library state.
+    DiagnosticTiming.note("library_snapshot", milliseconds: milliseconds)
     AppTelemetry.libraryNote(
       stage: "snapshot",
       detail:
@@ -380,17 +383,18 @@ final class RuntimeLibraryStore: ObservableObject {
       }
       let milliseconds = DiagnosticTiming.milliseconds(since: started)
       AppTelemetry.signposter.endInterval("library_snapshot", signpost)
-      DiagnosticTiming.note("library_snapshot", milliseconds: milliseconds)
       guard let self else { return }
       self.finishRefresh(
-        result, generation: generation, readDuringRecovery: readDuringRecovery)
+        result, generation: generation, readDuringRecovery: readDuringRecovery,
+        milliseconds: milliseconds)
     }
   }
 
   private func finishRefresh(
     _ result: Result<NativeRuntimeLibrarySnapshot, Error>,
     generation: UInt64,
-    readDuringRecovery: Bool
+    readDuringRecovery: Bool,
+    milliseconds: Int
   ) {
     refreshTask = nil
     if generation == refreshGeneration {
@@ -416,7 +420,8 @@ final class RuntimeLibraryStore: ObservableObject {
         library = LibraryPresentation(current: nextCurrent, saved: nextSaved, now: now)
         isSnapshotStale = false
         errorMessage = nil
-        noteSnapshotIfChanged(current: nextCurrent, saved: nextSaved)
+        noteSnapshotIfChanged(
+          current: nextCurrent, saved: nextSaved, milliseconds: milliseconds)
         for message in announcements {
           announce(message)
         }
@@ -432,6 +437,7 @@ final class RuntimeLibraryStore: ObservableObject {
           "Open Scribe can't read the library right now. The list shows what it last saw; no recording was changed."
         if !alreadyFailed {
           loggedSnapshotSignature = ""
+          DiagnosticTiming.note("library_snapshot", milliseconds: milliseconds)
           AppTelemetry.libraryNote(stage: "snapshot-failed", detail: "code=unavailable")
         }
       }

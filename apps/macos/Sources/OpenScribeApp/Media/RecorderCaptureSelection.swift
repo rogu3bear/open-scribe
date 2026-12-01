@@ -117,7 +117,17 @@ extension RecorderApplicationPicker: SCContentSharingPickerObserver {
     Task { @MainActor [weak self] in
       guard let self else { return }
       let application: SCRunningApplication?
-      if #available(macOS 15.2, *) { application = filter.includedApplications.first } else { application = nil }
+      if #available(macOS 15.2, *) {
+        let included = filter.includedApplications
+        guard included.count == 1, let selected = included.first,
+          selected.bundleIdentifier != AppTelemetry.bundleIdentifier,
+          selected.processID != ProcessInfo.processInfo.processIdentifier
+        else {
+          self.errorMessage = "Choose one other application to record its audio."
+          return
+        }
+        application = selected
+      } else { application = nil }
       self.onSelection?(Self.selection(filter: filter, app: application))
     }
   }
