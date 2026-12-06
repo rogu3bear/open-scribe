@@ -1,6 +1,6 @@
 //! A bounded comparison, not a benchmark or a second application. Kill an
 //! owned process after durable Retry admission, before retained finalization.
-use super::{plan_windows, tests::BurstRecognizer};
+use super::{plan_windows, test_support::BurstRecognizer};
 use crate::{SessionStore, TranscriptionFailure, execute_transcription_plan, transcribe_track};
 use open_scribe_asr::{DecodeOptions, Language, RECONCILIATION_VERSION};
 use open_scribe_store::TranscriptionRunIdentity;
@@ -51,7 +51,7 @@ fn identity(root: &Path) -> (SessionId, String, String, String) {
 }
 
 fn seed_production(temp: &tempfile::TempDir) {
-    let (mut store, session, _) = crate::package_import_tests::captured(temp);
+    let (mut store, session, _) = crate::transcription::test_support::captured(temp);
     let tracks = store.transcription_tracks(&session).unwrap();
     let options = DecodeOptions::final_pass(Language::English);
     let first = transcribe_track(

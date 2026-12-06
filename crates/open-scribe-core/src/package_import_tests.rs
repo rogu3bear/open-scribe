@@ -1,14 +1,13 @@
 use crate::package_import::import_portable_package;
 use crate::session_export::{SessionExportError, write_portable_package};
 use crate::transcribe_track;
-use crate::transcription::tests::{BurstRecognizer, imported, write_burst_caf};
+use crate::transcription::test_support::{BurstRecognizer, SECOND, captured, imported};
 use open_scribe_asr::{DecodeOptions, Language};
 use open_scribe_evidence::{EvidenceRef, ResolutionState};
 use open_scribe_store::{
     CompressedImportMetadata, DigestedSegment, ImportMediaRequest, OriginalImportMetadata,
-    PackageRestoreRequest, PlannedTranscriptChunk, RestoredMarker, RestoredSegment, RestoredTrack,
-    RevisionSegmentInput, SessionOrigin, SessionStore, StoreError, TranscriptionRunIdentity,
-    transcription_input_digest,
+    PlannedTranscriptChunk, RevisionSegmentInput, SessionStore, StoreError,
+    TranscriptionRunIdentity, transcription_input_digest,
 };
 use open_scribe_types::SessionId;
 use serde_json::{Value, json};
@@ -17,8 +16,6 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use tempfile::TempDir;
-
-const SECOND: i64 = 1_000_000_000;
 
 fn transcribe(store: &mut SessionStore, session: &SessionId, track: &str) {
     transcribe_track(
@@ -218,68 +215,6 @@ fn an_imported_conversation_survives_a_round_trip_with_its_review() {
     }
 }
 
-/// A capture with a gap between two microphone segments, a system-audio
-/// track, and a marker, restored into a library as a package would be.
-pub(crate) fn captured(temp: &TempDir) -> (SessionStore, SessionId, String) {
-    let files = temp.path().join("capture");
-    fs::create_dir(&files).unwrap();
-    let segment = |name: &str, sequence: u64, start: i64, seconds: u64| {
-        let path = files.join(format!("{name}.caf"));
-        write_burst_caf(&path, seconds * 48_000);
-        let bytes = fs::read(&path).unwrap();
-        RestoredSegment {
-            source_segment_id: name.into(),
-            sequence,
-            start_nanoseconds: start,
-            sample_count: seconds * 48_000,
-            channels: 1,
-            media_format: "caf-pcm-s16le".into(),
-            byte_length: bytes.len() as u64,
-            digest_sha256: Sha256::digest(&bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
-            path,
-        }
-    };
-    let track = |id: &str, kind: &str, segments: Vec<RestoredSegment>| RestoredTrack {
-        source_track_id: id.into(),
-        source_id: format!("source-{id}"),
-        source_kind: kind.into(),
-        human_speaker_label: None,
-        segments,
-        transcript: None,
-    };
-    let mut store = SessionStore::open(temp.path().join("Open Scribe")).unwrap();
-    let session = store
-        .restore_portable_session(&PackageRestoreRequest {
-            title: "Captured call".into(),
-            origin: SessionOrigin::Capture,
-            source_session_id: "earlier-mac-session".into(),
-            source_created_at_ms: 0,
-            package_sha256: "e".repeat(64),
-            tracks: vec![
-                track(
-                    "mic",
-                    "microphone",
-                    vec![
-                        segment("mic-0", 0, 0, 12),
-                        segment("mic-1", 1, 15 * SECOND, 12),
-                    ],
-                ),
-                track("sys", "system_audio", vec![segment("sys-0", 0, SECOND, 6)]),
-            ],
-            markers: vec![RestoredMarker {
-                at_nanoseconds: 4 * SECOND,
-                label: "Action item".into(),
-            }],
-        })
-        .unwrap()
-        .session_id;
-    let microphone = store.transcription_tracks(&session).unwrap().remove(0);
-    (store, session, microphone)
-}
-
 #[test]
 fn a_captured_conversation_survives_a_round_trip_and_transcribes_after_restore() {
     let temp = TempDir::new().unwrap();
@@ -372,6 +307,40 @@ fn a_package_whose_documents_disagree_with_its_media_is_refused() {
             .next()
             .is_none()
     );
+}
+
+#[test]
+fn restore_requires_the_media_path_spelled_in_the_package_manifest() {
+    let fixture = imported(1);
+    let parent = fixture.root.parent().unwrap();
+    let package = parent.join("Paths.openscribe");
+    write_portable_package(&fixture.store, &fixture.session, &package).unwrap();
+    let mut manifest = read(&package, "manifest.json");
+    let source = manifest["files"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|file| file["role"] == "source_media")
+        .unwrap();
+    let spelling = source["path"]
+        .as_str()
+        .unwrap()
+        .replacen("media/", "media/./", 1);
+    source["path"] = spelling.into();
+    fs::write(
+        package.join("manifest.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+
+    crate::verify_portable_package(&package).unwrap();
+    let mut other = SessionStore::open(parent.join("Other Mac")).unwrap();
+    assert!(matches!(
+        import_portable_package(&mut other, &package),
+        Err(SessionExportError::InvalidPackage(
+            "a media file is not declared as listed"
+        ))
+    ));
 }
 
 fn reseal(package: &Path, name: &str, bytes: &[u8]) {

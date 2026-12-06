@@ -138,9 +138,9 @@ final class ConversationExportTests: XCTestCase {
 
   func testACompressedImportRestoresThroughAPortablePackage() async throws {
     XCTAssertNil(
-      ConversationExportOptions.packageRefusal(hasTurnSpeakerNames: false, originalExtension: "m4a"))
+      ConversationExportOptions.packageRefusal(hasTurnSpeakerNames: false))
     XCTAssertNotNil(
-      ConversationExportOptions.packageRefusal(hasTurnSpeakerNames: true, originalExtension: "m4a"))
+      ConversationExportOptions.packageRefusal(hasTurnSpeakerNames: true))
     let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

@@ -16,36 +16,35 @@ final class CaptureWatchers {
   private var applicationExitObserver: NSObjectProtocol?
   private var powerObservers: [NSObjectProtocol] = []
 
-  /// Calls `tick` after every interval until it returns false or the watch
-  /// stops.
   func watchStorage(_ tick: @escaping @Sendable @MainActor () async -> Bool) {
-    storageTask?.cancel()
-    storageTask = Task {
-      while !Task.isCancelled {
-        do { try await Task.sleep(for: Self.interval) } catch { return }
-        guard await tick() else { return }
-      }
-    }
+    stopStorage()
+    storageTask = Self.poll(tick)
   }
 
   func stopStorage() {
     storageTask?.cancel()
+    storageTask = nil
   }
 
-  /// Calls `tick` after every interval until it returns false or the watch
-  /// stops. A tick never runs after the watch was stopped.
   func watchPermission(_ tick: @escaping @Sendable @MainActor () async -> Bool) {
-    permissionTask = Task {
-      while !Task.isCancelled {
-        do { try await Task.sleep(for: Self.interval) } catch { return }
-        guard !Task.isCancelled, await tick() else { return }
-      }
-    }
+    stopPermission()
+    permissionTask = Self.poll(tick)
   }
 
   func stopPermission() {
     permissionTask?.cancel()
     permissionTask = nil
+  }
+
+  private static func poll(
+    _ tick: @escaping @Sendable @MainActor () async -> Bool
+  ) -> Task<Void, Never> {
+    Task {
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: interval) } catch { return }
+        guard !Task.isCancelled, await tick() else { return }
+      }
+    }
   }
 
   /// Calls `exited` when the application with `processId` terminates.
@@ -70,8 +69,7 @@ final class CaptureWatchers {
   /// Ends every watch that belongs to one recording session.
   func stopSession() {
     stopPermission()
-    storageTask?.cancel()
-    storageTask = nil
+    stopStorage()
     stopApplicationExit()
   }
 

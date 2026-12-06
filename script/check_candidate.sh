@@ -32,12 +32,7 @@ source_checks() {
 	"$script_dir/generate_supply_chain_manifest.sh" --check
 	"$script_dir/check_native_contracts.sh"
 	"$script_dir/build_web.sh"
-	candidate_base="$(git merge-base HEAD main 2>/dev/null || true)"
-	if [[ -z "$candidate_base" || "$candidate_base" == "$candidate_sha" ]]; then
-		candidate_base="$(git rev-parse HEAD^)"
-	fi
-	git diff --check "$candidate_base" HEAD
-	git diff --check
+	candidate_check_diff "$candidate_sha"
 	printf '%s\n' 'CONTRIBUTOR_SOURCE_GREEN'
 }
 source_checks 2>&1 | tee "$candidate_root/source-checks.log"

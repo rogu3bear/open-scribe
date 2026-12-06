@@ -78,22 +78,36 @@ Dir.mktmpdir('open-scribe-m1-verifier.') do |root|
   _, error, status = Open3.capture3('ruby', File.join(__dir__, 'm1_fill_volume.rb'), volume, root)
   demand(!status.success? && error.include?('not isolated from the host'), 'fill helper admitted host volume')
   demand(!File.exist?(File.join(volume, 'owned-pressure-fill')), 'fill helper wrote before volume admission')
-  # Execute only the production harness's setup prefix, before its first app
-  # launch. The fixed case cannot mount a volume or use a device. Launch
-  # configuration requires an explicit, already existing owned media root.
-  harness = File.read(File.join(__dir__, 'check_m1_injected.sh'))
-  body = harness.split("run_case() {\n", 2)
-  demand(body.length == 2, 'missing production case setup')
-  launch = "\n\tcandidate_assert\n\tOPEN_SCRIBE_M1_PROOF_DIAGNOSTICS=1 \"$app_binary\" --m1-injected-proof-root"
-  setup = body.last.split(launch, 2)
-  demand(setup.length == 2, 'missing production capture launch boundary')
+  # The inert child observes the real launch arguments and directory at startup.
   launch_root = File.join(root, 'launch-root')
   Dir.mkdir(launch_root)
-  probe = "set -euo pipefail\nrun_case() {\n#{setup.first}\n" \
-    "[[ -d \"$media_root\" && ! -L \"$media_root\" && -O \"$media_root\" ]] || fail_case 'media root missing before launch'\n" \
-    "cleanup_case\ntrap - EXIT\n}\nrun_case storage-warning \"$1\"\n"
-  _, error, status = Open3.capture3('bash', '-c', probe, 'launch-setup-probe', launch_root)
-  demand(status.success?, "proof launch root setup failed: #{error}")
+  child = File.join(root, 'fixture-app')
+  File.write(child, <<~'BASH')
+    #!/usr/bin/env bash
+    set -eu
+    root="$M1_FIXTURE_ROOT"
+    if [[ "$#" == 6 && "$1" == --m1-injected-proof-root && "$2" == "$root" &&
+          "$3" == --m1-proof-media-root && "$4" == "$root/media" &&
+          "$5" == --m1-injected-case && "$6" == storage-warning &&
+          -d "$4" && ! -L "$4" && -O "$4" ]]; then
+        echo owned-media-root-at-launch >"$root/proof-error"
+    else
+        echo invalid-launch >"$root/proof-error"
+    fi
+  BASH
+  File.chmod(0700, child)
+  probe = <<~'BASH'
+    set -euo pipefail
+    source "$1/m1_injected_case.sh"
+    candidate_assert() { :; }
+    run_case storage-warning "$3" "$2"
+  BASH
+  _, error, status = Open3.capture3({ 'M1_FIXTURE_ROOT' => launch_root }, 'bash', '-c', probe,
+                                     'launch-setup-probe', __dir__, child, launch_root)
+  observed = File.join(launch_root, 'proof-error')
+  demand(status.exitstatus == 1 && error.include?('M1_INJECTED_RED:') &&
+         File.file?(observed) && File.read(observed).strip == 'owned-media-root-at-launch',
+         "proof launch root setup failed: #{error}")
   puts "M1_HARNESS_CONTRACT_GREEN cases=#{cases.length + 4}"
   puts 'proof=verifier_control_and_rejection_fixtures,owned_launch_media_root,host_volume_refused_before_write'
   puts 'excludes=app_build,app_runtime,injected_failure_acceptance,m1_completion'

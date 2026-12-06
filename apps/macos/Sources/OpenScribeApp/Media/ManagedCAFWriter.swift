@@ -170,10 +170,6 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
 
   func receipt() throws -> NativeMediaOpenReceipt {
     guard file != nil else { throw ManagedCAFWriterError.alreadySealed }
-    let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-    guard let byteLength = attributes[.size] as? NSNumber else {
-      throw ManagedCAFWriterError.mediaAttributesUnavailable
-    }
     return NativeMediaOpenReceipt(
       sessionId: authorization.sessionId,
       trackId: authorization.trackId,
@@ -182,7 +178,7 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
       writerGeneration: authorization.writerGeneration,
       relativePath: authorization.relativePath,
       channels: authorization.channels,
-      initialByteLength: byteLength.uint64Value
+      initialByteLength: try currentByteLength()
     )
   }
 
@@ -190,10 +186,6 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
     -> NativeFirstSampleReceipt
   {
     guard file != nil else { throw ManagedCAFWriterError.alreadySealed }
-    let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-    guard let byteLength = attributes[.size] as? NSNumber else {
-      throw ManagedCAFWriterError.mediaAttributesUnavailable
-    }
     return NativeFirstSampleReceipt(
       sessionId: authorization.sessionId,
       trackId: authorization.trackId,
@@ -203,7 +195,7 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
       relativePath: authorization.relativePath,
       firstSampleHostTime: hostTime,
       firstSampleFrameCount: frameCount,
-      observedByteLength: byteLength.uint64Value
+      observedByteLength: try currentByteLength()
     )
   }
 
@@ -221,10 +213,6 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
       file = nil
     }
     try synchronize()
-    let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
-    guard let byteLength = attributes[.size] as? NSNumber else {
-      throw ManagedCAFWriterError.mediaAttributesUnavailable
-    }
     let receipt = NativeSealSegmentReceipt(
       sessionId: authorization.sessionId,
       trackId: authorization.trackId,
@@ -234,10 +222,18 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
       relativePath: authorization.relativePath,
       finalSampleHostTime: finalSampleHostTime,
       finalSampleCount: finalSampleCount,
-      finalByteLength: byteLength.uint64Value
+      finalByteLength: try currentByteLength()
     )
     sealedReceipt = receipt
     return receipt
+  }
+
+  private func currentByteLength() throws -> UInt64 {
+    let attributes = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+    guard let byteLength = attributes[.size] as? NSNumber else {
+      throw ManagedCAFWriterError.mediaAttributesUnavailable
+    }
+    return byteLength.uint64Value
   }
 
   private func synchronize() throws {

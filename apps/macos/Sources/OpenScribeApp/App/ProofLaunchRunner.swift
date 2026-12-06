@@ -24,10 +24,9 @@ extension EnvironmentValues {
     ) -> Task<Void, Never> {
       Task {
         let root = configuration.proofRoot
-        switch configuration.action {
-        case .injected, .microphone, .forcedCapture, .drift:
-          // These runners use the same controller and launch hold as the UI.
-          // Complete media safety first; transcript maintenance is independent.
+        @MainActor
+        func afterCaptureRecovery(_ run: @MainActor () async -> Void) async {
+          // These proofs share the UI's capture-safety barrier. Transcript maintenance is independent.
           recovery.recoverOnLaunch()
           await recovery.waitForLaunchRecovery()
           guard recovery.captureSafetyComplete else {
@@ -39,19 +38,24 @@ extension EnvironmentValues {
           if let captureProof {
             await captureProof(configuration.action)
           } else {
-            switch configuration.action {
-            case .injected:
-              if let injected { await injected.run(runtime: runtime) }
-            case .microphone:
-              await runLiveMicrophoneProof(controller: controller)
-            case .forcedCapture:
-              await runForcedTerminationCaptureProof(controller: controller)
-            case .drift(let seconds):
-              if let root {
-                _ = await DriftRunProof.run(controller: controller, root: root, seconds: seconds)
-                NSApp.terminate(nil)
-              }
-            default: break
+            await run()
+          }
+        }
+
+        switch configuration.action {
+        case .injected:
+          await afterCaptureRecovery {
+            if let injected { await injected.run(runtime: runtime) }
+          }
+        case .microphone:
+          await afterCaptureRecovery { await runLiveMicrophoneProof(controller: controller) }
+        case .forcedCapture:
+          await afterCaptureRecovery { await runForcedTerminationCaptureProof(controller: controller) }
+        case .drift(let seconds):
+          await afterCaptureRecovery {
+            if let root {
+              _ = await DriftRunProof.run(controller: controller, root: root, seconds: seconds)
+              NSApp.terminate(nil)
             }
           }
         case .injectedRecovery:
@@ -74,7 +78,6 @@ extension EnvironmentValues {
           }
         case .forcedRecovery:
           recovery.recoverOnLaunch()
-          // The scan publishes before this returns, so `phase` is settled.
           await recovery.waitForLaunchRecovery()
           await runForcedTerminationRecoveryProof(controller: recovery)
         case .none:

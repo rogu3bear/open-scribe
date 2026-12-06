@@ -629,15 +629,7 @@ fn schema_v4_fixture_migrates_without_rewriting_sealed_evidence() {
     for _ in 0..2 {
         let store = SessionStore::open(&root).unwrap();
         assert_eq!(dump(&store.connection), before);
-        let versions: Vec<i64> = store
-            .connection
-            .prepare("SELECT version FROM schema_migrations ORDER BY version")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(versions, (1..=21).collect::<Vec<_>>());
+        crate::schema::assert_current_migrations(&store.connection);
         let derived: i64 = store
             .connection
             .query_row(
@@ -1445,16 +1437,7 @@ fn migration_19_keeps_an_existing_final_revision_and_accepts_a_draft() {
     assert!(schema.contains("'draft'"));
     assert_eq!(revision_finality(&fixture, &revision), "final");
     assert_eq!(revision_text(&fixture, &revision), text_before);
-    let versions: Vec<i64> = fixture
-        .store
-        .connection
-        .prepare("SELECT version FROM schema_migrations ORDER BY version")
-        .unwrap()
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect();
-    assert_eq!(versions, (1..=21).collect::<Vec<_>>());
+    crate::schema::assert_current_migrations(&fixture.store.connection);
     let draft = commit_window(
         &mut fixture,
         "after-migration",

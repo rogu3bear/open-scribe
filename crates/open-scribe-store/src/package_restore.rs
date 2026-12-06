@@ -14,8 +14,7 @@
 
 use super::conversation_identity::{PrepareSessionRequest, SessionOrigin};
 use super::import::{
-    COMPRESSED_IMPORT_MEDIA_FORMAT, IMPORT_SOURCE_KIND, IMPORTED_AUDIO_DISPLAY_NAME,
-    validate_compressed_import_bounds,
+    IMPORT_SOURCE_KIND, IMPORTED_AUDIO_DISPLAY_NAME, validate_compressed_import_bounds,
 };
 use super::library_recovery::isolated_disposition;
 use super::storage_reserve::RESERVE_BYTES;
@@ -35,7 +34,7 @@ use super::{
     payload_string, payload_u64, sha256_hex, source_defaults, sync_directory, track_file_path,
     validate_journal, wall_time_milliseconds,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{MEDIA_FORMAT_M4A_ALAC_OR_AAC, SessionId};
 use rusqlite::{Transaction, params};
 use rustix::fs as fd_fs;
 use serde_json::{Value, json};
@@ -273,7 +272,7 @@ impl SessionStore {
             let mut placements = Vec::with_capacity(track.segments.len());
             for segment in &track.segments {
                 let segment_id = Uuid::now_v7().to_string();
-                let compressed = segment.media_format == COMPRESSED_IMPORT_MEDIA_FORMAT;
+                let compressed = segment.media_format == MEDIA_FORMAT_M4A_ALAC_OR_AAC;
                 let file_name = if import && compressed {
                     import_file("m4a")
                 } else if import {
@@ -288,7 +287,7 @@ impl SessionStore {
                         &session.0,
                         &relative_path,
                         segment.byte_length,
-                        COMPRESSED_IMPORT_MEDIA_FORMAT,
+                        MEDIA_FORMAT_M4A_ALAC_OR_AAC,
                         true,
                     )?
                 } else {
@@ -674,7 +673,7 @@ fn compressed_track(track: &RestoredTrack) -> bool {
     track
         .segments
         .first()
-        .is_some_and(|segment| segment.media_format == COMPRESSED_IMPORT_MEDIA_FORMAT)
+        .is_some_and(|segment| segment.media_format == MEDIA_FORMAT_M4A_ALAC_OR_AAC)
 }
 
 /// PCM capture and PCM import, or exactly one compressed import.
@@ -685,8 +684,8 @@ fn restorable_format(
 ) -> Result<&'static str, StoreError> {
     match segment.media_format.as_str() {
         MEDIA_FORMAT_CAF_PCM_S16LE => Ok(MEDIA_FORMAT_CAF_PCM_S16LE),
-        COMPRESSED_IMPORT_MEDIA_FORMAT if import && segment_count == 1 => {
-            Ok(COMPRESSED_IMPORT_MEDIA_FORMAT)
+        MEDIA_FORMAT_M4A_ALAC_OR_AAC if import && segment_count == 1 => {
+            Ok(MEDIA_FORMAT_M4A_ALAC_OR_AAC)
         }
         _ => Err(StoreError::InvalidRequest(
             "a package media file is not restorable",
@@ -697,7 +696,7 @@ fn restorable_format(
 fn restored_media_format(payload: &Value) -> Result<&'static str, StoreError> {
     match payload_string(payload, "media_format")? {
         MEDIA_FORMAT_CAF_PCM_S16LE => Ok(MEDIA_FORMAT_CAF_PCM_S16LE),
-        COMPRESSED_IMPORT_MEDIA_FORMAT => Ok(COMPRESSED_IMPORT_MEDIA_FORMAT),
+        MEDIA_FORMAT_M4A_ALAC_OR_AAC => Ok(MEDIA_FORMAT_M4A_ALAC_OR_AAC),
         _ => Err(StoreError::IntegrityMismatch(
             "restored media format is not supported",
         )),
@@ -1009,7 +1008,7 @@ fn validate_restore(request: &PackageRestoreRequest) -> Result<u64, StoreError> 
             {
                 return Err(invalid("a package media file is not restorable"));
             }
-            if segment.media_format == COMPRESSED_IMPORT_MEDIA_FORMAT {
+            if segment.media_format == MEDIA_FORMAT_M4A_ALAC_OR_AAC {
                 validate_compressed_import_bounds(segment.byte_length, segment.sample_count)
                     .map_err(|_| invalid("a package media file is not restorable"))?;
             }

@@ -6,8 +6,6 @@ import SwiftUI
 /// the title; one quiet line carries length and state.
 struct LibrarySidebar: View {
   @ObservedObject var store: RuntimeLibraryStore
-  @ObservedObject var importedMediaAuthority: ImportedMediaAuthorityAdapter
-  @ObservedObject var liveRecording: LiveMicrophoneRecordingController
   @ObservedObject var transcripts: TranscriptLibraryModel
   @ObservedObject var speech: SpeechTranscriptionModel
   @ObservedObject var scheduler: TranscriptionScheduler
@@ -16,6 +14,8 @@ struct LibrarySidebar: View {
   @ObservedObject var search: LibrarySearchState
   /// Copy, Rename and Move to Trash, as the document and the menu bar act.
   let actions: ConversationActions
+  let canImportAudio: Bool
+  let onImportAudio: () -> Void
   let onOpenSearchHit: (NativeTranscriptSearchHit) -> Void
 
   @State private var confirmingEmptyRemoval = false
@@ -80,11 +80,6 @@ struct LibrarySidebar: View {
     store.library.session(navigation.selectedSessionId)
   }
 
-  private var canImportAudio: Bool {
-    liveRecording.canStart && !importedMediaAuthority.isBusy
-      && !importedMediaAuthority.hasPendingAudioImports
-  }
-
   /// Import, Rename and Move to Trash. Each shows only while it can act on
   /// the selected conversation.
   private var bottomBar: some View {
@@ -98,7 +93,7 @@ struct LibrarySidebar: View {
           identifier: "Audio file import",
           help: canImportAudio ? ImportedMediaAuthorityAdapter.importLimitHelp : nil,
           isAvailable: canImportAudio
-        ) { importedMediaAuthority.chooseAndImport() }
+        ) { onImportAudio() }
         Spacer(minLength: 0)
         barButton(
           title: "Rename…", label: "Rename the selected conversation", symbol: "pencil",
@@ -169,7 +164,7 @@ struct LibrarySidebar: View {
   private func didNotRecordRow(_ attempts: [RuntimeSessionPresentation]) -> some View {
     let removable = attempts.filter(\.canMoveToTrash).map(\.sessionId)
     let canRemove =
-      !removable.isEmpty && liveRecording.canStart && !transcripts.isDeleting
+      !removable.isEmpty && actions.recorderIdle && !transcripts.isDeleting
       && transcripts.pendingDeletion == nil
     let count = attempts.count
     return HStack(alignment: .firstTextBaseline, spacing: 8) {

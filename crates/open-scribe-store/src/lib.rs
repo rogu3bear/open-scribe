@@ -176,7 +176,7 @@ const MAX_TITLE_BYTES: usize = 512;
 const MAX_DISPLAY_NAME_BYTES: usize = 512;
 const DATABASE_NAME: &str = "Library.sqlite3";
 const SESSIONS_DIRECTORY: &str = "Sessions";
-use open_scribe_types::MEDIA_SAMPLE_RATE_HZ;
+use open_scribe_types::{MEDIA_FORMAT_CAF_PCM_S16LE, MEDIA_SAMPLE_RATE_HZ};
 
 /// The capture source kinds; one type shared with the fixture domain.
 pub use open_scribe_types::SourceKind as MediaSourceKind;
@@ -518,6 +518,7 @@ mod tests {
             "transcript_named_speakers",
             "transcript_speaker_names",
             "transcript_turn_speakers",
+            "transcript_turn_speaker_names",
             "speaker_diarization_runs",
             "speaker_diarization_tracks",
             "transcript_search",
@@ -533,10 +534,7 @@ mod tests {
         ] {
             assert!(names.contains(required), "missing table {required}");
         }
-        assert_eq!(
-            database_value(&store, "SELECT MAX(version) FROM schema_migrations"),
-            21
-        );
+        schema::assert_current_migrations(&store.connection);
         let segment_columns: BTreeSet<String> = store
             .connection
             .prepare("PRAGMA table_info(segments)")
@@ -591,10 +589,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(channels, 1);
-        assert_eq!(
-            database_value(&store, "SELECT MAX(version) FROM schema_migrations"),
-            21
-        );
+        schema::assert_current_migrations(&store.connection);
     }
 
     #[test]

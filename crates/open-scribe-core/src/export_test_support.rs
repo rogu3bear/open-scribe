@@ -1,4 +1,4 @@
-use crate::transcription::tests::{BurstRecognizer, Imported, imported, run};
+use crate::transcription::test_support::{BurstRecognizer, Imported, imported, run};
 use serde_json::Value;
 
 /// Checks the following JSON Schema keywords in export documents: type, required,

@@ -222,32 +222,6 @@ fn kind_name(kind: ClaimKind) -> &'static str {
     }
 }
 
-fn status_name(status: ClaimStatus) -> &'static str {
-    match status {
-        ClaimStatus::Mentioned => "mentioned",
-        ClaimStatus::Proposed => "proposed",
-        ClaimStatus::Agreed => "agreed",
-        ClaimStatus::Assigned => "assigned",
-        ClaimStatus::Accepted => "accepted",
-        ClaimStatus::Completed => "completed",
-        ClaimStatus::Contradicted => "contradicted",
-        ClaimStatus::Superseded => "superseded",
-        ClaimStatus::Unresolved => "unresolved",
-        ClaimStatus::Unknown => "unknown",
-        ClaimStatus::Open => "open",
-        ClaimStatus::Answered => "answered",
-        ClaimStatus::Closed => "closed",
-        ClaimStatus::Unsupported => "unsupported",
-    }
-}
-
-fn producer_label(producer: ClaimProducer) -> &'static str {
-    match producer {
-        ClaimProducer::Human => "human",
-        ClaimProducer::ModelRun => "model_run",
-    }
-}
-
 fn evidence_phrase(claim: &DerivedClaim) -> String {
     let mut parts = Vec::new();
     for reference in &claim.supporting {
@@ -263,15 +237,6 @@ fn evidence_phrase(claim: &DerivedClaim) -> String {
         ));
     }
     parts.join(", ")
-}
-
-fn action_name(action: AdjudicationAction) -> &'static str {
-    match action {
-        AdjudicationAction::Accepted => "accepted",
-        AdjudicationAction::Corrected => "corrected",
-        AdjudicationAction::Rejected => "rejected",
-        AdjudicationAction::Unresolved => "unresolved",
-    }
 }
 
 fn evidence_reason(state: ResolutionState) -> Option<&'static str> {
@@ -360,7 +325,7 @@ impl SessionStore {
                 params![delta.session_id, item.operation_id, receipt.receipt_id],
             )?;
             if let Some(claim) = &item.body {
-                insert_claim(&transaction, claim, now)?;
+                super::derived_claims::insert_claim_revision(&transaction, claim, now)?;
             }
         }
         if accepted {
@@ -396,17 +361,17 @@ impl SessionStore {
             }
             let (model_run_id, input_digest) =
                 self.accepted_model_run(&session.0, &claim.claim_id)?;
-            let producer = producer_label(claim.producer).to_owned();
+            let producer = claim.producer.as_str().to_owned();
             let evidence = evidence_phrase(&claim);
             summaries.push(DerivedClaimSummary {
                 claim_id: claim.claim_id,
                 revision_id: claim.revision_id,
                 kind: kind_name(claim.kind).to_owned(),
-                status: status_name(claim.status).to_owned(),
+                status: claim.status.as_str().to_owned(),
                 text: claim.text,
                 adjudication: claim
                     .adjudication
-                    .map(|item| action_name(item.action).to_owned()),
+                    .map(|item| item.action.as_str().to_owned()),
                 supporting_count: u32::try_from(claim.supporting.len()).unwrap_or(u32::MAX),
                 contradicting_count: u32::try_from(claim.contradicting.len()).unwrap_or(u32::MAX),
                 producer,
@@ -771,37 +736,4 @@ impl SessionStore {
         }
         Ok(None)
     }
-}
-
-fn insert_claim(
-    transaction: &rusqlite::Transaction<'_>,
-    claim: &DerivedClaim,
-    now: i64,
-) -> Result<(), StoreError> {
-    let exists: bool = transaction.query_row(
-        "SELECT EXISTS(SELECT 1 FROM derived_claim_revisions WHERE revision_id = ?1)",
-        [&claim.revision_id],
-        |row| row.get(0),
-    )?;
-    if exists {
-        return Err(StoreError::InvalidState(
-            "derived claim revision already exists",
-        ));
-    }
-    let body = serde_json::to_string(claim)?;
-    transaction.execute(
-        "INSERT INTO derived_claim_revisions(
-            revision_id, claim_id, session_id, producer, status,
-            adjudication_action, body, created_at_ms)
-         VALUES(?1, ?2, ?3, 'model_run', ?4, NULL, ?5, ?6)",
-        params![
-            claim.revision_id,
-            claim.claim_id,
-            claim.session_id,
-            status_name(claim.status),
-            body,
-            now,
-        ],
-    )?;
-    Ok(())
 }

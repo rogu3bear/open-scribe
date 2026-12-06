@@ -133,13 +133,7 @@ final class RecoveredSessionController: ObservableObject {
           generation: termination.generation,
           state: startupState
         )
-        self.activePlaybackGeneration = nil
-        self.playbackTask = nil
-        self.activePlaybackSessionId = nil
-        self.playingSessionId = nil
-        self.activeMixdownSessionId = nil
-        self.pendingRecoveredMediaIdentity = nil
-        self.playingRecoveredMediaIdentity = nil
+        self.clearPlaybackState()
         if termination.outcome != .finished {
           let playbackErrorMessage =
             switch termination.outcome {
@@ -344,20 +338,9 @@ final class RecoveredSessionController: ObservableObject {
       } catch is CancellationError {
         self.finishCancelledPlayback(generation: generation)
       } catch {
-        guard self.activePlaybackGeneration == generation else { return }
-        self.settleRecoveredPlaybackStartup(generation: generation, state: .failed)
-        self.player.stop()
-        self.activePlaybackGeneration = nil
-        self.playbackTask = nil
-        self.activePlaybackSessionId = nil
-        self.playingSessionId = nil
-        self.pendingRecoveredMediaIdentity = nil
-        self.playingRecoveredMediaIdentity = nil
-        self.setPlaybackError(
+        self.failPlaybackOpen(
           "Recovered audio could not be opened for playback.",
-          sessionId: session.sessionId,
-          recoveredMediaIdentity: identity
-        )
+          generation: generation, sessionId: session.sessionId, recoveredMediaIdentity: identity)
       }
     }
     return generation
@@ -418,34 +401,15 @@ final class RecoveredSessionController: ObservableObject {
         self.notePlayback(.playbackOpened, sessionId: session.sessionId)
         self.clearPlaybackError()
       } catch is CancellationError {
-        guard self.activePlaybackGeneration == generation else { return }
         self.finishCancelledPlayback(generation: generation)
       } catch ImportedPlaybackError.unsupportedByteLength {
-        guard self.activePlaybackGeneration == generation else { return }
-        self.player.stop()
-        self.activePlaybackGeneration = nil
-        self.playbackTask = nil
-        self.activePlaybackSessionId = nil
-        self.playingSessionId = nil
-        self.pendingRecoveredMediaIdentity = nil
-        self.playingRecoveredMediaIdentity = nil
-        self.setPlaybackError(
+        self.failPlaybackOpen(
           "Saved audio is too large for safe playback on this version of Open Scribe.",
-          sessionId: session.sessionId
-        )
+          generation: generation, sessionId: session.sessionId)
       } catch {
-        guard self.activePlaybackGeneration == generation else { return }
-        self.player.stop()
-        self.activePlaybackGeneration = nil
-        self.playbackTask = nil
-        self.activePlaybackSessionId = nil
-        self.playingSessionId = nil
-        self.pendingRecoveredMediaIdentity = nil
-        self.playingRecoveredMediaIdentity = nil
-        self.setPlaybackError(
+        self.failPlaybackOpen(
           "Saved audio could not be opened for playback.",
-          sessionId: session.sessionId
-        )
+          generation: generation, sessionId: session.sessionId)
       }
     }
   }
@@ -576,22 +540,31 @@ final class RecoveredSessionController: ObservableObject {
       )
     }
     playbackTask?.cancel()
-    playbackTask = nil
-    activePlaybackGeneration = nil
-    activePlaybackSessionId = nil
-    pendingRecoveredMediaIdentity = nil
-    playingRecoveredMediaIdentity = nil
+    clearPlaybackState()
     player.stop()
     timelinePlayer.stop()
     timelineClockAdjustmentNanoseconds = 0
-    playingSessionId = nil
-    activeMixdownSessionId = nil
   }
 
   private func finishCancelledPlayback(generation: UUID) {
     guard activePlaybackGeneration == generation else { return }
     settleRecoveredPlaybackStartup(generation: generation, state: .superseded)
     player.stop()
+    clearPlaybackState()
+  }
+
+  private func failPlaybackOpen(
+    _ message: String, generation: UUID, sessionId: String,
+    recoveredMediaIdentity: RecoveredPlaybackMediaIdentity? = nil
+  ) {
+    guard activePlaybackGeneration == generation else { return }
+    settleRecoveredPlaybackStartup(generation: generation, state: .failed)
+    player.stop()
+    clearPlaybackState()
+    setPlaybackError(message, sessionId: sessionId, recoveredMediaIdentity: recoveredMediaIdentity)
+  }
+
+  private func clearPlaybackState() {
     activePlaybackGeneration = nil
     playbackTask = nil
     activePlaybackSessionId = nil

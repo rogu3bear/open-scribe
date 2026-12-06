@@ -36,11 +36,11 @@ if [[ "$mode" == '--live' ]]; then
 fi
 [[ "$app_binary" == /* && -x "$app_binary" ]] || exit 64
 if [[ "$mode" == '--live' ]]; then
-	if pgrep -x OpenScribeApp >/dev/null; then
+	if candidate_app_running --any; then
 		printf '%s\n' 'FOUNDATION_HOLD: close Open Scribe before a live device proof.' >&2
 		exit 1
 	fi
-elif candidate_executable_running "$app_binary"; then
+elif candidate_app_running "$app_binary"; then
 	printf '%s\n' 'FOUNDATION_HOLD: the candidate executable is already running.' >&2
 	exit 1
 fi

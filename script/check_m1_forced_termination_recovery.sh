@@ -14,12 +14,7 @@ candidate_load "$2"
 candidate_require_checks
 "$script_dir/build_and_run.sh" --m1-forced-termination-recovery-proof --candidate "$candidate_record"
 
-candidate_base="$(git merge-base HEAD main 2>/dev/null || true)"
-if [[ -z "$candidate_base" || "$candidate_base" == "$(git rev-parse HEAD)" ]]; then
-	candidate_base="$(git rev-parse HEAD^)"
-fi
-git diff --check "$candidate_base" HEAD
-git diff --check
+candidate_check_diff "$(git rev-parse HEAD)"
 candidate_receipt
 
 printf '%s\n' \

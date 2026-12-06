@@ -82,7 +82,7 @@ impl TranscriptAvailability {
         }
     }
 
-    const fn code(self) -> &'static str {
+    pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::Final => "final",
             Self::Draft => "draft",
@@ -581,14 +581,16 @@ pub(crate) fn sync_directory(directory: &Path) -> std::io::Result<()> {
     File::open(directory)?.sync_all()
 }
 
-fn transcript_schema_id() -> &'static str {
+pub(crate) fn schema_id(schema_json: &str) -> String {
+    serde_json::from_str::<Value>(schema_json)
+        .ok()
+        .and_then(|schema| schema.get("$id")?.as_str().map(str::to_owned))
+        .expect("checked schema declares its $id")
+}
+
+pub(crate) fn transcript_schema_id() -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();
-    ID.get_or_init(|| {
-        serde_json::from_str::<Value>(TRANSCRIPT_V1_SCHEMA_JSON)
-            .ok()
-            .and_then(|schema| schema.get("$id")?.as_str().map(str::to_owned))
-            .expect("checked transcript schema declares its $id")
-    })
+    ID.get_or_init(|| schema_id(TRANSCRIPT_V1_SCHEMA_JSON))
 }
 
 pub(crate) fn single_line(text: &str) -> String {

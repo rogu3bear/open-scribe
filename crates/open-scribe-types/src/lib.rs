@@ -17,6 +17,10 @@ pub use work::{
 /// all read this one value.
 pub const MEDIA_SAMPLE_RATE_HZ: u32 = 48_000;
 
+/// Managed format tokens persisted in journals, the library and portable packages.
+pub const MEDIA_FORMAT_CAF_PCM_S16LE: &str = "caf-pcm-s16le";
+pub const MEDIA_FORMAT_M4A_ALAC_OR_AAC: &str = "m4a-alac-or-aac";
+
 /// Lowercase hexadecimal: the encoding of every stored, exported and
 /// manifest digest.
 #[must_use]

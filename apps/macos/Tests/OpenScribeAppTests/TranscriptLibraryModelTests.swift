@@ -941,16 +941,15 @@ final class TranscriptLibraryModelTests: XCTestCase {
     let shown = session("valid", calibrated: false, sources: [])
     let rows = [segment(0, 0, "Local user", named: false, "Thanks for joining.")]
     let model = TranscriptLibraryModel(preview: .final, segments: rows, speakers: [])
-    XCTAssertFalse(TranscriptSection.showsReader(session: shown, transcripts: model))
+    XCTAssertFalse(model.hasReadableTranscript(for: shown))
     await model.load(session: shown)
-    XCTAssertTrue(TranscriptSection.showsReader(session: shown, transcripts: model))
+    XCTAssertTrue(model.hasReadableTranscript(for: shown))
     XCTAssertFalse(
-      TranscriptSection.showsReader(
-        session: session("other", calibrated: false, sources: []), transcripts: model))
+      model.hasReadableTranscript(for: session("other", calibrated: false, sources: [])))
     let unavailable = session("single-source", calibrated: false, sources: [.microphone])
     let empty = TranscriptLibraryModel(preview: .unavailable, segments: [], speakers: [])
     await empty.load(session: unavailable)
-    XCTAssertFalse(TranscriptSection.showsReader(session: unavailable, transcripts: empty))
+    XCTAssertFalse(empty.hasReadableTranscript(for: unavailable))
   }
 
   func testDelayedLoadKeepsTheUIResponsiveAndCannotReplaceANewerDocument() async {
@@ -1123,12 +1122,12 @@ final class TranscriptLibraryModelTests: XCTestCase {
   }
 
   func testTimestampsAndExportNamesAreStable() {
-    XCTAssertEqual(TranscriptSection.timestamp(0), "0:00")
-    XCTAssertEqual(TranscriptSection.timestamp(65_400_000_000), "1:05")
-    XCTAssertEqual(TranscriptSection.timestamp(3_725_000_000_000), "1:02:05")
+    XCTAssertEqual(transcriptClock(nanoseconds: 0), "0:00")
+    XCTAssertEqual(transcriptClock(nanoseconds: 65_400_000_000), "1:05")
+    XCTAssertEqual(transcriptClock(nanoseconds: 3_725_000_000_000), "1:02:05")
     XCTAssertEqual(
-      TranscriptSection.fileName("Team: sync/notes", type: .json), "Team- sync-notes.json")
-    XCTAssertEqual(TranscriptSection.fileName(" .hidden", type: .plainText), "Transcript.txt")
+      ConversationExportPanel.fileName("Team: sync/notes", type: .json), "Team- sync-notes.json")
+    XCTAssertEqual(ConversationExportPanel.fileName(" .hidden", type: .plainText), "Transcript.txt")
   }
 
   func testAnObsoleteExportActionCannotExportTheNewDocument() async {

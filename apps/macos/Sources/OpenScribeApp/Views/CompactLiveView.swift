@@ -177,7 +177,7 @@ struct CompactLiveView: View {
   /// time and does not play while the writer holds the file.
   private func markerRows(_ events: [NativeRecorderEvent]) -> [HostedListRow] {
     events.filter { $0.kind == .markerAdded }.map { marker in
-      let stamp = TranscriptSection.timestamp(marker.sessionNanoseconds)
+      let stamp = transcriptClock(nanoseconds: marker.sessionNanoseconds)
       return HostedListRow(
         id: marker.id, lead: stamp, detail: marker.label.isEmpty ? "Marker" : marker.label,
         label: ConversationControlLabels.liveMarkerAccessibility(stamp: stamp, label: marker.label))

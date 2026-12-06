@@ -20,7 +20,7 @@ use open_scribe_store::{
     ConversationDocument, DocumentScope, SessionDeletionReceipt, SessionLifecycle, SessionStore,
     StoreError, TranscriptSearchHit,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{MEDIA_FORMAT_CAF_PCM_S16LE, SessionId};
 use std::path::Path;
 
 pub struct TranscriptLibrary {
@@ -168,7 +168,7 @@ impl TranscriptLibrary {
         let mut pcm_tracks: Vec<String> = inventory
             .media
             .iter()
-            .filter(|entry| entry.media_format == "caf-pcm-s16le")
+            .filter(|entry| entry.media_format == MEDIA_FORMAT_CAF_PCM_S16LE)
             .map(|entry| entry.track_id.clone())
             .collect();
         pcm_tracks.dedup();

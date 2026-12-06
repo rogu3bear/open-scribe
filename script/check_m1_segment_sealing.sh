@@ -4,44 +4,23 @@ set -euo pipefail
 script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd)"
 cd "$repo_root"
+# shellcheck source=script/swift_build_support.sh
+source "$script_dir/swift_build_support.sh"
+# shellcheck source=script/candidate.sh
+source "$script_dir/candidate.sh"
 
 "$script_dir/check_m1_microphone_foundation.sh"
 
 proof_root="$(mktemp -d "$repo_root/apps/macos/.build/m1-segment-sealing.XXXXXX")"
 trap 'rm -rf "$proof_root"' EXIT
 rust_library="$(bash "$script_dir/build_rust_macos.sh" "$proof_root/rust")"
-CARGO_TARGET_DIR="$proof_root/rust" cargo run --locked -p open-scribe-uniffi \
-	--features bindgen \
-	--bin uniffi-bindgen \
-	-- generate \
-	--library "$rust_library" \
-	--language swift \
-	--out-dir "$proof_root/bindings"
-xcrun swift-format format --in-place "$proof_root/bindings/OpenScribeCore.swift"
-xcrun clang-format -i "$proof_root/bindings/OpenScribeFFI.h"
-cmp "$proof_root/bindings/OpenScribeCore.swift" \
-	apps/macos/Sources/OpenScribeApp/Generated/OpenScribeCore.swift
-cmp "$proof_root/bindings/OpenScribeFFI.h" \
-	apps/macos/Sources/OpenScribeFFI/include/OpenScribeFFI.h
+check_swift_bindings "$proof_root/rust" "$rust_library" "$proof_root/bindings"
 
 xcode_log="$proof_root/xcodebuild.log"
 # shellcheck source=script/native_test_environment.sh
 source "$script_dir/native_test_environment.sh"
 native_test_environment
-if ! xcodebuild \
-	-project apps/macos/OpenScribe.xcodeproj \
-	-scheme OpenScribeApp \
-	-configuration Debug \
-	-derivedDataPath "$proof_root/xcode" \
-	ARCHS=arm64 \
-	ONLY_ACTIVE_ARCH=YES \
-	LIBRARY_SEARCH_PATHS="$(dirname "$rust_library")" \
-	MACOSX_DEPLOYMENT_TARGET=13.0 \
-	CODE_SIGNING_ALLOWED=NO \
-	OPEN_SCRIBE_VERIFICATION_SUFFIX=.verification \
-	-parallel-testing-enabled NO \
-	test \
-	-only-testing:OpenScribeAppTests/MediaOpenProtocolTests 2>&1 | tee "$xcode_log"; then
+if ! run_native_test_suite "$proof_root/xcode" "$rust_library" MediaOpenProtocolTests 2>&1 | tee "$xcode_log"; then
 	printf '%s\n' 'M1_SEGMENT_SEALING_RED: Swift-to-Rust segment-seal proof failed' >&2
 	exit 1
 fi
@@ -50,21 +29,8 @@ if rg -n '/Sources/.*warning:' "$xcode_log"; then
 	exit 1
 fi
 
-cargo clippy --locked \
-	-p open-scribe-store \
-	-p open-scribe-core \
-	-p open-scribe-uniffi \
-	--all-targets -- -D warnings
-cargo test --locked \
-	-p open-scribe-store \
-	-p open-scribe-core \
-	-p open-scribe-uniffi
-candidate_base="$(git merge-base HEAD main 2>/dev/null || true)"
-if [[ -z "$candidate_base" || "$candidate_base" == "$(git rev-parse HEAD)" ]]; then
-	candidate_base="$(git rev-parse HEAD^)"
-fi
-git diff --check "$candidate_base" HEAD
-git diff --check
+bash "$script_dir/check_recorder_crates.sh"
+candidate_check_diff "$(git rev-parse HEAD)"
 
 printf '%s\n' \
 	'M1_SEGMENT_SEALING_GREEN' \

@@ -39,8 +39,8 @@ require_version "worker-build" "$(worker-build --version | awk '{print $1}')" "$
 cargo leptos build --release --project open-scribe-web
 bun web/scripts/hash_assets.mjs
 
-# shellcheck source=/dev/null
-source "$repo_root/target/web-asset-hashes.env"
+OPEN_SCRIBE_WEB_CSS_HASH="$(jq -er '.hashes.css | select(type == "string" and test("^[0-9a-f]{16}$"))' target/site/asset-manifest.json)"
+export OPEN_SCRIBE_WEB_CSS_HASH
 worker-build web --release --locked --features ssr
 bun web/scripts/write_worker_shim.mjs
 

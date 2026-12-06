@@ -75,7 +75,7 @@ struct ConversationActions {
     _ session: RuntimeSessionPresentation, choose: @MainActor (String) -> URL?
   ) {
     guard canExport(session) else { return }
-    let suggested = TranscriptSection.fileName(
+    let suggested = ConversationExportPanel.fileName(
       ConversationIdentityPresentation.title(for: session),
       type: UTType(filenameExtension: "md") ?? .plainText)
     guard let destination = choose(suggested) else { return }

@@ -30,6 +30,40 @@ pub(crate) struct JournalRecord {
     pub(crate) record_digest: String,
 }
 
+pub(super) fn payload_session_nanoseconds(payload: &Value) -> i64 {
+    payload
+        .get("session_nanoseconds")
+        .or_else(|| payload.get("first_sample_session_nanoseconds"))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+impl JournalRecord {
+    fn successor(
+        &self,
+        event_kind: &str,
+        relative_path: Option<String>,
+        payload: Value,
+    ) -> Result<Self, StoreError> {
+        let body = JournalBody {
+            version: JOURNAL_VERSION,
+            sequence: self.body.sequence + 1,
+            event_id: Uuid::now_v7().to_string(),
+            session_id: self.body.session_id.clone(),
+            event_kind: event_kind.to_owned(),
+            session_nanoseconds: payload_session_nanoseconds(&payload),
+            wall_time_milliseconds: wall_time_milliseconds(),
+            relative_path,
+            payload,
+            prior_digest: Some(self.record_digest.clone()),
+        };
+        Ok(Self {
+            record_digest: digest_json(&body)?,
+            body,
+        })
+    }
+}
+
 pub(crate) enum JournalValidation {
     Valid(Vec<JournalRecord>),
     Truncated,
@@ -409,26 +443,7 @@ impl SessionStore {
             }
         };
         let previous = records.last().expect("validated non-empty journal");
-        let body = JournalBody {
-            version: JOURNAL_VERSION,
-            sequence: previous.body.sequence + 1,
-            event_id: Uuid::now_v7().to_string(),
-            session_id: session_id.to_owned(),
-            event_kind: event_kind.to_owned(),
-            session_nanoseconds: payload
-                .get("session_nanoseconds")
-                .or_else(|| payload.get("first_sample_session_nanoseconds"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0),
-            wall_time_milliseconds: wall_time_milliseconds(),
-            relative_path: relative_path.map(str::to_owned),
-            payload,
-            prior_digest: Some(previous.record_digest.clone()),
-        };
-        let record = JournalRecord {
-            record_digest: digest_json(&body)?,
-            body,
-        };
+        let record = previous.successor(event_kind, relative_path.map(str::to_owned), payload)?;
         // Never extend the canonical inode: a short write or crash must leave
         // a complete old/new journal, and errors after rename must not replay.
         let mut cost = self.journal_cost.borrow_mut();
@@ -455,7 +470,7 @@ impl SessionStore {
     ) -> Result<Vec<JournalRecord>, StoreError> {
         let session_directory = self.session_directory(session_id)?;
         let journal_path = session_directory.join(JOURNAL_NAME);
-        let mut previous = match validate_journal(&journal_path, session_id)? {
+        let previous = match validate_journal(&journal_path, session_id)? {
             JournalValidation::Valid(mut records) if !records.is_empty() => {
                 records.pop().expect("validated non-empty journal")
             }
@@ -467,27 +482,8 @@ impl SessionStore {
         };
         let mut records = Vec::with_capacity(entries.len());
         for (event_kind, relative_path, payload) in entries {
-            let body = JournalBody {
-                version: JOURNAL_VERSION,
-                sequence: previous.body.sequence + 1,
-                event_id: Uuid::now_v7().to_string(),
-                session_id: session_id.to_owned(),
-                event_kind: event_kind.to_owned(),
-                session_nanoseconds: payload
-                    .get("session_nanoseconds")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0),
-                wall_time_milliseconds: wall_time_milliseconds(),
-                relative_path,
-                payload,
-                prior_digest: Some(previous.record_digest.clone()),
-            };
-            let record = JournalRecord {
-                record_digest: digest_json(&body)?,
-                body,
-            };
-            previous = record.clone();
-            records.push(record);
+            let predecessor = records.last().unwrap_or(&previous);
+            records.push(predecessor.successor(event_kind, relative_path, payload)?);
         }
         atomic_replace_journal_with_records(
             &journal_path,

@@ -413,7 +413,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
         AnyView(
           TranscriptSection(
             session: session, transcripts: transcripts, speech: speech,
-            scheduler: TranscriptionScheduler.inert(), canSeek: true, onSeek: { _ in })
+            scheduler: TranscriptionScheduler.inert())
         )
       )
     }
@@ -604,9 +604,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
       session: presentation,
       transcripts: model,
       speech: SpeechTranscriptionModel(preview: []),
-      scheduler: TranscriptionScheduler.inert(),
-      canSeek: false,
-      onSeek: { _ in }
+      scheduler: TranscriptionScheduler.inert()
     ).frame(width: 720, height: 640)
     let host = NSHostingView(rootView: section)
     host.sizingOptions = []
@@ -726,7 +724,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     let beforeIds = Set(before.map(\.id))
     let section = TranscriptSection(
       session: session, transcripts: TranscriptLibraryModel(managedRoot: managedRoot),
-      speech: speech, scheduler: scheduler, canSeek: false, onSeek: { _ in }
+      speech: speech, scheduler: scheduler
     ).frame(width: 720, height: 900)
     let host = NSHostingView(rootView: section)
     host.sizingOptions = []

@@ -11,26 +11,8 @@ struct TranscriptSection: View {
   @ObservedObject var transcripts: TranscriptLibraryModel
   @ObservedObject var speech: SpeechTranscriptionModel
   @ObservedObject var scheduler: TranscriptionScheduler
-  /// Captured recordings play from any timeline position and imported audio
-  /// from any media position; without playable audio nothing can seek.
-  let canSeek: Bool
-  let onSeek: @MainActor (Int64) -> Void
-  var isPlaybackActive = false
-  var playbackPosition: () -> TranscriptPlaybackPosition? = { nil }
-  var onFollowPlayback: (String) -> Void = { _ in }
 
   @State private var confirmingReprocess = false
-
-  /// The reader is part of the document only once the model holds this
-  /// conversation's passages.
-  static func showsReader(
-    session: RuntimeSessionPresentation, transcripts: TranscriptLibraryModel
-  ) -> Bool {
-    session.transcriptionUnavailableReason == nil
-      && transcripts.loaded(session.sessionId)?.segments.isEmpty == false
-  }
-
-  private var loaded: LoadedConversation? { transcripts.loaded(session.sessionId) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: ScribeSpacing.compact) {
@@ -249,20 +231,6 @@ struct TranscriptSection: View {
       }
     }
   }
-
-  static func fileName(_ title: String, type: UTType) -> String {
-    let safe = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(
-      separator: "-"
-    )
-    .trimmingCharacters(in: .whitespacesAndNewlines)
-    let stem = safe.isEmpty || safe.hasPrefix(".") ? "Transcript" : safe
-    return type.preferredFilenameExtension.map { "\(stem).\($0)" } ?? stem
-  }
-
-  /// Rust's transcript stamp, the one Copy prints.
-  nonisolated static func timestamp(_ nanoseconds: Int64) -> String {
-    transcriptClock(nanoseconds: nanoseconds)
-  }
 }
 
 struct ConversationExportOptions: View {
@@ -329,22 +297,14 @@ struct ConversationExportOptions: View {
   }
 
   private func export(_ format: NativeTranscriptExportFormat, type: UTType) {
-    let panel = NSSavePanel()
-    panel.allowedContentTypes = [type]
-    panel.canCreateDirectories = true
-    panel.nameFieldStringValue = TranscriptSection.fileName(title, type: type)
-    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard let url = ConversationExportPanel.chooseFile(title: title, type: type) else { return }
     Task { await transcripts.export(format: format, to: url, from: session.sessionId, conversationTitle: title) }
   }
 
   private func exportConversation(
     _ kind: TranscriptLibraryModel.ConversationExport, type: UTType, suffix: String = ""
   ) {
-    let panel = NSSavePanel()
-    panel.allowedContentTypes = [type]
-    panel.canCreateDirectories = true
-    panel.nameFieldStringValue = TranscriptSection.fileName(title + suffix, type: type)
-    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard let url = ConversationExportPanel.chooseFile(title: title + suffix, type: type) else { return }
     Task { await transcripts.export(kind, to: url, from: session.sessionId, conversationTitle: title) }
   }
 
@@ -353,31 +313,23 @@ struct ConversationExportOptions: View {
   }
 
   private var packageUnavailableReason: String? {
-    Self.packageRefusal(
-      hasTurnSpeakerNames: hasTurnSpeakerNames,
-      originalExtension: loadedAudioOptions?.originalExtension)
+    Self.packageRefusal(hasTurnSpeakerNames: hasTurnSpeakerNames)
   }
 
-  /// Passage-level names have no portable representation. A compressed M4A
-  /// import is copied with the package and restores as that file.
-  static func packageRefusal(hasTurnSpeakerNames: Bool, originalExtension: String?) -> String? {
+  static func packageRefusal(hasTurnSpeakerNames: Bool) -> String? {
     if hasTurnSpeakerNames {
       return
         "This package format cannot retain passage-level names. Export the transcript and audio separately."
     }
-    _ = originalExtension
     return nil
   }
 
   private func exportPackage() {
     let packageType = UTType(filenameExtension: "openscribe", conformingTo: .package) ?? .package
-    let panel = NSSavePanel()
-    panel.allowedContentTypes = [packageType]
-    panel.canCreateDirectories = true
-    panel.nameFieldStringValue = TranscriptSection.fileName(title, type: packageType)
-    panel.message =
+    let message =
       "This format carries supported PCM audio, a compressed M4A import, selected transcripts, speaker labels, and markers. Context evidence is omitted; failed transcript status restores as pending. Passage-level names are not included."
-    guard panel.runModal() == .OK, var url = panel.url else { return }
+    guard var url = ConversationExportPanel.chooseFile(title: title, type: packageType, message: message)
+    else { return }
     if url.pathExtension != "openscribe" { url.appendPathExtension("openscribe") }
     Task { await transcripts.export(.portablePackage, to: url, from: session.sessionId, conversationTitle: title) }
   }

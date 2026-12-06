@@ -210,18 +210,34 @@ fn reuse_rename_and_reset_are_append_only_and_idempotent() {
         .unwrap();
     assert_eq!(doc[0].speaker_label, "Speaker");
     assert_eq!(doc[1].speaker_label, "D. Morgan");
-    for table in [
-        "transcript_named_speakers",
-        "transcript_speaker_names",
-        "transcript_turn_speakers",
+    for (table, column, reason) in [
+        (
+            "transcript_named_speakers",
+            "id",
+            "speaker identities are immutable",
+        ),
+        (
+            "transcript_speaker_names",
+            "id",
+            "speaker names are append-only",
+        ),
+        (
+            "transcript_turn_speakers",
+            "id",
+            "turn assignments are append-only",
+        ),
+        (
+            "transcript_turn_speaker_names",
+            "name_id",
+            "assignment name revisions are immutable",
+        ),
     ] {
-        assert!(
-            fixture
-                .store
-                .connection
-                .execute(&format!("UPDATE {table} SET id = 'rewritten'"), [])
-                .is_err()
-        );
+        let error = fixture
+            .store
+            .connection
+            .execute(&format!("UPDATE {table} SET {column} = {column}"), [])
+            .unwrap_err();
+        assert_eq!(error.to_string(), reason);
     }
     let names: i64 = fixture
         .store
@@ -400,6 +416,7 @@ fn confirmed_deletion_removes_named_people_and_their_name_history() {
         "transcript_named_speakers",
         "transcript_speaker_names",
         "transcript_turn_speakers",
+        "transcript_turn_speaker_names",
     ] {
         let count: i64 = fixture
             .store
@@ -422,11 +439,14 @@ fn confirmed_deletion_removes_named_people_and_their_name_history() {
     assert_eq!(tombstone, "deleted");
 }
 
-fn advance_clock() {
-    let start = crate::wall_time_milliseconds();
-    while crate::wall_time_milliseconds() == start {
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+fn rename_at_assignment_time(fixture: &Fixture, speaker: &str, label: &str) {
+    let changes = fixture.store.connection.execute(
+        "INSERT INTO transcript_speaker_names(id, speaker_id, label, search_label, created_at_ms)
+         SELECT ?1, speaker_id, ?2, ?3, created_at_ms FROM transcript_turn_speakers
+         WHERE speaker_id = ?4 ORDER BY rowid DESC LIMIT 1",
+        params![Uuid::now_v7().to_string(), label, label.to_lowercase(), speaker],
+    ).unwrap();
+    assert_eq!(changes, 1);
 }
 
 fn turn_labels(history: &[NamedSpeakerTurnHistory], sequence: u32) -> (String, Vec<String>) {
@@ -441,6 +461,70 @@ fn turn_labels(history: &[NamedSpeakerTurnHistory], sequence: u32) -> (String, V
             .map(|revision| revision.label.clone())
             .collect(),
     )
+}
+
+#[test]
+fn assignment_keeps_its_name_when_a_rename_has_the_same_timestamp() {
+    let (mut fixture, revision) = conversation();
+    let speaker = named(&mut fixture, &revision, 0, "Dana");
+    rename_at_assignment_time(&fixture, &speaker, "Morgan");
+    fixture
+        .store
+        .assign_transcript_speaker(
+            &fixture.session,
+            &revision,
+            1,
+            &TranscriptSpeakerAssignment::Existing(speaker),
+        )
+        .unwrap();
+
+    let history = fixture
+        .store
+        .named_speaker_turn_history(&fixture.session)
+        .unwrap();
+    assert_eq!(turn_labels(&history, 0).1, ["Dana"]);
+    assert_eq!(turn_labels(&history, 1).1, ["Morgan"]);
+    let people = fixture
+        .store
+        .named_transcript_speakers(&fixture.session)
+        .unwrap();
+    assert_eq!(people[0].label, "Morgan");
+    assert_eq!(people[0].selected_turns, 2);
+}
+
+#[test]
+fn migration_freezes_the_previous_readers_choice_for_a_legacy_timestamp_tie() {
+    let (mut fixture, revision) = conversation();
+    let speaker = named(&mut fixture, &revision, 0, "Dana");
+    fixture
+        .store
+        .connection
+        .execute_batch(
+            "DROP TRIGGER bind_turn_speaker_name;
+         DROP TABLE transcript_turn_speaker_names;
+         DELETE FROM schema_migrations WHERE version = 22;",
+        )
+        .unwrap();
+    rename_at_assignment_time(&fixture, &speaker, "Legacy");
+
+    drop(fixture.store);
+    fixture.store = SessionStore::open(&fixture.root).unwrap();
+    rename_at_assignment_time(&fixture, &speaker, "Current");
+    drop(fixture.store);
+    fixture.store = SessionStore::open(&fixture.root).unwrap();
+    let history = fixture
+        .store
+        .named_speaker_turn_history(&fixture.session)
+        .unwrap();
+    assert_eq!(turn_labels(&history, 0).1, ["Legacy"]);
+    assert_eq!(
+        fixture
+            .store
+            .named_transcript_speakers(&fixture.session)
+            .unwrap()[0]
+            .label,
+        "Current"
+    );
 }
 
 #[test]
@@ -522,7 +606,6 @@ fn merge_and_split_keep_each_named_assignment_and_the_source_default() {
             .collect::<Vec<_>>(),
         [SpeakerLabelOrigin::Human, SpeakerLabelOrigin::Human]
     );
-    advance_clock();
     fixture
         .store
         .rename_transcript_speaker(&fixture.session, &dana, "D. Morgan")

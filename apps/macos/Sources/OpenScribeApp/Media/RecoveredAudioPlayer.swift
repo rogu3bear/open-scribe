@@ -331,20 +331,11 @@ enum StructuredImportedPlaybackCopy {
       AppTelemetry.signposter.endInterval("playback_copy", signpost)
       DiagnosticTiming.note("playback_copy", milliseconds: milliseconds)
     }
-    return try await withThrowingTaskGroup(of: Result.self) { group in
-      group.addTask(priority: .utility) {
-        try Task.checkCancellation()
-        if pthread_main_np() != 0 {
-          AppTelemetry.performanceStall(operation: "playback_copy_main", milliseconds: 0)
-        }
-        let result = try operation { Task.isCancelled }
-        try Task.checkCancellation()
-        return result
+    return try await StructuredNativeIO.read {
+      if pthread_main_np() != 0 {
+        AppTelemetry.performanceStall(operation: "playback_copy_main", milliseconds: 0)
       }
-      guard let result = try await group.next() else {
-        throw CancellationError()
-      }
-      return result
+      return try operation { Task.isCancelled }
     }
   }
 }

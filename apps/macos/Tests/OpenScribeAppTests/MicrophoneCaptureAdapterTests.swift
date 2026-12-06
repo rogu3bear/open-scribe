@@ -1203,7 +1203,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
     XCTAssertTrue(spoken.hasSuffix(" Draft."))
     XCTAssertFalse(spoken.contains("Corrected."))
     XCTAssertFalse(spoken.contains(" Final."))
-    let stamp = await MainActor.run { TranscriptSection.timestamp(passage.startNanoseconds) }
+    let stamp = await MainActor.run { transcriptClock(nanoseconds: passage.startNanoseconds) }
     XCTAssertEqual(
       ConversationControlLabels.seekAccessibility(stamp: stamp, canSeek: true),
       "Play from \(stamp)")
@@ -1785,9 +1785,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
       session: presentation,
       transcripts: model,
       speech: SpeechTranscriptionModel(preview: []),
-      scheduler: TranscriptionScheduler.inert(),
-      canSeek: false,
-      onSeek: { _ in }
+      scheduler: TranscriptionScheduler.inert()
     ).frame(width: 720, height: 420)
     let host = NSHostingView(rootView: section)
     host.sizingOptions = []
@@ -2047,7 +2045,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
     window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
     defer { window.close() }
-    let stamp = TranscriptSection.timestamp(marker.sessionNanoseconds)
+    let stamp = transcriptClock(nanoseconds: marker.sessionNanoseconds)
     let markerLabel = ConversationControlLabels.markerAccessibility(
       stamp: stamp, label: "Decision", canSeek: true)
     let shown = await waitUntil(timeoutNanoseconds: 5_000_000_000, intervalNanoseconds: 50_000_000) {

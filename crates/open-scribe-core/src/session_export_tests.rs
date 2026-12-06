@@ -5,7 +5,7 @@ use crate::session_export::{
     export_source_media, export_track_wav, export_validated_mix, render_session_manifest,
     verify_portable_package, write_portable_package, write_session_manifest,
 };
-use crate::transcription::tests::imported;
+use crate::transcription::test_support::imported;
 use open_scribe_evidence::{
     ClaimKind, ClaimProducer, ClaimStatus, DERIVED_CLAIM_SCHEMA, DerivedClaim, EvidenceRef,
     ResolutionState,

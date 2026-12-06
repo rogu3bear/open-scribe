@@ -7,22 +7,18 @@ use open_scribe_core::{
     configure_provider, materialize_review, outbound_from_configuration, retarget_remote,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum NativeContentCategory {
+vocabulary!(
+    NativeContentCategory,
+    ContentCategory,
     FinalTranscript,
     DraftTranscript,
     ContextText,
     UserNotes,
     ParticipantTopic,
     HumanCorrections,
-    ExistingDerivedClaims,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, uniffi::Enum)]
-pub enum NativeProviderExecution {
-    Local,
-    Remote,
-}
+    ExistingDerivedClaims
+);
+vocabulary!(NativeProviderExecution, ExecutionMode, Local, Remote);
 
 #[derive(Clone, Debug, Eq, PartialEq, uniffi::Record)]
 pub struct NativeProviderConfiguration {
@@ -131,41 +127,16 @@ fn map_error(error: PolicyError) -> NativeProviderError {
     }
 }
 
-fn category_from_native(category: NativeContentCategory) -> ContentCategory {
-    match category {
-        NativeContentCategory::FinalTranscript => ContentCategory::FinalTranscript,
-        NativeContentCategory::DraftTranscript => ContentCategory::DraftTranscript,
-        NativeContentCategory::ContextText => ContentCategory::ContextText,
-        NativeContentCategory::UserNotes => ContentCategory::UserNotes,
-        NativeContentCategory::ParticipantTopic => ContentCategory::ParticipantTopic,
-        NativeContentCategory::HumanCorrections => ContentCategory::HumanCorrections,
-        NativeContentCategory::ExistingDerivedClaims => ContentCategory::ExistingDerivedClaims,
-    }
-}
-
-fn category_to_native(category: ContentCategory) -> NativeContentCategory {
-    match category {
-        ContentCategory::FinalTranscript => NativeContentCategory::FinalTranscript,
-        ContentCategory::DraftTranscript => NativeContentCategory::DraftTranscript,
-        ContentCategory::ContextText => NativeContentCategory::ContextText,
-        ContentCategory::UserNotes => NativeContentCategory::UserNotes,
-        ContentCategory::ParticipantTopic => NativeContentCategory::ParticipantTopic,
-        ContentCategory::HumanCorrections => NativeContentCategory::HumanCorrections,
-        ContentCategory::ExistingDerivedClaims => NativeContentCategory::ExistingDerivedClaims,
-    }
-}
-
-fn execution_from_native(execution: NativeProviderExecution) -> ExecutionMode {
-    match execution {
-        NativeProviderExecution::Local => ExecutionMode::Local,
-        NativeProviderExecution::Remote => ExecutionMode::Remote,
-    }
-}
-
-fn execution_to_native(execution: ExecutionMode) -> NativeProviderExecution {
-    match execution {
-        ExecutionMode::Local => NativeProviderExecution::Local,
-        ExecutionMode::Remote => NativeProviderExecution::Remote,
+impl From<NativeProviderOfferedRecord> for OfferedRecord {
+    fn from(record: NativeProviderOfferedRecord) -> Self {
+        Self {
+            category: record.category.into(),
+            record_id: record.record_id,
+            revision_id: record.revision_id,
+            content_digest: record.content_digest,
+            byte_count: record.byte_count,
+            text: record.text,
+        }
     }
 }
 
@@ -173,7 +144,7 @@ fn configuration_to_native(configuration: ProviderConfiguration) -> NativeProvid
     NativeProviderConfiguration {
         provider_id: configuration.provider_id,
         model_id: configuration.model_id,
-        execution: execution_to_native(configuration.execution),
+        execution: configuration.execution.into(),
         origin: configuration.origin,
         credential_fingerprint: configuration.credential_fingerprint,
         notice: configuration.notice.to_owned(),
@@ -186,7 +157,7 @@ fn configuration_from_native(
     configure_provider(
         &configuration.provider_id,
         &configuration.model_id,
-        execution_from_native(configuration.execution),
+        configuration.execution.into(),
         configuration.origin.as_deref(),
         configuration.credential_fingerprint.as_deref(),
     )
@@ -196,16 +167,12 @@ fn configuration_from_native(
 fn prepared_to_native(prepared: PreparedReview) -> NativePreparedReview {
     let public_record = prepared.receipt.public_record();
     NativePreparedReview {
-        granted: prepared
-            .granted
-            .into_iter()
-            .map(category_to_native)
-            .collect(),
+        granted: prepared.granted.into_iter().map(Into::into).collect(),
         parts: prepared
             .parts
             .into_iter()
             .map(|part| NativeAuthorizedPart {
-                category: category_to_native(part.category),
+                category: part.category.into(),
                 record_id: part.record_id,
                 revision_id: part.revision_id,
                 content_digest: part.content_digest,
@@ -250,7 +217,7 @@ pub fn configure_content_provider(
     configure_provider(
         &provider_id,
         &model_id,
-        execution_from_native(execution),
+        execution.into(),
         origin.as_deref(),
         credential_fingerprint.as_deref(),
     )
@@ -267,25 +234,13 @@ pub fn materialize_content_provider_review(
     offered: Vec<NativeProviderOfferedRecord>,
 ) -> Result<NativePreparedReview, NativeProviderError> {
     let configuration = configuration_from_native(&configuration)?;
-    let granted_native = granted;
-    let granted = granted_native
-        .iter()
-        .copied()
-        .map(category_from_native)
-        .collect::<Vec<_>>();
+    let granted = granted.into_iter().map(Into::into).collect::<Vec<_>>();
     let authorization: RunAuthorization =
         authorize_run(&configuration, &authorization_id, &session_id, &granted)
             .map_err(map_error)?;
     let offered = offered
         .into_iter()
-        .map(|record| OfferedRecord {
-            category: category_from_native(record.category),
-            record_id: record.record_id,
-            revision_id: record.revision_id,
-            content_digest: record.content_digest,
-            byte_count: record.byte_count,
-            text: record.text,
-        })
+        .map(OfferedRecord::from)
         .collect::<Vec<_>>();
     materialize_review(&authorization, &offered)
         .map(prepared_to_native)
@@ -300,14 +255,7 @@ pub fn outbound_from_content_provider_configuration(
     let configuration = configuration_from_native(&configuration)?;
     let offered = offered
         .into_iter()
-        .map(|record| OfferedRecord {
-            category: category_from_native(record.category),
-            record_id: record.record_id,
-            revision_id: record.revision_id,
-            content_digest: record.content_digest,
-            byte_count: record.byte_count,
-            text: record.text,
-        })
+        .map(OfferedRecord::from)
         .collect::<Vec<_>>();
     outbound_from_configuration(&configuration, &offered)
         .map(prepared_to_native)
@@ -325,7 +273,7 @@ pub fn retarget_content_provider_remote(
     let configuration = configuration_from_native(&configuration)?;
     let granted = granted
         .into_iter()
-        .map(category_from_native)
+        .map(ContentCategory::from)
         .collect::<Vec<_>>();
     let authorization = authorize_run(&configuration, &authorization_id, &session_id, &granted)
         .map_err(map_error)?;

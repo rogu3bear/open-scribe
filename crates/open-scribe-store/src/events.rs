@@ -53,11 +53,7 @@ pub(crate) fn insert_event_with_id(
             serde_json::to_string(payload)?,
             prior_digest,
             digest,
-            payload
-                .get("session_nanoseconds")
-                .or_else(|| payload.get("first_sample_session_nanoseconds"))
-                .and_then(Value::as_i64)
-                .unwrap_or(0)
+            super::journal::payload_session_nanoseconds(payload)
         ],
     )?;
     Ok(())

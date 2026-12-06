@@ -27,7 +27,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                 <meta name="viewport" content="width=device-width, initial-scale=1"/>
                 <meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)"/>
                 <meta name="theme-color" content="#11110f" media="(prefers-color-scheme: dark)"/>
-                <HashedStylesheet options=options.clone()/>
+                <link id="leptos" rel="stylesheet" href=stylesheet_href(&options)/>
                 <MetaTags/>
             </head>
             <body><App/></body>
@@ -143,19 +143,6 @@ pub fn HomePage() -> impl IntoView {
     }
 }
 
-/// One `(terminology, maturity label)` row per manifest capability, in
-/// manifest order. A malformed manifest renders no claims rather than
-/// inventing them.
-fn capability_rows() -> Vec<(String, &'static str)> {
-    open_scribe_types::capability_rows_from_json(CAPABILITY_MANIFEST)
-        .into_iter()
-        .map(|row| {
-            let label = row.public_label();
-            (row.terminology, label)
-        })
-        .collect()
-}
-
 #[component]
 fn CapabilityStatus() -> impl IntoView {
     view! {
@@ -164,9 +151,12 @@ fn CapabilityStatus() -> impl IntoView {
             <table class="capabilities" aria-labelledby="capabilities-title">
                 <thead><tr><th scope="col">"Capability"</th><th scope="col">"Status"</th></tr></thead>
                 <tbody>
-                    {capability_rows()
+                    {open_scribe_types::capability_rows_from_json(CAPABILITY_MANIFEST)
                         .into_iter()
-                        .map(|(terminology, maturity)| view! { <tr><th scope="row">{terminology}</th><td>{maturity}</td></tr> })
+                        .map(|row| {
+                            let maturity = row.public_label();
+                            view! { <tr><th scope="row">{row.terminology}</th><td>{maturity}</td></tr> }
+                        })
                         .collect_view()}
                 </tbody>
             </table>
@@ -287,6 +277,10 @@ fn IntentPage(path: &'static str, title: &'static str, summary: &'static str) ->
 
 #[component]
 fn NotFoundPage() -> impl IntoView {
+    #[cfg(feature = "ssr")]
+    if let Some(response) = use_context::<leptos_axum::ResponseOptions>() {
+        response.set_status(axum::http::StatusCode::NOT_FOUND);
+    }
     view! {
         <SiteLayout title="Page not found" path=None>
             <h1>"Page not found"</h1>
@@ -295,14 +289,8 @@ fn NotFoundPage() -> impl IntoView {
     }
 }
 
-#[component]
 #[cfg(feature = "ssr")]
-fn HashedStylesheet(options: LeptosOptions) -> impl IntoView {
-    view! { <link id="leptos" rel="stylesheet" href=asset_href(&options, "css", crate::asset_hashes::CSS_HASH)/> }
-}
-
-#[cfg(feature = "ssr")]
-fn asset_href(options: &LeptosOptions, extension: &str, hash: &str) -> String {
+fn stylesheet_href(options: &LeptosOptions) -> String {
     let output_name = options.output_name.as_ref();
     let output_name = if output_name.is_empty() {
         env!("CARGO_PKG_NAME")
@@ -311,10 +299,9 @@ fn asset_href(options: &LeptosOptions, extension: &str, hash: &str) -> String {
     };
     let pkg_dir = options.site_pkg_dir.as_ref();
 
-    if hash.is_empty() {
-        format!("/{pkg_dir}/{output_name}.{extension}")
-    } else {
-        format!("/{pkg_dir}/{output_name}.{hash}.{extension}")
+    match option_env!("OPEN_SCRIBE_WEB_CSS_HASH") {
+        Some(hash) if !hash.is_empty() => format!("/{pkg_dir}/{output_name}.{hash}.css"),
+        _ => format!("/{pkg_dir}/{output_name}.css"),
     }
 }
 
@@ -353,30 +340,18 @@ pub fn render_ssr_snapshot_at(path: &str) -> String {
 #[cfg(test)]
 mod capability_equality {
     #[test]
-    fn website_rows_equal_the_runtime_registry() {
-        let website = include_str!("../../docs/capabilities/manifest.v1.json");
+    fn website_manifest_equals_the_unreleased_runtime_registry() {
         let runtime = include_str!("../../crates/open-scribe-core/runtime-capabilities.v1.json");
-        assert_eq!(website, runtime);
+        assert_eq!(super::CAPABILITY_MANIFEST, runtime);
         let manifest: serde_json::Value = serde_json::from_str(runtime).expect("registry json");
-        let expected = manifest["capabilities"]
-            .as_array()
-            .expect("capabilities")
-            .iter()
-            .map(|capability| {
-                let terminology = capability["terminology"]
-                    .as_str()
-                    .expect("terminology")
-                    .to_owned();
-                let maturity = capability["maturity"].as_str().expect("maturity");
-                (
-                    terminology,
-                    open_scribe_types::public_capability_label(maturity),
-                )
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(super::capability_rows(), expected);
-        assert_eq!(expected.len(), 8);
-        assert!(expected.iter().all(|(_, label)| *label != "Available"));
+        let capabilities = manifest["capabilities"].as_array().expect("capabilities");
+        assert!(!capabilities.is_empty());
+        for entry in capabilities {
+            let maturity = entry["maturity"].as_str().expect("maturity");
+            let label = open_scribe_types::public_capability_label(maturity);
+            assert_ne!(maturity, "Available");
+            assert_ne!(label, "Available");
+        }
     }
 }
 
@@ -401,15 +376,42 @@ mod tests {
             assert!(html.contains(required), "SSR output omitted {required:?}");
         }
         assert!(!html.contains("not implemented"));
-        let rows = super::capability_rows();
-        assert_eq!(rows.len(), 8);
-        for (terminology, maturity) in rows {
+    }
+
+    #[test]
+    fn homepage_lists_each_capability_with_its_own_status_in_manifest_order() {
+        let html = render_ssr_snapshot();
+        let (_, table) = html.split_once("<tbody>").expect("capability table");
+        let (body, _) = table.split_once("</tbody>").expect("end of table");
+        let mut rendered = body.split("<tr>").skip(1);
+        let manifest: serde_json::Value = serde_json::from_str(super::CAPABILITY_MANIFEST).unwrap();
+        for entry in manifest["capabilities"].as_array().unwrap() {
+            let terminology = entry["terminology"].as_str().unwrap();
+            let label =
+                open_scribe_types::public_capability_label(entry["maturity"].as_str().unwrap());
+            let row = rendered
+                .next()
+                .expect("missing capability row")
+                .split_once("</tr>")
+                .unwrap()
+                .0;
+            let header = html_text(terminology);
             assert!(
-                html.contains(&terminology),
-                "SSR output omitted {terminology:?}"
+                row.contains(&format!("<th scope=\"row\">{header}</th>")),
+                "{terminology}"
             );
-            assert!(html.contains(maturity), "SSR output omitted {maturity:?}");
+            assert!(
+                row.contains(&format!("<td>{label}</td>")),
+                "{terminology}: {label}"
+            );
         }
+        assert!(rendered.next().is_none(), "extra capability row");
+    }
+
+    fn html_text(text: &str) -> String {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
     }
 
     #[test]
@@ -477,10 +479,7 @@ mod tests {
         ] {
             let html = super::render_ssr_snapshot_at(path);
             assert!(html.contains(&format!("<h1>{heading}</h1>")));
-            let escaped = source
-                .replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;");
+            let escaped = html_text(source);
             assert!(html.contains(&escaped), "{path} changed canonical text");
         }
         let unknown = super::render_ssr_snapshot_at("/qualification-nonexistent");

@@ -22,7 +22,7 @@ model="$directory/$file_name"
 
 model_matches() {
 	[[ -f "$1" && ! -L "$1" && "$(stat -f '%z' "$1")" == "$expected_bytes" &&
-	"$(shasum -a 256 "$1" | cut -d ' ' -f 1)" == "$expected_sha256" ]]
+		"$(shasum -a 256 "$1" | cut -d ' ' -f 1)" == "$expected_sha256" ]]
 }
 if ! model_matches "$model"; then
 	partial="$model.partial"

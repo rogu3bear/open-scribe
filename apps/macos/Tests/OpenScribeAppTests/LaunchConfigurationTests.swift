@@ -1356,396 +1356,32 @@ final class LaunchConfigurationTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: proof.appendingPathComponent("proof-error").path))
   }
 
-  /// The shipped verification app records both synthetic sources, then the
-  /// microphone writer fails. System audio keeps recording, the microphone
-  /// sentence stays visible, and Stop leaves both tracks reviewable.
   func testMicrophoneLossLaunchKeepsSystemAudioAndSealsTheMicrophone() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-      .appendingPathComponent("open-scribe-microphone-loss-\(UUID().uuidString)", isDirectory: true)
-    let proof = base.appendingPathComponent("proof", isDirectory: true)
-    let media = proof.appendingPathComponent("media", isDirectory: true)
-    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: base) }
-    let normal = base.appendingPathComponent("unused-production")
-    let suite = "OpenScribe.Proof.\(UUID().uuidString)"
-    defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-    let resolved = try LaunchConfiguration.resolve(
-      arguments: [
-        "app", "--m1-injected-proof-root", proof.path,
-        "--m1-proof-media-root", media.path,
-        "--m1-injected-case", "microphone-loss",
-        "--verification-preferences", suite,
-      ],
-      environment: [:], normalRoot: normal)
-    XCTAssertEqual(resolved.mode, .synthetic)
-    XCTAssertEqual(resolved.action, .injected(.microphoneLoss))
-
-    var child: Process?
-    defer {
-      if let child, child.isRunning {
-        kill(pid_t(child.processIdentifier), SIGKILL)
-        Self.reap(child)
-      }
-    }
-    let capture = try Self.launchVerificationApp(
-      arguments: [
-        "--m1-injected-proof-root", proof.path,
-        "--m1-proof-media-root", media.path,
-        "--m1-injected-case", "microphone-loss",
-        "--verification-preferences", suite,
-      ],
-      standardOutput: proof.appendingPathComponent("app-out.log"),
-      standardError: proof.appendingPathComponent("app-err.log"))
-    child = capture
-    let outcomeURL = proof.appendingPathComponent("outcome.json")
-    let finished = await Self.waitForFile(outcomeURL, seconds: 60, process: capture)
-    guard finished else {
-      XCTFail(Self.launchFailure("microphone-loss outcome was not written", proof: proof, process: capture))
-      return
-    }
-    let exited = await Self.waitUntil(seconds: 20) { capture.isRunning == false }
-    guard exited else {
-      XCTFail(Self.launchFailure("microphone-loss launch did not exit", proof: proof, process: capture))
-      return
-    }
-    child = nil
-    XCTAssertEqual(capture.terminationStatus, 0)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: proof.appendingPathComponent("proof-error").path))
-
-    let outcomeData = try Data(contentsOf: outcomeURL)
-    let outcomeText = String(decoding: outcomeData, as: UTF8.self)
-    XCTAssertFalse(outcomeText.contains("AVAudioEngine+ScreenCaptureKit"))
-    XCTAssertFalse(outcomeText.contains("live-pause-resume"))
-    let outcome = try JSONSerialization.jsonObject(with: outcomeData) as? [String: Any]
-    XCTAssertEqual(outcome?["result"] as? String, "INJECTED_CASE_GREEN")
-    XCTAssertEqual(outcome?["scenario"] as? String, "microphone-loss")
-    XCTAssertEqual(outcome?["phase_at_event"] as? String, "capturing")
-    XCTAssertEqual(outcome?["fallback"] as? String, "recording-remaining-source")
-    XCTAssertEqual(
-      outcome?["visible_message"] as? String,
-      "The microphone stopped. System audio is still recording.")
-    XCTAssertEqual(outcome?["visible_lifecycle"] as? String, "recording")
-    XCTAssertEqual(outcome?["lifecycle"] as? String, "ready_for_review")
-    XCTAssertEqual((outcome?["tracks"] as? NSNumber)?.intValue, 2)
-    XCTAssertGreaterThan((outcome?["rendered_frames"] as? NSNumber)?.intValue ?? 0, 0)
-    let visibleEvents = try XCTUnwrap(outcome?["visible_events"] as? [String])
-    XCTAssertTrue(visibleEvents.contains("source_failed"))
-    XCTAssertTrue(visibleEvents.contains("marker_added"))
-    let sessionId = try XCTUnwrap(outcome?["session_id"] as? String)
-
-    let preparation = try NativeRecordingPreparation.open(managedRoot: media.path)
-    let detail = try preparation.recorderDetail(sessionId: sessionId)
-    XCTAssertEqual(detail.lifecycle, .readyForReview)
-    XCTAssertTrue(detail.events.contains { $0.kind == .sourceFailed })
-    XCTAssertEqual(
-      detail.events.last { $0.kind == .markerAdded }?.label, "Injected failure boundary")
-    let plan = try preparation.playbackTimeline(sessionId: sessionId)
-    var totals: [String: UInt64] = [:]
-    for segment in plan {
-      totals[segment.trackId, default: 0] += segment.sampleCount
-    }
-    XCTAssertEqual(Set(totals.values), [48_000, 96_000])
-    let journal = media.appendingPathComponent("Sessions/\(sessionId)/recovery.jsonl")
-    let kinds = try Self.journalKinds(journal)
-    XCTAssertTrue(kinds.contains("recording_started"), kinds.joined(separator: ","))
-    XCTAssertTrue(kinds.contains("marker_added"), kinds.joined(separator: ","))
-    XCTAssertTrue(kinds.contains("source_failed"), kinds.joined(separator: ","))
-    XCTAssertFalse(kinds.contains("playable_media_recovered"), kinds.joined(separator: ","))
-    XCTAssertEqual(try Self.cafPaths(under: media).count, 2)
+    try await checkSourceLossLaunch(
+      "microphone-loss", expectedCase: .microphoneLoss,
+      failedSource: "microphone", survivor: "system_audio", failedLabel: "Mac microphone",
+      notice: "The microphone stopped. System audio is still recording.")
   }
 
-  /// The shipped verification app records both synthetic sources, then system
-  /// audio stops. The microphone keeps recording, the system-audio sentence
-  /// stays visible, and Stop leaves both tracks reviewable.
   func testSystemLossLaunchKeepsTheMicrophoneAndSealsSystemAudio() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-      .appendingPathComponent("open-scribe-system-loss-\(UUID().uuidString)", isDirectory: true)
-    let proof = base.appendingPathComponent("proof", isDirectory: true)
-    let media = proof.appendingPathComponent("media", isDirectory: true)
-    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: base) }
-    let normal = base.appendingPathComponent("unused-production")
-    let suite = "OpenScribe.Proof.\(UUID().uuidString)"
-    defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-    let resolved = try LaunchConfiguration.resolve(
-      arguments: [
-        "app", "--m1-injected-proof-root", proof.path,
-        "--m1-proof-media-root", media.path,
-        "--m1-injected-case", "system-loss",
-        "--verification-preferences", suite,
-      ],
-      environment: [:], normalRoot: normal)
-    XCTAssertEqual(resolved.mode, .synthetic)
-    XCTAssertEqual(resolved.action, .injected(.systemLoss))
-
-    var child: Process?
-    defer {
-      if let child, child.isRunning {
-        kill(pid_t(child.processIdentifier), SIGKILL)
-        Self.reap(child)
-      }
-    }
-    let capture = try Self.launchVerificationApp(
-      arguments: [
-        "--m1-injected-proof-root", proof.path,
-        "--m1-proof-media-root", media.path,
-        "--m1-injected-case", "system-loss",
-        "--verification-preferences", suite,
-      ],
-      standardOutput: proof.appendingPathComponent("app-out.log"),
-      standardError: proof.appendingPathComponent("app-err.log"))
-    child = capture
-    let outcomeURL = proof.appendingPathComponent("outcome.json")
-    let finished = await Self.waitForFile(outcomeURL, seconds: 60, process: capture)
-    guard finished else {
-      XCTFail(Self.launchFailure("system-loss outcome was not written", proof: proof, process: capture))
-      return
-    }
-    let exited = await Self.waitUntil(seconds: 20) { capture.isRunning == false }
-    guard exited else {
-      XCTFail(Self.launchFailure("system-loss launch did not exit", proof: proof, process: capture))
-      return
-    }
-    child = nil
-    XCTAssertEqual(capture.terminationStatus, 0)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: proof.appendingPathComponent("proof-error").path))
-
-    let outcomeData = try Data(contentsOf: outcomeURL)
-    let outcomeText = String(decoding: outcomeData, as: UTF8.self)
-    XCTAssertFalse(outcomeText.contains("AVAudioEngine+ScreenCaptureKit"))
-    XCTAssertFalse(outcomeText.contains("live-pause-resume"))
-    let outcome = try JSONSerialization.jsonObject(with: outcomeData) as? [String: Any]
-    XCTAssertEqual(outcome?["result"] as? String, "INJECTED_CASE_GREEN")
-    XCTAssertEqual(outcome?["scenario"] as? String, "system-loss")
-    XCTAssertEqual(outcome?["phase_at_event"] as? String, "capturing")
-    XCTAssertEqual(outcome?["fallback"] as? String, "recording-remaining-source")
-    XCTAssertEqual(
-      outcome?["visible_message"] as? String,
-      "Mac system audio stopped. Remaining audio is still recording. streamStopped")
-    XCTAssertEqual(outcome?["visible_lifecycle"] as? String, "recording")
-    XCTAssertEqual(outcome?["lifecycle"] as? String, "ready_for_review")
-    XCTAssertEqual((outcome?["tracks"] as? NSNumber)?.intValue, 2)
-    XCTAssertGreaterThan((outcome?["rendered_frames"] as? NSNumber)?.intValue ?? 0, 0)
-    let visibleEvents = try XCTUnwrap(outcome?["visible_events"] as? [String])
-    XCTAssertTrue(visibleEvents.contains("source_failed"))
-    XCTAssertTrue(visibleEvents.contains("marker_added"))
-    let sessionId = try XCTUnwrap(outcome?["session_id"] as? String)
-
-    let preparation = try NativeRecordingPreparation.open(managedRoot: media.path)
-    let detail = try preparation.recorderDetail(sessionId: sessionId)
-    XCTAssertEqual(detail.lifecycle, .readyForReview)
-    XCTAssertEqual(
-      detail.events.last { $0.kind == .sourceFailed }?.label, "Mac system audio")
-    XCTAssertEqual(
-      detail.events.last { $0.kind == .markerAdded }?.label, "Injected failure boundary")
-    let plan = try preparation.playbackTimeline(sessionId: sessionId)
-    var totals: [String: UInt64] = [:]
-    for segment in plan {
-      totals[segment.trackId, default: 0] += segment.sampleCount
-    }
-    XCTAssertEqual(Set(totals.values), [48_000, 96_000])
-    let journal = media.appendingPathComponent("Sessions/\(sessionId)/recovery.jsonl")
-    let kinds = try Self.journalKinds(journal)
-    XCTAssertTrue(kinds.contains("recording_started"), kinds.joined(separator: ","))
-    XCTAssertTrue(kinds.contains("marker_added"), kinds.joined(separator: ","))
-    XCTAssertTrue(kinds.contains("source_failed"), kinds.joined(separator: ","))
-    XCTAssertFalse(kinds.contains("playable_media_recovered"), kinds.joined(separator: ","))
-    XCTAssertEqual(try Self.cafPaths(under: media).count, 2)
+    try await checkSourceLossLaunch(
+      "system-loss", expectedCase: .systemLoss,
+      failedSource: "system_audio", survivor: "microphone", failedLabel: "Mac system audio",
+      notice: "Mac system audio stopped. Remaining audio is still recording. streamStopped")
   }
 
-  /// The shipped verification app records the microphone and one selected
-  /// application. That application stream stops. The microphone keeps
-  /// recording, and Stop leaves both tracks reviewable.
   func testApplicationLossLaunchKeepsTheMicrophoneAndSealsTheApplication() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-      .appendingPathComponent("open-scribe-application-loss-\(UUID().uuidString)", isDirectory: true)
-    let proof = base.appendingPathComponent("proof", isDirectory: true)
-    let media = proof.appendingPathComponent("media", isDirectory: true)
-    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: base) }
-    let normal = base.appendingPathComponent("unused-production")
-    let suite = "OpenScribe.Proof.\(UUID().uuidString)"
-    defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-    let resolved = try LaunchConfiguration.resolve(
-      arguments: [
-        "app", "--m1-injected-proof-root", proof.path,
-        "--m1-proof-media-root", media.path,
-        "--m1-injected-case", "application-loss",
-        "--verification-preferences", suite,
-      ],
-      environment: [:], normalRoot: normal)
-    XCTAssertEqual(resolved.mode, .synthetic)
-    XCTAssertEqual(resolved.action, .injected(.applicationLoss))
-
-    var child: Process?
-    defer {
-      if let child, child.isRunning {
-        kill(pid_t(child.processIdentifier), SIGKILL)
-        Self.reap(child)
-      }
-    }
-    let capture = try Self.launchVerificationApp(
-      arguments: [
-        "--m1-injected-proof-root", proof.path,
-        "--m1-proof-media-root", media.path,
-        "--m1-injected-case", "application-loss",
-        "--verification-preferences", suite,
-      ],
-      standardOutput: proof.appendingPathComponent("app-out.log"),
-      standardError: proof.appendingPathComponent("app-err.log"))
-    child = capture
-    let outcomeURL = proof.appendingPathComponent("outcome.json")
-    let finished = await Self.waitForFile(outcomeURL, seconds: 60, process: capture)
-    guard finished else {
-      XCTFail(Self.launchFailure("application-loss outcome was not written", proof: proof, process: capture))
-      return
-    }
-    let exited = await Self.waitUntil(seconds: 20) { capture.isRunning == false }
-    guard exited else {
-      XCTFail(Self.launchFailure("application-loss launch did not exit", proof: proof, process: capture))
-      return
-    }
-    child = nil
-    XCTAssertEqual(capture.terminationStatus, 0)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: proof.appendingPathComponent("proof-error").path))
-
-    let outcomeData = try Data(contentsOf: outcomeURL)
-    let outcomeText = String(decoding: outcomeData, as: UTF8.self)
-    XCTAssertFalse(outcomeText.contains("AVAudioEngine+ScreenCaptureKit"))
-    XCTAssertFalse(outcomeText.contains("live-pause-resume"))
-    let outcome = try JSONSerialization.jsonObject(with: outcomeData) as? [String: Any]
-    XCTAssertEqual(outcome?["result"] as? String, "INJECTED_CASE_GREEN")
-    XCTAssertEqual(outcome?["scenario"] as? String, "application-loss")
-    XCTAssertEqual(outcome?["phase_at_event"] as? String, "capturing")
-    XCTAssertEqual(outcome?["fallback"] as? String, "recording-remaining-source")
-    XCTAssertEqual(
-      outcome?["visible_message"] as? String,
-      "Selected application audio stopped. Remaining audio is still recording. streamStopped")
-    XCTAssertEqual(outcome?["visible_lifecycle"] as? String, "recording")
-    XCTAssertEqual(outcome?["lifecycle"] as? String, "ready_for_review")
-    XCTAssertEqual((outcome?["tracks"] as? NSNumber)?.intValue, 2)
-    XCTAssertGreaterThan((outcome?["rendered_frames"] as? NSNumber)?.intValue ?? 0, 0)
-    let visibleEvents = try XCTUnwrap(outcome?["visible_events"] as? [String])
-    XCTAssertTrue(visibleEvents.contains("source_failed"))
-    XCTAssertTrue(visibleEvents.contains("marker_added"))
-    let sessionId = try XCTUnwrap(outcome?["session_id"] as? String)
-
-    let preparation = try NativeRecordingPreparation.open(managedRoot: media.path)
-    let detail = try preparation.recorderDetail(sessionId: sessionId)
-    XCTAssertEqual(detail.lifecycle, .readyForReview)
-    XCTAssertEqual(
-      detail.events.last { $0.kind == .sourceFailed }?.label, "Injected application")
-    XCTAssertEqual(
-      detail.events.last { $0.kind == .markerAdded }?.label, "Injected failure boundary")
-    let plan = try preparation.playbackTimeline(sessionId: sessionId)
-    var totals: [String: UInt64] = [:]
-    for segment in plan {
-      totals[segment.trackId, default: 0] += segment.sampleCount
-    }
-    XCTAssertEqual(Set(totals.values), [48_000, 96_000])
-    let journal = media.appendingPathComponent("Sessions/\(sessionId)/recovery.jsonl")
-    let kinds = try Self.journalKinds(journal)
-    XCTAssertTrue(kinds.contains("recording_started"), kinds.joined(separator: ","))
-    XCTAssertTrue(kinds.contains("marker_added"), kinds.joined(separator: ","))
-    XCTAssertTrue(kinds.contains("source_failed"), kinds.joined(separator: ","))
-    XCTAssertFalse(kinds.contains("playable_media_recovered"), kinds.joined(separator: ","))
-    XCTAssertEqual(try Self.cafPaths(under: media).count, 2)
+    try await checkSourceLossLaunch(
+      "application-loss", expectedCase: .applicationLoss,
+      failedSource: "application_audio", survivor: "microphone", failedLabel: "Injected application",
+      notice: "Selected application audio stopped. Remaining audio is still recording. streamStopped")
   }
 
   func testSelectedAppExitLaunchKeepsTheMicrophoneAndSealsTheApplication() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-      .appendingPathComponent("open-scribe-selected-app-exit-\(UUID().uuidString)", isDirectory: true)
-    let proof = base.appendingPathComponent("proof", isDirectory: true)
-    let media = proof.appendingPathComponent("media", isDirectory: true)
-    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: base) }
-    let normal = base.appendingPathComponent("unused-production")
-    let suite = "OpenScribe.Proof.\(UUID().uuidString)"
-    defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-    let resolved = try LaunchConfiguration.resolve(
-      arguments: [
-        "app", "--m1-injected-proof-root", proof.path,
-        "--m1-proof-media-root", media.path,
-        "--m1-injected-case", "selected-app-exit",
-        "--verification-preferences", suite,
-      ],
-      environment: [:], normalRoot: normal)
-    XCTAssertEqual(resolved.mode, .synthetic)
-    XCTAssertEqual(resolved.action, .injected(.selectedAppExit))
-
-    var child: Process?
-    defer {
-      if let child, child.isRunning {
-        kill(pid_t(child.processIdentifier), SIGKILL)
-        Self.reap(child)
-      }
-    }
-    let capture = try Self.launchVerificationApp(
-      arguments: [
-        "--m1-injected-proof-root", proof.path,
-        "--m1-proof-media-root", media.path,
-        "--m1-injected-case", "selected-app-exit",
-        "--verification-preferences", suite,
-      ],
-      standardOutput: proof.appendingPathComponent("app-out.log"),
-      standardError: proof.appendingPathComponent("app-err.log"))
-    child = capture
-    let outcomeURL = proof.appendingPathComponent("outcome.json")
-    let finished = await Self.waitForFile(outcomeURL, seconds: 60, process: capture)
-    guard finished else {
-      XCTFail(Self.launchFailure("selected-app-exit outcome was not written", proof: proof, process: capture))
-      return
-    }
-    let exited = await Self.waitUntil(seconds: 20) { capture.isRunning == false }
-    guard exited else {
-      XCTFail(Self.launchFailure("selected-app-exit launch did not exit", proof: proof, process: capture))
-      return
-    }
-    child = nil
-    XCTAssertEqual(capture.terminationStatus, 0)
-    XCTAssertFalse(FileManager.default.fileExists(atPath: proof.appendingPathComponent("proof-error").path))
-
-    let outcomeData = try Data(contentsOf: outcomeURL)
-    let outcomeText = String(decoding: outcomeData, as: UTF8.self)
-    XCTAssertFalse(outcomeText.contains("AVAudioEngine+ScreenCaptureKit"))
-    XCTAssertFalse(outcomeText.contains("live-pause-resume"))
-    let outcome = try JSONSerialization.jsonObject(with: outcomeData) as? [String: Any]
-    XCTAssertEqual(outcome?["result"] as? String, "INJECTED_CASE_GREEN")
-    XCTAssertEqual(outcome?["scenario"] as? String, "selected-app-exit")
-    XCTAssertEqual(outcome?["phase_at_event"] as? String, "capturing")
-    XCTAssertEqual(outcome?["fallback"] as? String, "recording-remaining-source")
-    XCTAssertEqual(
-      outcome?["visible_message"] as? String,
-      "Selected application audio stopped. Remaining audio is still recording. The selected application exited.")
-    XCTAssertEqual(outcome?["visible_lifecycle"] as? String, "recording")
-    XCTAssertEqual(outcome?["lifecycle"] as? String, "ready_for_review")
-    XCTAssertEqual((outcome?["tracks"] as? NSNumber)?.intValue, 2)
-    XCTAssertGreaterThan((outcome?["rendered_frames"] as? NSNumber)?.intValue ?? 0, 0)
-    let visibleEvents = try XCTUnwrap(outcome?["visible_events"] as? [String])
-    XCTAssertTrue(visibleEvents.contains("source_failed"))
-    XCTAssertTrue(visibleEvents.contains("marker_added"))
-    let sessionId = try XCTUnwrap(outcome?["session_id"] as? String)
-
-    let preparation = try NativeRecordingPreparation.open(managedRoot: media.path)
-    let detail = try preparation.recorderDetail(sessionId: sessionId)
-    XCTAssertEqual(detail.lifecycle, .readyForReview)
-    XCTAssertEqual(
-      detail.events.last { $0.kind == .sourceFailed }?.label, "Injected application")
-    XCTAssertEqual(
-      detail.events.last { $0.kind == .markerAdded }?.label, "Injected failure boundary")
-    let plan = try preparation.playbackTimeline(sessionId: sessionId)
-    var totals: [String: UInt64] = [:]
-    for segment in plan {
-      totals[segment.trackId, default: 0] += segment.sampleCount
-    }
-    XCTAssertEqual(Set(totals.values), [48_000, 96_000])
-    let journal = media.appendingPathComponent("Sessions/\(sessionId)/recovery.jsonl")
-    let kinds = try Self.journalKinds(journal)
-    XCTAssertTrue(kinds.contains("recording_started"), kinds.joined(separator: ","))
-    XCTAssertTrue(kinds.contains("marker_added"), kinds.joined(separator: ","))
-    XCTAssertTrue(kinds.contains("source_failed"), kinds.joined(separator: ","))
-    XCTAssertFalse(kinds.contains("playable_media_recovered"), kinds.joined(separator: ","))
-    XCTAssertEqual(try Self.cafPaths(under: media).count, 2)
+    try await checkSourceLossLaunch(
+      "selected-app-exit", expectedCase: .selectedAppExit,
+      failedSource: "application_audio", survivor: "microphone", failedLabel: "Injected application",
+      notice: "Selected application audio stopped. Remaining audio is still recording. The selected application exited.")
   }
 
   func testSleepWakeLaunchPausesAndWakeStaysPaused() async throws {
@@ -1853,6 +1489,103 @@ final class LaunchConfigurationTests: XCTestCase {
     XCTAssertTrue(kinds.contains("system_wake_observed"), kinds.joined(separator: ","))
     XCTAssertFalse(kinds.contains("playable_media_recovered"), kinds.joined(separator: ","))
     XCTAssertFalse(kinds.contains("source_failed"), kinds.joined(separator: ","))
+    XCTAssertEqual(try Self.cafPaths(under: media).count, 2)
+  }
+
+  private func checkSourceLossLaunch(
+    _ scenario: String, expectedCase: LaunchConfiguration.InjectedCase,
+    failedSource: String, survivor: String, failedLabel: String, notice: String
+  ) async throws {
+    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appendingPathComponent("open-scribe-\(scenario)-\(UUID().uuidString)", isDirectory: true)
+    let proof = base.appendingPathComponent("proof", isDirectory: true)
+    let media = proof.appendingPathComponent("media", isDirectory: true)
+    try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: base) }
+    let suite = "OpenScribe.Proof.\(UUID().uuidString)"
+    defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+    let arguments = [
+      "--m1-injected-proof-root", proof.path,
+      "--m1-proof-media-root", media.path,
+      "--m1-injected-case", scenario,
+      "--verification-preferences", suite,
+    ]
+    let resolved = try LaunchConfiguration.resolve(
+      arguments: ["app"] + arguments, environment: [:],
+      normalRoot: base.appendingPathComponent("unused-production"))
+    XCTAssertEqual(resolved.mode, .synthetic)
+    XCTAssertEqual(resolved.action, .injected(expectedCase))
+
+    let capture = try Self.launchVerificationApp(
+      arguments: arguments,
+      standardOutput: proof.appendingPathComponent("app-out.log"),
+      standardError: proof.appendingPathComponent("app-err.log"))
+    defer {
+      if capture.isRunning {
+        kill(pid_t(capture.processIdentifier), SIGKILL)
+        Self.reap(capture)
+      }
+    }
+    let outcomeURL = proof.appendingPathComponent("outcome.json")
+    guard await Self.waitForFile(outcomeURL, seconds: 60, process: capture) else {
+      XCTFail(Self.launchFailure("\(scenario) outcome was not written", proof: proof, process: capture))
+      return
+    }
+    guard await Self.waitUntil(seconds: 20, { !capture.isRunning }) else {
+      XCTFail(Self.launchFailure("\(scenario) launch did not exit", proof: proof, process: capture))
+      return
+    }
+    XCTAssertEqual(capture.terminationStatus, 0)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: proof.appendingPathComponent("proof-error").path))
+
+    let outcomeData = try Data(contentsOf: outcomeURL)
+    let outcomeText = String(decoding: outcomeData, as: UTF8.self)
+    XCTAssertFalse(outcomeText.contains("AVAudioEngine+ScreenCaptureKit"))
+    XCTAssertFalse(outcomeText.contains("live-pause-resume"))
+    let outcome = try XCTUnwrap(JSONSerialization.jsonObject(with: outcomeData) as? [String: Any])
+    XCTAssertEqual(outcome["result"] as? String, "INJECTED_CASE_GREEN")
+    XCTAssertEqual(outcome["scenario"] as? String, scenario)
+    XCTAssertEqual(outcome["phase_at_event"] as? String, "capturing")
+    XCTAssertEqual(outcome["fallback"] as? String, "recording-remaining-source")
+    XCTAssertEqual(outcome["visible_message"] as? String, notice)
+    XCTAssertEqual(outcome["visible_lifecycle"] as? String, "recording")
+    XCTAssertEqual(outcome["lifecycle"] as? String, "ready_for_review")
+    XCTAssertEqual((outcome["tracks"] as? NSNumber)?.intValue, 2)
+    XCTAssertGreaterThan((outcome["rendered_frames"] as? NSNumber)?.intValue ?? 0, 0)
+    let visibleEvents = try XCTUnwrap(outcome["visible_events"] as? [String])
+    XCTAssertTrue(visibleEvents.contains("source_failed"))
+    XCTAssertTrue(visibleEvents.contains("marker_added"))
+
+    let sessionId = try XCTUnwrap(outcome["session_id"] as? String)
+    let preparation = try NativeRecordingPreparation.open(managedRoot: media.path)
+    let detail = try preparation.recorderDetail(sessionId: sessionId)
+    XCTAssertEqual(detail.lifecycle, .readyForReview)
+    XCTAssertEqual(detail.events.last { $0.kind == .sourceFailed }?.label, failedLabel)
+    XCTAssertEqual(detail.events.last { $0.kind == .markerAdded }?.label, "Injected failure boundary")
+    let journal = media.appendingPathComponent("Sessions/\(sessionId)/recovery.jsonl")
+    let records = try Self.journalRecords(Data(contentsOf: journal))
+    let kinds = try records.map { try XCTUnwrap($0["event_kind"] as? String) }
+    XCTAssertTrue(kinds.contains("recording_started"), kinds.joined(separator: ","))
+    XCTAssertTrue(kinds.contains("marker_added"), kinds.joined(separator: ","))
+    XCTAssertFalse(kinds.contains("playable_media_recovered"), kinds.joined(separator: ","))
+    let failure = try XCTUnwrap(records.last { ($0["event_kind"] as? String) == "source_failed" })
+    let failed = try XCTUnwrap(failure["payload"] as? [String: Any])
+    XCTAssertEqual(failed["source_kind"] as? String, failedSource)
+
+    var sourcesByTrack: [String: String] = [:]
+    for record in records where (record["event_kind"] as? String) == "segment_open_intent" {
+      let payload = try XCTUnwrap(record["payload"] as? [String: Any])
+      let track = try XCTUnwrap(payload["track_id"] as? String)
+      sourcesByTrack[track] = try XCTUnwrap(payload["source_kind"] as? String)
+    }
+    let plan = try preparation.playbackTimeline(sessionId: sessionId)
+    XCTAssertEqual(Set(plan.map(\.trackId)).count, 2)
+    var framesBySource: [String: UInt64] = [:]
+    for segment in plan {
+      let kind = try XCTUnwrap(sourcesByTrack[segment.trackId])
+      framesBySource[kind, default: 0] += segment.sampleCount
+    }
+    XCTAssertEqual(framesBySource, [failedSource: 48_000, survivor: 96_000])
     XCTAssertEqual(try Self.cafPaths(under: media).count, 2)
   }
 

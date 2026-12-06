@@ -252,18 +252,18 @@ final class PauseHarness {
     let clock = clock
     let telemetry = telemetry
     let storage = storage
-    controller = LiveMicrophoneRecordingController(
+    let captureEnvironment = CaptureEnvironment(
       permission: permission, preparationFactory: { effective },
       writerFactory: { try ManagedCAFWriter(authorization: $0) },
       captureFactory: { captures.microphone($0) },
       requiredSources: [.microphone, .systemAudio],
-      systemCaptureFactory: { writer in
+      systemCaptureFactory: { writer, _ in
         if let gate = captures.systemFactoryGate { await gate.wait() }
         return captures.system(writer)
       }, segmentedCapture: true,
       hostTime: { clock.now },
       availableBytes: { try storage.bytes(at: $0) },
-      segmentedSuccessorWriterFactory: { authorization in
+      successorWriterFactory: { authorization in
         if let injector { return try injector.makeSuccessor(authorization) }
         return try ManagedCAFWriter(authorization: authorization)
       },
@@ -271,6 +271,7 @@ final class PauseHarness {
       microphoneDeviceProbe: microphoneDeviceProbe, restoreTimeoutWait: restoreTimeoutWait,
       screenCaptureAuthorized: screenCaptureAuthorized
     )
+    controller = LiveMicrophoneRecordingController(environment: captureEnvironment)
   }
   func capture() async throws {
     try XCTUnwrap(captures.microphones.last).emit(frames: 48_000, hostTime: clock.now, value: 8192)

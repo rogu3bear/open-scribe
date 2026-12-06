@@ -1,7 +1,7 @@
 use crate::speech::{
     RemovalChoice, SpeechError, SpeechModelError, SpeechModels, decode_language, transcribe_session,
 };
-use crate::transcription::tests::{BurstRecognizer, imported};
+use crate::transcription::test_support::{BurstRecognizer, imported};
 use crate::{TranscriptLibrary, TranscriptionError};
 use open_scribe_asr::{
     DecodeOptions, Language, WHISPER_ENGINE, WHISPER_ENGINE_COMPATIBILITY, WHISPER_ENGINE_VERSION,

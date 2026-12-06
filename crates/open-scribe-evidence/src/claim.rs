@@ -57,6 +57,47 @@ pub enum AdjudicationAction {
     Unresolved,
 }
 
+impl ClaimStatus {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Mentioned => "mentioned",
+            Self::Proposed => "proposed",
+            Self::Agreed => "agreed",
+            Self::Assigned => "assigned",
+            Self::Accepted => "accepted",
+            Self::Completed => "completed",
+            Self::Contradicted => "contradicted",
+            Self::Superseded => "superseded",
+            Self::Unresolved => "unresolved",
+            Self::Unknown => "unknown",
+            Self::Open => "open",
+            Self::Answered => "answered",
+            Self::Closed => "closed",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+impl ClaimProducer {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Human => "human",
+            Self::ModelRun => "model_run",
+        }
+    }
+}
+
+impl AdjudicationAction {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Corrected => "corrected",
+            Self::Rejected => "rejected",
+            Self::Unresolved => "unresolved",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Adjudication {

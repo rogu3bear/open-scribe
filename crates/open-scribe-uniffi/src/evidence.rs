@@ -64,16 +64,6 @@ fn evidence_state(state: ResolutionState) -> NativeEvidenceState {
     }
 }
 
-/// The same tokens `derived_claim_revisions.adjudication_action` stores.
-fn adjudication_token(action: open_scribe_core::AdjudicationAction) -> &'static str {
-    match action {
-        open_scribe_core::AdjudicationAction::Accepted => "accepted",
-        open_scribe_core::AdjudicationAction::Corrected => "corrected",
-        open_scribe_core::AdjudicationAction::Rejected => "rejected",
-        open_scribe_core::AdjudicationAction::Unresolved => "unresolved",
-    }
-}
-
 #[uniffi::export]
 impl NativeTranscriptLibrary {
     pub fn cite_context_event(
@@ -244,7 +234,7 @@ impl NativeTranscriptLibrary {
             text: navigation.text,
             adjudication: navigation
                 .adjudication
-                .map(|action| adjudication_token(action).to_owned()),
+                .map(|action| action.as_str().to_owned()),
             targets: navigation
                 .targets
                 .into_iter()

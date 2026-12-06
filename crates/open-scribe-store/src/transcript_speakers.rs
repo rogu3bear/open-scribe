@@ -125,8 +125,94 @@ pub(super) fn apply_schema(tx: &Transaction<'_>) -> Result<(), StoreError> {
     Ok(())
 }
 
-/// The rowid of one passage's latest assignment. Like every review table,
-/// the latest row is the last one appended.
+pub(super) const ASSIGNMENT_NAME_MIGRATION: i64 = 22;
+
+pub(super) fn apply_assignment_name_schema(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS transcript_turn_speaker_names (
+            assignment_id TEXT PRIMARY KEY NOT NULL REFERENCES transcript_turn_speakers(id) ON DELETE CASCADE,
+            name_id TEXT NOT NULL REFERENCES transcript_speaker_names(id) ON DELETE CASCADE
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS turn_speaker_names_by_name
+            ON transcript_turn_speaker_names(name_id);
+        CREATE TRIGGER IF NOT EXISTS bind_turn_speaker_name
+            AFTER INSERT ON transcript_turn_speakers WHEN NEW.speaker_id IS NOT NULL BEGIN
+            INSERT INTO transcript_turn_speaker_names(assignment_id, name_id)
+            VALUES (NEW.id, (SELECT id FROM transcript_speaker_names
+                             WHERE speaker_id = NEW.speaker_id ORDER BY rowid DESC LIMIT 1));
+        END;
+        CREATE TRIGGER IF NOT EXISTS transcript_turn_speaker_names_append_only
+            BEFORE UPDATE ON transcript_turn_speaker_names
+            BEGIN SELECT RAISE(ABORT, 'assignment name revisions are immutable'); END;",
+    )?;
+    let already_applied: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version = ?1)",
+        [ASSIGNMENT_NAME_MIGRATION],
+        |row| row.get(0),
+    )?;
+    if !already_applied {
+        // Older libraries recorded millisecond timestamps only. Freeze the name their
+        // history previously displayed, including their tie-break for equal timestamps.
+        tx.execute(
+            "INSERT INTO transcript_turn_speaker_names(assignment_id, name_id)
+             SELECT turns.id, names.id FROM transcript_turn_speakers AS turns
+             JOIN transcript_speaker_names AS names ON names.rowid = (
+                SELECT candidate.rowid FROM transcript_speaker_names AS candidate
+                WHERE candidate.speaker_id = turns.speaker_id
+                  AND candidate.created_at_ms <= turns.created_at_ms
+                ORDER BY candidate.created_at_ms DESC, candidate.rowid DESC LIMIT 1)
+             WHERE turns.speaker_id IS NOT NULL
+             ON CONFLICT(assignment_id) DO NOTHING",
+            [],
+        )?;
+    }
+    Ok(())
+}
+
+fn append_speaker_name(tx: &Transaction<'_>, id: &str, label: &str) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT INTO transcript_speaker_names(id, speaker_id, label, search_label, created_at_ms)
+         VALUES(?1, ?2, ?3, ?4, ?5)",
+        params![
+            Uuid::now_v7().to_string(),
+            id,
+            label,
+            label.to_lowercase(),
+            wall_time_milliseconds()
+        ],
+    )?;
+    Ok(())
+}
+
+fn create_speaker(
+    tx: &Transaction<'_>,
+    session: &SessionId,
+    label: &str,
+) -> Result<String, StoreError> {
+    let id = Uuid::now_v7().to_string();
+    tx.execute(
+        "INSERT INTO transcript_named_speakers(id, session_id, created_at_ms) VALUES(?1, ?2, ?3)",
+        params![id, session.0, wall_time_milliseconds()],
+    )?;
+    append_speaker_name(tx, &id, label)?;
+    Ok(id)
+}
+
+fn append_turn_assignment(
+    tx: &Transaction<'_>,
+    session: &SessionId,
+    revision_id: &str,
+    sequence: u32,
+    speaker_id: Option<&str>,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT INTO transcript_turn_speakers(id, session_id, revision_id, sequence, speaker_id, created_at_ms)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
+        params![Uuid::now_v7().to_string(), session.0, revision_id, sequence, speaker_id, wall_time_milliseconds()],
+    )?;
+    Ok(())
+}
+
 fn latest_turn(session: &str, revision: &str, sequence: &str) -> String {
     format!(
         "(SELECT latest.rowid FROM transcript_turn_speakers AS latest
@@ -136,7 +222,6 @@ fn latest_turn(session: &str, revision: &str, sequence: &str) -> String {
     )
 }
 
-/// The rowid of one person's latest name.
 fn latest_name(speaker: &str) -> String {
     format!(
         "(SELECT latest_name.rowid FROM transcript_speaker_names AS latest_name
@@ -272,24 +357,7 @@ impl SessionStore {
             }
             TranscriptSpeakerAssignment::New(label) => {
                 let label = checked_speaker_label(label)?;
-                let id = Uuid::now_v7().to_string();
-                tx.execute(
-                    "INSERT INTO transcript_named_speakers(id, session_id, created_at_ms)
-                     VALUES(?1, ?2, ?3)",
-                    params![id, session.0, wall_time_milliseconds()],
-                )?;
-                tx.execute(
-                    "INSERT INTO transcript_speaker_names(id, speaker_id, label, search_label, created_at_ms)
-                     VALUES(?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        Uuid::now_v7().to_string(),
-                        id,
-                        label,
-                        label.to_lowercase(),
-                        wall_time_milliseconds()
-                    ],
-                )?;
-                Some(id)
+                Some(create_speaker(&tx, session, label)?)
             }
         };
         let current: Option<String> = tx
@@ -303,19 +371,7 @@ impl SessionStore {
             .optional()?
             .flatten();
         if current != speaker_id {
-            tx.execute(
-                "INSERT INTO transcript_turn_speakers(
-                    id, session_id, revision_id, sequence, speaker_id, created_at_ms)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    Uuid::now_v7().to_string(),
-                    session.0,
-                    revision_id,
-                    sequence,
-                    speaker_id,
-                    wall_time_milliseconds()
-                ],
-            )?;
+            append_turn_assignment(&tx, session, revision_id, sequence, speaker_id.as_deref())?;
         }
         tx.commit()?;
         Ok(speaker_id)
@@ -348,17 +404,7 @@ impl SessionStore {
             "speaker not found in this conversation",
         ))?;
         if current != label {
-            tx.execute(
-                "INSERT INTO transcript_speaker_names(id, speaker_id, label, search_label, created_at_ms)
-                 VALUES(?1, ?2, ?3, ?4, ?5)",
-                params![
-                    Uuid::now_v7().to_string(),
-                    speaker_id,
-                    label,
-                    label.to_lowercase(),
-                    wall_time_milliseconds()
-                ],
-            )?;
+            append_speaker_name(&tx, speaker_id, label)?;
         }
         tx.commit()?;
         Ok(())
@@ -458,19 +504,7 @@ impl SessionStore {
                 .collect::<Result<Vec<_>, _>>()?
         };
         for (revision_id, sequence) in &turns {
-            tx.execute(
-                "INSERT INTO transcript_turn_speakers(
-                    id, session_id, revision_id, sequence, speaker_id, created_at_ms)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    Uuid::now_v7().to_string(),
-                    session.0,
-                    revision_id,
-                    sequence,
-                    keep_id,
-                    wall_time_milliseconds()
-                ],
-            )?;
+            append_turn_assignment(&tx, session, revision_id, *sequence, Some(keep_id))?;
         }
         tx.commit()?;
         u32::try_from(turns.len()).map_err(|_| StoreError::InvalidRequest("too many passages"))
@@ -569,39 +603,9 @@ impl SessionStore {
                 "a split must leave one passage with this person",
             ));
         }
-        let id = Uuid::now_v7().to_string();
-        let now = wall_time_milliseconds();
-        tx.execute(
-            "INSERT INTO transcript_named_speakers(id, session_id, created_at_ms)
-             VALUES(?1, ?2, ?3)",
-            params![id, session.0, now],
-        )?;
-        tx.execute(
-            "INSERT INTO transcript_speaker_names(
-                id, speaker_id, label, search_label, created_at_ms)
-             VALUES(?1, ?2, ?3, ?4, ?5)",
-            params![
-                Uuid::now_v7().to_string(),
-                id,
-                label,
-                label.to_lowercase(),
-                now
-            ],
-        )?;
+        let id = create_speaker(&tx, session, label)?;
         for turn in turns {
-            tx.execute(
-                "INSERT INTO transcript_turn_speakers(
-                    id, session_id, revision_id, sequence, speaker_id, created_at_ms)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    Uuid::now_v7().to_string(),
-                    session.0,
-                    turn.revision_id,
-                    turn.sequence,
-                    id,
-                    wall_time_milliseconds()
-                ],
-            )?;
+            append_turn_assignment(&tx, session, &turn.revision_id, turn.sequence, Some(&id))?;
         }
         tx.commit()?;
         Ok(id)
@@ -630,15 +634,12 @@ impl SessionStore {
                ON turns.session_id = selections.session_id
               AND turns.revision_id = segments.revision_id
               AND turns.sequence = segments.sequence
-             LEFT JOIN transcript_speaker_names AS names ON names.rowid = (
-                SELECT candidate.rowid FROM transcript_speaker_names AS candidate
-                WHERE candidate.speaker_id = turns.speaker_id
-                  AND candidate.created_at_ms <= turns.created_at_ms
-                ORDER BY candidate.created_at_ms DESC, candidate.rowid DESC
-                LIMIT 1)
+             LEFT JOIN transcript_turn_speaker_names AS bound ON bound.assignment_id = turns.id
+             LEFT JOIN transcript_speaker_names AS names
+               ON names.id = bound.name_id AND names.speaker_id = turns.speaker_id
              WHERE selections.session_id = ?1 AND revisions.finality = 'final'
              ORDER BY segments.start_ns, revisions.track_id, segments.sequence,
-                      turns.created_at_ms, turns.rowid",
+                      turns.rowid",
         )?;
         let rows = statement
             .query_map([&session.0], |row| {
