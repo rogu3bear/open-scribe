@@ -53,3 +53,12 @@ are the story-scoped Given/When/Then checks for that same slice. They are
 subordinate to the first-class loop criteria. The store tests named there
 passed; the Swift criteria were not host-executed, and a live headphone pull
 was not run. They leave the user-value trial unchanged.
+
+[Video-call recording edge cases](VIDEO_CALL_RECORDING_EDGE_CASES.md) covers
+call coexistence, capture startup, application scope, device changes, and
+recovered playback. It links development findings to the attended tests that
+still need to run.
+
+[Video-call recording acceptance criteria](VIDEO_CALL_RECORDING_ACCEPTANCE_CRITERIA.md)
+defines the observable outcomes and evidence needed to qualify the recording
+slice for a release claim.

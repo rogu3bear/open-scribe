@@ -111,12 +111,12 @@ struct CaptureEnvironment {
           identity: MicrophoneCaptureIdentity(authorization: writer.authorization)
         )
       },
-      requiredSources: [.microphone, .systemAudio],
+      requiredSources: [.microphone],
       systemCaptureFactory: { writer, selection in
-        if let filter = selection.filter {
+        if selection.kind == .applicationAudio, let filter = selection.filter {
           return SystemAudioCaptureAdapter(writer: writer, filter: filter)
         }
-        guard selection.kind == .systemAudio else {
+        guard selection.kind == .systemAudio, selection.filter == nil else {
           throw LiveMicrophoneRecordingError.invalidSourcePlan
         }
         return try await SystemAudioCaptureAdapter.allAuthorizedSystemAudio(writer: writer)

@@ -213,9 +213,8 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
   }
 
   func testBuffersBeforeBackendAdmissionAreNotWritten() throws {
-    let backend = FakeMicrophoneBackend(
-      inputFormat: AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!)
     let buffer = try TimelineRuntimeProof.buffer(frames: 480, value: 8192, channels: 1)
+    let backend = FakeMicrophoneBackend(inputFormat: buffer.format)
     backend.bufferDuringStart = buffer
     let writer = AdmissionCountingWriter()
     let adapter = MicrophoneCaptureAdapter(backend: backend, writer: writer)
@@ -453,6 +452,32 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
     wait(for: [failed], timeout: 1)
     _ = adapter.stop()
     XCTAssertEqual(writer.writeCount, 0)
+  }
+
+  func testRouteSampleRateChangePreservesOnlyTheOriginalFormatPrefix() throws {
+    let original = try XCTUnwrap(
+      AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: false))
+    let changed = try XCTUnwrap(
+      AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 44_100, channels: 1, interleaved: false))
+    let backend = FakeMicrophoneBackend(inputFormat: original)
+    let writer = AdmissionCountingWriter()
+    let adapter = MicrophoneCaptureAdapter(backend: backend, writer: writer)
+    let failed = expectation(description: "changed sample rate is rejected")
+    try adapter.start(
+      onFirstSample: { _ in },
+      onFailure: { error in
+        XCTAssertEqual(error, .bufferLayoutMismatch)
+        failed.fulfill()
+      }
+    )
+
+    backend.emit(try microphoneFrames(original, 64), hostTime: 100)
+    adapter.waitForAcceptedAudio()
+    backend.emit(try microphoneFrames(changed, 64), hostTime: 200)
+
+    wait(for: [failed], timeout: 1)
+    XCTAssertEqual(adapter.stop(), 100)
+    XCTAssertEqual(writer.count, 1)
   }
 
   func testMissingHostTimeFailsBeforeWriting() throws {

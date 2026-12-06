@@ -1243,6 +1243,31 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(microphone.writer.authorization.writerGeneration, generation)
   }
 
+  func testSelectedApplicationExitDuringStartupPreservesAnyAvailableAudio() async throws {
+    let harness = try PauseHarness()
+    defer { harness.removeFiles() }
+    harness.controller.selectCaptureSource(
+      RecorderCaptureSelection(
+        kind: .applicationAudio, identity: "com.example.call:4242", name: "Proof App",
+        filter: nil, processId: 4242))
+    await harness.controller.start()
+    let microphone = try XCTUnwrap(harness.captures.microphones.last)
+    let sessionId = microphone.writer.authorization.sessionId
+    try microphone.emit(frames: 2_048, hostTime: harness.clock.now, value: 4_096)
+    await settle()
+    XCTAssertEqual(harness.controller.phase, .starting)
+    await harness.controller.selectedApplicationExited(processId: 4243)
+    XCTAssertEqual(harness.controller.phase, .starting)
+
+    await harness.controller.selectedApplicationExited(processId: 4242)
+
+    XCTAssertEqual(harness.controller.phase, .failed)
+    XCTAssertEqual(harness.controller.failureCode, "application-exited")
+    XCTAssertTrue(harness.controller.canStart)
+    XCTAssertEqual(try harness.preparation.recorderDetail(sessionId: sessionId).lifecycle, .interrupted)
+    XCTAssertGreaterThan(try Self.byteCount(microphone.writer.authorization.absolutePath), 0)
+  }
+
   /// An unrelated process exit leaves capture alone. The selected application's
   /// exit seals that source, journals the failure, and keeps the microphone.
   func testSelectedApplicationExitKeepsTheMicrophoneAndRejectsAnotherProcess() async throws {

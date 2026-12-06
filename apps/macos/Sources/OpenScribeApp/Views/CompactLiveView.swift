@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The recording in progress: status, title, sources, Copy So Far, the
@@ -32,20 +33,14 @@ struct CompactLiveView: View {
       ScrollView {
         InterviewColumn {
           VStack(alignment: .leading, spacing: 0) {
-            statusLine
-              .padding(.top, 34)
             if let current = store.currentSession {
               Text(ConversationIdentityPresentation.title(for: current))
                 .font(Interview.title())
                 .foregroundStyle(Interview.ink)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
+                .padding(.top, 22)
                 .accessibilityAddTraits(.isHeader)
-              InterviewFacts(items: facts(current))
-                .padding(.top, 8)
-              actionRow
-                .padding(.top, 16)
               noticeList(current)
                 .padding(.top, 14)
               let events = liveRecording.recorderDetail?.events ?? []
@@ -63,7 +58,7 @@ struct CompactLiveView: View {
               WindowNoticeList(notices: notices)
                 .padding(.top, 14)
               Text(
-                "Press Record to capture your microphone and the other side of the call. The words appear here as people speak."
+                "Choose your audio sources, then press Record. Live captions appear here when available."
               )
               .font(Interview.speech())
               .foregroundStyle(Interview.quiet)
@@ -74,15 +69,16 @@ struct CompactLiveView: View {
           .padding(.bottom, 64)
         }
       }
-      .background(Interview.paper)
-      .onReceive(liveRecording.liveCaptions.$lines) { _ in
-        guard followsLive else { return }
-        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("live-end", anchor: .bottom) }
+      .safeAreaInset(edge: .top, spacing: 0) {
+        recordingHeader
       }
-      // The words still being heard stay in view too, not only settled ones.
-      .onReceive(liveRecording.liveCaptions.$current) { _ in
-        guard followsLive else { return }
-        proxy.scrollTo("live-end", anchor: .bottom)
+      .background(Interview.paper)
+      .onReceive(
+        liveRecording.liveCaptions.$lines.map { _ in () }
+          .merge(with: liveRecording.liveCaptions.$current.map { _ in () })
+          .throttle(for: .milliseconds(150), scheduler: RunLoop.main, latest: true)
+      ) { _ in
+        if followsLive { proxy.scrollTo("live-end", anchor: .bottom) }
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -93,6 +89,30 @@ struct CompactLiveView: View {
 
   @State private var followsLive = true
   @State private var copyNote: String?
+
+  private var recordingHeader: some View {
+    VStack(spacing: 0) {
+      InterviewColumn {
+        VStack(alignment: .leading, spacing: 6) {
+          statusLine
+          if let current = store.currentSession {
+            let sourceText = facts(current).joined(separator: " · ")
+            if !sourceText.isEmpty {
+              Text(sourceText)
+                .font(Interview.meta)
+                .foregroundStyle(Interview.quiet)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
+            }
+            actionRow
+          }
+        }
+        .padding(.vertical, 10)
+      }
+      InterviewRule()
+    }
+    .background(Interview.paper)
+  }
 
   private var status: CaptureStatusPresentation {
     CaptureStatusPresentation.current(
@@ -232,10 +252,10 @@ struct LiveTranscriptColumn: View {
   @ObservedObject var captions: LiveCaptionModel
 
   var body: some View {
-    let settled = captions.lines.filter(\.isFinal)
+    let settled = captions.lines
     let current = [captions.current[.microphone], captions.current[.computer]].compactMap { $0 }
       .sorted { $0.startNanoseconds < $1.startNanoseconds }
-    VStack(alignment: .leading, spacing: 0) {
+    LazyVStack(alignment: .leading, spacing: 0) {
       if settled.isEmpty, current.isEmpty {
         Text(emptyText)
           .font(Interview.speech())
@@ -258,9 +278,8 @@ struct LiveTranscriptColumn: View {
   private var emptyText: String {
     switch captions.status {
     case .listening: "Listening. Words appear here as people speak."
-    case .off: "The live transcript is off. The recording is saved and transcribed when you stop."
-    case .unavailable: "The recording is saved and transcribed when you stop."
-    case .idle: "Words appear here as people speak."
+    case .off, .unavailable: "You can transcribe the saved audio after recording."
+    case .idle: "Live captions appear here when ready."
     }
   }
 }

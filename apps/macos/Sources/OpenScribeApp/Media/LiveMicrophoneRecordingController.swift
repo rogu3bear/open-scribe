@@ -25,7 +25,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   @Published private(set) var savedPaths: [String] = []
   /// Set only by the recorder and its restore extension.
   @Published var microphoneSourceHealth: MicrophoneSourceHealthObservation?
-  @Published private(set) var captureSelection: RecorderCaptureSelection = .system
+  @Published private(set) var captureSelection: RecorderCaptureSelection = .microphoneOnly
   /// Set only by the recorder and its restore extension.
   @Published var recorderDetail: NativeRecorderDetail?
   @Published private(set) var mixdownStatus: String?
@@ -64,6 +64,9 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   init(environment: CaptureEnvironment) {
     self.environment = environment
     requiredSources = environment.requiredSources
+    if environment.requiredSources.contains(.systemAudio) {
+      captureSelection = .system
+    }
     liveCaptions = environment.liveCaptions
     isLaunchRecoveryPending = environment.isLaunchRecoveryPending
     restore = MicrophoneRestoreState(
@@ -431,6 +434,13 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       phase = .starting
       guard await checkMicrophonePermission() else { return }
       beginPermissionWatch()
+      watchers.watchStartup { [weak self] in
+        await self?.startupDeadlineReached(attempt: attempt)
+      }
+      watchers.watchApplicationExit(processId: captureSelection.processId) { [weak self] processId in
+        guard let self, self.activeAttempt == attempt else { return }
+        await self.selectedApplicationExited(processId: processId)
+      }
       beginLiveCaptions(preparation: preparation, sessionId: sessionId, audioSource: audioSource)
       if let systemCapture, let audioSource {
         try await systemCapture.start(
@@ -521,7 +531,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         throw error
       }
     } catch {
-      guard activeAttempt == attempt, !restore.cancelled else {
+      guard activeAttempt == attempt, phase != .stopping, phase != .failed, !restore.cancelled else {
         if restore.cancelled { cancelOpenMicrophoneRestore() }
         return
       }
@@ -545,10 +555,6 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     await settleRestoreForStop()
     guard activeSessionId == sessionToStop else { return }
     guard canStop, let preparation else { return }
-    // Settle the live transcript while its tracks still accept Draft text.
-    await liveCaptions.endSpan()
-    // Settling suspends; another stop or a failure may have ended the span.
-    guard activeSessionId == sessionToStop, canStop else { return }
     watchers.stopStorage()
     if phase == .paused, let activeSessionId {
       do {
@@ -562,15 +568,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       }
       return
     }
-    if pausing {
-      guard canPause, let activeSessionId else { return }
-      do {
-        _ = try preparation.recorderAction(sessionId: activeSessionId, action: .beginPause)
-      } catch {
-        notice = .pauseNotSaved
-        return
-      }
-    }
+    if pausing, !canPause { return }
     phase = pausing ? .pausing : .stopping
     if let activeSessionId {
       environment.observer?.recording(reached: .stop, sessionId: activeSessionId)
@@ -606,7 +604,16 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       )
       return
     }
+    // Stop accepting source audio before waiting on speech. The drained
+    // prefix can still be saved as Draft while its store tracks are open.
+    await liveCaptions.endSpan()
+    guard activeSessionId == sessionToStop, phase == (pausing ? .pausing : .stopping) else {
+      return
+    }
     do {
+      if pausing, let activeSessionId {
+        _ = try preparation.recorderAction(sessionId: activeSessionId, action: .beginPause)
+      }
       for source in requiredSources where continuingSources.contains(source) {
         guard let writer = writers[source], let finalSampleHostTime = finalSampleTimes[source]
         else {
@@ -651,7 +658,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     from source: NativeMediaSourceKind,
     attempt: UUID
   ) async {
-    guard phase == .starting else { return }
+    guard phase == .starting, activeAttempt == attempt else { return }
     guard await checkMicrophonePermission() else { return }
     guard requiredSources.contains(source), let preparation else { return }
     let evidence: NativeFirstSampleEvidence
@@ -691,6 +698,24 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       restore.monitor.cancel()
     }
     await confirmRecordingIfReady(sessionId: receipt.sessionId, attempt: attempt)
+  }
+
+  func startupDeadlineReached(attempt: UUID) async {
+    guard phase == .starting, activeAttempt == attempt else { return }
+    // A segmented writer can make evidence durable before its callback runs.
+    for source in requiredSources where !sourcesWithFirstSample.contains(source) {
+      if let receipt = writers[source]?.firstAcceptedReceipt() {
+        await acceptFirstSample(receipt, from: source, attempt: attempt)
+      }
+    }
+    guard phase == .starting, activeAttempt == attempt else { return }
+    let missing = requiredSources.filter {
+      !failedSources.contains($0) && !sourcesWithFirstSample.contains($0)
+    }
+    guard !missing.isEmpty else { return }
+    let names = missing.map { $0 == .microphone ? Self.displayName(for: $0) : captureSelection.name }
+    await fail(.startupAudioMissing(names), code: .startupAudioTimeout,
+      interruptionReason: .captureStartFailed)
   }
 
   /// Enters Recording only when this attempt's active sources all have durable
@@ -1032,8 +1057,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
 
   private func notePhaseChange(from previous: LiveMicrophoneRecordingPhase) {
     guard phase != previous else { return }
+    if phase != .starting { watchers.stopStartup() }
     if phase != .starting && phase != .capturing {
       watchers.stopPermission()
+      watchers.stopApplicationExit()
     }
     let session = DiagnosticPrivacy.token(activeSessionId ?? diagnosticSessionId ?? "none")
     var detail = "from=\(previous.rawValue) to=\(phase.rawValue) session=\(session)"
@@ -1170,11 +1197,6 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       await self.checkStorage()
       return true
     }
-    let attempt = activeAttempt
-    watchers.watchApplicationExit(processId: captureSelection.processId) { [weak self] processId in
-      guard let self, self.activeAttempt == attempt else { return }
-      await self.selectedApplicationExited(processId: processId)
-    }
   }
 
   /// TCC can change without a route or engine callback. Observe it off the
@@ -1234,7 +1256,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       captureSelection.processId == processId
     else { return }
     await handleCaptureFailure(
-      .applicationExited, code: .applicationExited,
+      phase == .starting ? .applicationExitedDuringStartup : .applicationExited,
+      code: .applicationExited,
       source: .applicationAudio, interruptionReason: .captureFailed)
   }
 

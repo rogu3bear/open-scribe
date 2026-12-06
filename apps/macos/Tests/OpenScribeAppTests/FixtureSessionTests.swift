@@ -1249,6 +1249,33 @@ final class FixtureSessionTests: XCTestCase {
     XCTAssertFalse(store.isSnapshotStale)
   }
 
+  func testUnchangedSlowSnapshotsDoNotFloodDiagnostics() async {
+    let saved = NativeRuntimeSessionSnapshot(
+      sessionId: "00000000-0000-0000-0000-000000000001", title: "Saved conversation",
+      titleSource: .person, lifecycle: .readyForReview, health: .healthy, elapsedSeconds: 2,
+      journalDurable: true, mediaFilesOpen: false, interruptionReason: nil,
+      recovered: false, hasCaptureTimeline: false, sources: [], playableMedia: nil
+    )
+    let priorEvents = Set(DiagnosticJournal.shared.recent().map(\.id))
+    let counter = SnapshotInvocationCounter()
+    let store = RuntimeLibraryStore(
+      snapshotProvider: {
+        let read = counter.next()
+        Thread.sleep(forTimeInterval: 0.1)
+        return NativeRuntimeLibrarySnapshot(
+          currentSession: nil, savedSessions: read < 3 ? [saved] : [])
+      }, startsPolling: false
+    )
+    await assertEventually { store.savedSessions.count == 1 }
+    store.refresh()
+    store.refresh()
+    await assertEventually { store.savedSessions.isEmpty }
+
+    let entries = DiagnosticJournal.shared.recent().filter { !priorEvents.contains($0.id) }
+    XCTAssertEqual(entries.filter { $0.message.hasPrefix("operation=library_snapshot ") }.count, 2)
+    XCTAssertEqual(entries.filter { $0.message.hasPrefix("stage=snapshot ") }.count, 2)
+  }
+
   func testRuntimeSnapshotReadFailureInvalidatesLiveAuthorityButPreservesSavedLibrary() async {
     let current = NativeRuntimeSessionSnapshot(
       sessionId: "session-live",

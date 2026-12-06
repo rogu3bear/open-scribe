@@ -136,10 +136,12 @@ final class AVAudioEngineMicrophoneBackend: MicrophoneCaptureBackend, @unchecked
     bufferSize: AVAudioFrameCount,
     handler: @escaping (AVAudioPCMBuffer, AVAudioTime) -> Void
   ) {
+    // Observe the current bus format without reapplying a snapshot that a
+    // call or headset may have invalidated since the hardware check.
     engine.inputNode.installTap(
       onBus: 0,
       bufferSize: bufferSize,
-      format: inputFormat,
+      format: nil,
       block: handler
     )
   }
@@ -193,10 +195,12 @@ final class AVAudioEngineMicrophoneBackend: MicrophoneCaptureBackend, @unchecked
 
 private final class CaptureBufferPool: @unchecked Sendable {
   private let lock = NSLock()
+  private let format: AVAudioFormat
   private let frameCapacity: AVAudioFrameCount
   private var available: [AVAudioPCMBuffer]
 
   init?(format: AVAudioFormat, capacity: AVAudioFrameCount, count: Int) {
+    self.format = format
     frameCapacity = capacity
     var buffers: [AVAudioPCMBuffer] = []
     buffers.reserveCapacity(count)
@@ -221,6 +225,8 @@ private final class CaptureBufferPool: @unchecked Sendable {
     guard source.frameLength <= frameCapacity else {
       return .frameCapacityExceeded
     }
+    // Matching byte counts can hide a different sample rate after a route change.
+    guard source.format == format else { return .layoutMismatch }
     let sourceList = UnsafeMutableAudioBufferListPointer(source.mutableAudioBufferList)
     guard lock.try() else { return .exhausted }
     guard let destination = available.popLast() else {

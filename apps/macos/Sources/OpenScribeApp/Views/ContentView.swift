@@ -392,13 +392,9 @@ private struct EmptyConversationWorkspace: View {
         .font(Interview.meta)
         .foregroundStyle(Interview.quiet)
         .fixedSize(horizontal: false, vertical: true)
-      HStack(spacing: 12) {
-        HostedButton(
-          title: ConversationControlLabels.record, identifier: "Record conversation",
-          style: .record, isEnabled: canRecord, action: onRecord)
-        HostedButton(
-          title: "Import Audio…", identifier: "Empty workspace audio import",
-          style: .large, isEnabled: canImport, action: onImport)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 12) { startActions }
+        VStack(alignment: .leading, spacing: 8) { startActions }
       }
       .padding(.top, 6)
       WindowNoticeList(notices: notices)
@@ -418,5 +414,14 @@ private struct EmptyConversationWorkspace: View {
     .padding(40)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .accessibilityElement(children: .contain)
+  }
+
+  @ViewBuilder private var startActions: some View {
+    HostedButton(
+      title: ConversationControlLabels.record, identifier: "Record conversation",
+      style: .record, isEnabled: canRecord, action: onRecord)
+    HostedButton(
+      title: "Import Audio…", identifier: "Empty workspace audio import",
+      style: .large, isEnabled: canImport, action: onImport)
   }
 }

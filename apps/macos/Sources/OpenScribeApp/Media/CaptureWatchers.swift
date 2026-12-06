@@ -10,11 +10,28 @@ final class CaptureWatchers {
   /// Cadence of the storage and microphone-permission watches, and of the
   /// permission check while a restored microphone waits for its first sample.
   static let interval: Duration = .seconds(2)
+  static let startupTimeout: Duration = .seconds(10)
 
+  private var startupTask: Task<Void, Never>?
   private var storageTask: Task<Void, Never>?
   private var permissionTask: Task<Void, Never>?
   private var applicationExitObserver: NSObjectProtocol?
   private var powerObservers: [NSObjectProtocol] = []
+
+  func watchStartup(_ expired: @escaping @Sendable @MainActor () async -> Void) {
+    stopStartup()
+    startupTask = Task { [weak self] in
+      do { try await Task.sleep(for: Self.startupTimeout) } catch { return }
+      guard !Task.isCancelled else { return }
+      self?.startupTask = nil
+      await expired()
+    }
+  }
+
+  func stopStartup() {
+    startupTask?.cancel()
+    startupTask = nil
+  }
 
   /// Calls `tick` after every interval until it returns false or the watch
   /// stops.
@@ -69,6 +86,7 @@ final class CaptureWatchers {
 
   /// Ends every watch that belongs to one recording session.
   func stopSession() {
+    stopStartup()
     stopPermission()
     storageTask?.cancel()
     storageTask = nil
@@ -93,7 +111,7 @@ final class CaptureWatchers {
     ]
   }
 
-  private func stopApplicationExit() {
+  func stopApplicationExit() {
     if let applicationExitObserver {
       NSWorkspace.shared.notificationCenter.removeObserver(applicationExitObserver)
     }

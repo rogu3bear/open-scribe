@@ -28,7 +28,8 @@ enum DiagnosticPrivacy {
     "application_audio", "active", "inactive", "ended", "required", "healthy", "degraded",
     "idle", "requestingPermission", "preparing", "starting", "recording", "capturing", "pausing",
     "paused", "resuming", "stopping", "saved", "failed", "finalizing", "ready_for_review",
-    "interrupted", "deleted", "progress", "route_interrupted", "route_recovered", "writer_failed",
+    "interrupted", "isolated", "deleted", "progress", "route_interrupted", "route_recovered",
+    "writer_failed",
     "notDetermined", "restricted", "denied", "authorized", "not_authorized", "unavailable",
     "verified", "explicit-command", "first-sample-durable", "media-recovery",
     "awaiting-external-kill", "no-playable-session", "playback-not-admitted",
@@ -236,4 +237,5 @@ enum RecorderFailureCode: String, CaseIterable, Sendable {
   case noDurableSample = "no-durable-sample"
   case storageObservationFailed = "storage-observation-failed"
   case applicationExited = "application-exited"
+  case startupAudioTimeout = "startup-audio-timeout"
 }

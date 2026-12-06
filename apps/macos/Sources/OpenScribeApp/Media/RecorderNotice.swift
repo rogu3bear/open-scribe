@@ -50,6 +50,8 @@ indirect enum RecorderNotice: Equatable, Sendable {
   case failedSourceNotSealed(RecorderNotice)
   case microphoneRouteStopped
   case applicationExited
+  case applicationExitedDuringStartup
+  case startupAudioMissing([String])
   case microphonePermissionWithdrawnAudioKept
   case approvedMicrophoneDidNotStart
   case restoreDeadlinePassed
@@ -120,6 +122,10 @@ indirect enum RecorderNotice: Equatable, Sendable {
       "The failed source could not be sealed safely. \(cause.text)"
     case .microphoneRouteStopped: "The microphone audio route stopped."
     case .applicationExited: "The selected application exited."
+    case .applicationExitedDuringStartup:
+      "The selected application exited before recording started. Open it and choose it again."
+    case .startupAudioMissing(let names):
+      "No audio arrived from \(names.formatted(.list(type: .and))). Try recording again or change Sources."
     case .microphonePermissionWithdrawnAudioKept:
       "Microphone permission was withdrawn. Audio recorded so far is preserved."
     case .approvedMicrophoneDidNotStart: "The approved microphone could not start."

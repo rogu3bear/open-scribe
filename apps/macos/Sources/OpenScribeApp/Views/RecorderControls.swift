@@ -94,7 +94,7 @@ struct RecorderSourcesControl: View {
               CaptureIssueLabel(message: error, isFailure: true)
             }
             Text(
-              "Application selection limits computer audio to the chosen app. Changes take effect when you explicitly record or resume."
+              "Source changes take effect when you record or resume."
             )
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           }.padding(ScribeSpacing.standard).frame(width: 340)
@@ -113,6 +113,13 @@ struct RecorderSourcesControl: View {
   @ViewBuilder private var sourceSelectionSummary: some View {
     Text(recorder.sourceSelectionPresentation.summary)
       .fixedSize(horizontal: false, vertical: true)
+    if recorder.captureSelection.kind == .applicationAudio {
+      Text("If you select a browser, its other tabs are in scope.")
+        .font(.caption).foregroundStyle(.secondary)
+    } else if recorder.captureSelection.kind == nil {
+      Text("Choose computer audio to include voices you hear through headphones.")
+        .font(.caption).foregroundStyle(.secondary)
+    }
     if let notice = recorder.sourceSelectionPresentation.unavailableNotice {
       Text(notice)
         .font(.callout)

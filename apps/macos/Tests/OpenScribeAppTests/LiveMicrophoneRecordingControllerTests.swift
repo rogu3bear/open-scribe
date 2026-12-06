@@ -445,6 +445,54 @@ private final class SegmentWriterMap: @unchecked Sendable {
 
 @MainActor
 final class LiveMicrophoneRecordingControllerTests: XCTestCase {
+  func testProductionRequiresExplicitComputerAudioSelection() {
+    let controller = LiveMicrophoneRecordingController(
+      environment: .production(managedRoot: nil))
+    XCTAssertEqual(controller.requiredSources, [.microphone])
+    XCTAssertNil(controller.captureSelection.kind)
+    controller.selectCaptureSource(.system)
+    XCTAssertEqual(controller.requiredSources, [.microphone, .systemAudio])
+    controller.selectCaptureSource(.microphoneOnly)
+    XCTAssertEqual(controller.requiredSources, [.microphone])
+  }
+
+  func testCaptionBacklogRefusesNewCopiesUntilCapacityReturns() {
+    let backlog = LiveCaptionBacklog(capacity: 2)
+    XCTAssertTrue(backlog.tryReserve())
+    XCTAssertTrue(backlog.tryReserve())
+    XCTAssertFalse(backlog.tryReserve())
+    backlog.release()
+    XCTAssertTrue(backlog.tryReserve())
+    XCTAssertFalse(backlog.tryReserve())
+    backlog.release()
+    backlog.release()
+  }
+
+  func testLateCaptionsCannotEnterAnotherConversationOrReappearAsPartialAfterStop() {
+    let partial = LiveCaptionLine(
+      id: "old-partial", source: .microphone, speaker: "You", text: "Old",
+      startNanoseconds: 0, endNanoseconds: 1, isFinal: false)
+    let settled = LiveCaptionLine(
+      id: "old-settled", source: .microphone, speaker: "You", text: "Old",
+      startNanoseconds: 0, endNanoseconds: 1, isFinal: true)
+    let phrase = LiveCaptionPhrase(text: "Old", startNanoseconds: 0, endNanoseconds: 1, words: [])
+    XCTAssertTrue(LiveCaptionModel.admitsCaptionEvent(
+      .volatile(partial), sourceSession: "first", currentSession: "first", span: 7,
+      activeSpan: 7, settlingSpan: nil))
+    XCTAssertFalse(LiveCaptionModel.admitsCaptionEvent(
+      .volatile(partial), sourceSession: "first", currentSession: "first", span: 7,
+      activeSpan: 8, settlingSpan: 7))
+    XCTAssertTrue(LiveCaptionModel.admitsCaptionEvent(
+      .settled(settled, phrase), sourceSession: "first", currentSession: "first", span: 7,
+      activeSpan: 8, settlingSpan: 7))
+    XCTAssertFalse(LiveCaptionModel.admitsCaptionEvent(
+      .settled(settled, phrase), sourceSession: "first", currentSession: "second", span: 7,
+      activeSpan: 8, settlingSpan: 7))
+    XCTAssertFalse(LiveCaptionModel.admitsCaptionEvent(
+      .settled(settled, phrase), sourceSession: "first", currentSession: "first", span: 7,
+      activeSpan: 8, settlingSpan: nil))
+  }
+
   func testRevokedMicrophoneWithoutAdapterCallbackRetiresOnlyItsTrack() async throws {
     let fixture = try await permissionFixture()
     fixture.permission.currentState = .denied
@@ -1057,6 +1105,44 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(systemAudio.stopCount, 1)
   }
 
+  func testStartupDeadlineNamesMissingAudioAndFencesLateCallbacks() async throws {
+    let preparation = RecordingPreparationFake(requiredSources: [.microphone, .systemAudio])
+    let writers = SegmentWriterMap()
+    let microphone = MicrophoneCaptureFake()
+    let system = SystemAudioCaptureFake()
+    let controller = LiveMicrophoneRecordingController(
+      permission: AuthorizedMicrophonePermission(), preparationFactory: { preparation },
+      writerFactory: { authorization in
+        let writer = SegmentWriterFake(authorization: authorization)
+        writers.store(writer)
+        return writer
+      },
+      captureFactory: { _ in microphone }, requiredSources: [.microphone, .systemAudio],
+      systemCaptureFactory: { _ in system })
+
+    await controller.start()
+    let attempt = try XCTUnwrap(controller.activeAttempt)
+    let microphoneWriter = try XCTUnwrap(writers.writer(for: .microphone))
+    let systemWriter = try XCTUnwrap(writers.writer(for: .systemAudio))
+    microphone.emitFirstSample(try microphoneWriter.firstSampleReceipt(hostTime: 42_000, frameCount: 480))
+    for _ in 0..<100 where !preparation.acceptedFirstSample { await Task.yield() }
+    XCTAssertTrue(preparation.acceptedFirstSample)
+    XCTAssertEqual(controller.phase, .starting)
+
+    await controller.startupDeadlineReached(attempt: attempt)
+    system.emitFirstSample(try systemWriter.firstSampleReceipt(hostTime: 53_000, frameCount: 480))
+    for _ in 0..<20 { await Task.yield() }
+
+    XCTAssertEqual(controller.phase, .failed)
+    XCTAssertEqual(controller.failureCode, "startup-audio-timeout")
+    XCTAssertTrue(try XCTUnwrap(controller.errorMessage).contains(controller.captureSelection.name))
+    XCTAssertTrue(controller.canStart)
+    XCTAssertEqual(preparation.recordingConfirmCount, 0)
+    XCTAssertEqual(preparation.interruptionReasons, [.captureStartFailed])
+    XCTAssertEqual(microphone.stopCount, 1)
+    XCTAssertEqual(system.stopCount, 1)
+  }
+
   func testSystemAudioStopFailureInterruptsPostRecordingSessionAndSealsNothing() async throws {
     let preparation = RecordingPreparationFake(requiredSources: [.microphone, .systemAudio])
     let writers = SegmentWriterMap()
@@ -1376,12 +1462,12 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     await controller.start()
     controller.selectCaptureSource(.microphoneOnly)
     XCTAssertEqual(controller.phase, .idle)
-    XCTAssertEqual(controller.captureSelection.kind, .systemAudio)
+    XCTAssertNil(controller.captureSelection.kind)
     XCTAssertEqual(preparationCalls.value, 0)
 
     scan.pending = false
     XCTAssertTrue(controller.canStart)
-    XCTAssertEqual(controller.statusText, "Ready to record microphone + system audio")
+    XCTAssertEqual(controller.statusText, "Ready to record microphone")
     await controller.start()
     XCTAssertEqual(controller.phase, .starting)
     XCTAssertEqual(preparationCalls.value, 1)
@@ -1461,8 +1547,8 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     }
   #endif
 
-  /// G7: status text names only the audio the selection records; the default
-  /// selection keeps its dual-source wording.
+  /// G7: status text names only the audio the selection records. Broad
+  /// capture is an explicit choice, never a launch default.
   func testStatusTextNamesOnlyTheSelectedAudio() async throws {
     let writerHolder = SegmentWriterHolder()
     let capture = MicrophoneCaptureFake()
@@ -1476,6 +1562,8 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
       },
       captureFactory: { _ in capture }
     )
+    XCTAssertEqual(controller.statusText, "Ready to record microphone")
+    controller.selectCaptureSource(.system)
     XCTAssertEqual(controller.statusText, "Ready to record microphone + system audio")
     controller.selectCaptureSource(
       RecorderCaptureSelection(
