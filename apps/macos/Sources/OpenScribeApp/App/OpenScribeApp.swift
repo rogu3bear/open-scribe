@@ -122,7 +122,9 @@ private struct WindowChromeReader: NSViewRepresentable {
   func applicationDidFinishLaunching(_ notification: Notification) {
     guard launchAdmitted else { return }
     NSApp.setActivationPolicy(.regular)
-    NSApp.activate(ignoringOtherApps: true)
+    if !ProcessInfo.processInfo.arguments.contains("--open-scribe-meet-launch") {
+      NSApp.activate(ignoringOtherApps: true)
+    }
     // WindowGroup restores the previous window and also creates a new one.
     MainWindow.keepOne()
     DispatchQueue.main.async { MainWindow.keepOne() }
@@ -163,7 +165,8 @@ struct OpenScribeApp: App {
   @StateObject private var pressure: SystemPressureMonitor
   @StateObject private var scheduler: TranscriptionScheduler
   @StateObject private var context: ContextScopeModel
-  @StateObject private var navigation = MainWorkspaceNavigation()
+  @StateObject private var navigation: MainWorkspaceNavigation
+  private let meetRecording: MeetRecordingCoordinator?
   @StateObject private var suggestions: ConversationSuggestionModel
 
   private let status = AppStatus.load()
@@ -216,6 +219,24 @@ struct OpenScribeApp: App {
         try runtime.openPortablePackage(packageURL: packageURL)
       }
     )
+    let navigation = MainWorkspaceNavigation()
+    _navigation = StateObject(wrappedValue: navigation)
+    if configuration.mode == .normal {
+      let meet = MeetRecordingCoordinator(recorder: controller, busy: { importAuthority.isBusy },
+        showTranscript: { session in
+          navigation.followRecording(session, visibleSessionId: runtime.library.now?.sessionId)
+          if let window = MainWindow.existing().first {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.orderFrontRegardless()
+          } else {
+            navigation.openMeetTranscript.send()
+          }
+        }, refresh: { runtime.refresh() })
+      meetRecording = meet
+      meet.enablePairing(at: managedRoot)
+    } else {
+      meetRecording = nil
+    }
     _runtimeStore = StateObject(wrappedValue: runtime)
     _importedMediaAuthority = StateObject(wrappedValue: importAuthority)
     _liveRecording = StateObject(wrappedValue: controller)
@@ -292,7 +313,9 @@ struct OpenScribeApp: App {
       )
       .defaultAppStorage(launchConfiguration.preferences)
     } label: {
-      MenuBarLabel(store: runtimeStore, liveRecording: liveRecording)
+      MeetWindowOpener(navigation: navigation) {
+        MenuBarLabel(store: runtimeStore, liveRecording: liveRecording)
+      }
         .environment(\.isSceneVerification, launchConfiguration.mode == .scenes)
     }
 
@@ -305,6 +328,16 @@ struct OpenScribeApp: App {
     }
   }
 
+}
+
+private struct MeetWindowOpener<Content: View>: View {
+  @Environment(\.openWindow) private var openWindow
+  let navigation: MainWorkspaceNavigation
+  @ViewBuilder let content: () -> Content
+
+  var body: some View {
+    content().onReceive(navigation.openMeetTranscript) { openWindow(id: "main") }
+  }
 }
 
 /// View > Bigger, Smaller and Actual Size for transcript text, stored where

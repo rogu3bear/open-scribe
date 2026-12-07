@@ -188,7 +188,9 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     phase == .starting || phase == .capturing || phase == .paused
   }
 
-  var canPause: Bool { environment.segmentedCapture && phase == .capturing }
+  var canPause: Bool {
+    environment.segmentedCapture && phase == .capturing && captureSelection.meetConnection == nil
+  }
   var canResume: Bool { environment.segmentedCapture && phase == .paused }
   var canMark: Bool {
     environment.segmentedCapture && (phase == .capturing || phase == .paused)
@@ -247,6 +249,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
 
   func start(resuming: Bool = false) async {
     guard resuming ? canResume : canStart else { return }
+    guard captureSelection.meetConnection?.claimStart() != false else { return }
     // Resolve a new recording's input at the click. A permission sheet or
     // another app changing the system default must not retarget this span.
     microphoneInputs?.refresh()
@@ -294,6 +297,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       }
       let permissionState = await permission.request()
       permissionPreflight = nil
+      if captureSelection.meetConnection?.acceptsStart == false {
+        await fail(.detail("The Meet tab closed before recording started."), code: .captureStartOrSetup)
+        return
+      }
       guard permissionState == .authorized else {
         if resuming {
           writers = previousWriters
@@ -419,7 +426,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         guard let systemWriter = writers[audioSource] else {
           throw LiveMicrophoneRecordingError.invalidSourcePlan
         }
-        if !environment.screenCaptureAuthorized() {
+        if captureSelection.meetConnection == nil && !environment.screenCaptureAuthorized() {
           permissionPreflight = Self.screenRecordingPermissionExplanation(
             sourceName: captureSelection.name)
           phase = .requestingPermission
@@ -567,6 +574,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   /// Ends the span, sealing every source that is still recording. With
   /// `pausing`, Rust keeps the session open for a later resume.
   func stop(pausing: Bool = false) async {
+    // Browser capture authority ends with its document. Sleep seals this session.
+    let pausing = pausing && captureSelection.meetConnection == nil
     let sessionToStop = activeSessionId
     cancelRestoreForStop()
     while let sourceFailureTask {
@@ -1188,6 +1197,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       action: .observeSystemPower(hostTime: environment.hostTime(), asleep: true))
     {
       recorderDetail = detail
+    }
+    if captureSelection.meetConnection != nil, canStop {
+      await stop()
+      return
     }
     guard canPause else { return }
     await stop(pausing: true)

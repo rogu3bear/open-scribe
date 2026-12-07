@@ -36,6 +36,10 @@
 		AA0000050000000000000003 /* RecorderPauseResumeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000050000000000000013 /* RecorderPauseResumeTests.swift */; };
 		A02710000000000000000001 /* MicrophoneRestoreMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02710000000000000000011 /* MicrophoneRestoreMonitor.swift */; };
 		A02710000000000000000004 /* MicrophoneInputBinding.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02710000000000000000014 /* MicrophoneInputBinding.swift */; };
+		A6000FFF0000000000000010 /* MeetTabCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF0000000000000020 /* MeetTabCapture.swift */; };
+		A6000FFF0000000000000011 /* MeetTabConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF0000000000000021 /* MeetTabConnection.swift */; };
+		A6000FFF0000000000000012 /* MeetTabListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF0000000000000022 /* MeetTabListener.swift */; };
+		A6000FFF0000000000000013 /* MeetRecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF0000000000000023 /* MeetRecordingCoordinator.swift */; };
 		7DE83E8A66EDDE5B1D6B9560 /* LiveCaptionTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8EC75A5273D424DD53BE8A6 /* LiveCaptionTranscriber.swift */; };
 		08C63B965D49D2D94B6D2D50 /* LiveCaptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7891AF5162CC693B8CC05972 /* LiveCaptions.swift */; };
 		A02710000000000000000005 /* RecordingCaptureContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02710000000000000000015 /* RecordingCaptureContracts.swift */; };
@@ -51,6 +55,8 @@
 		A0241B123000000000000003 /* LosslessAudioFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0242B123000000000000003 /* LosslessAudioFixture.swift */; };
 		951502DC539EED4DC28C01E1 /* DesignSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87B6D18C3A50CD7A2061D24E /* DesignSnapshotTests.swift */; };
 		A02710000000000000000003 /* RecorderMicrophoneRestoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02710000000000000000013 /* RecorderMicrophoneRestoreTests.swift */; };
+		A6000FFF0000000000000050 /* MeetTabRecordingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF0000000000000060 /* MeetTabRecordingTests.swift */; };
+		A6000FFF0000000000000070 /* MeetSpokenDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF0000000000000080 /* MeetSpokenDraftTests.swift */; };
 		CA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift */; };
 		AB61A3F920D148E6A9BCE304 /* TimelineWorkflowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE304 /* TimelineWorkflowTests.swift */; };
 		E29A4285E85FCA0A16EDD2F9 /* TranscriptLibraryModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46189D5DFA1610F1DBACD437 /* TranscriptLibraryModelTests.swift */; };
@@ -182,6 +188,10 @@
 		AA0000050000000000000013 /* RecorderPauseResumeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderPauseResumeTests.swift; sourceTree = "<group>"; };
 		A02710000000000000000011 /* MicrophoneRestoreMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneRestoreMonitor.swift; sourceTree = "<group>"; };
 		A02710000000000000000014 /* MicrophoneInputBinding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MicrophoneInputBinding.swift; sourceTree = "<group>"; };
+		A6000FFF0000000000000020 /* MeetTabCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetTabCapture.swift; sourceTree = "<group>"; };
+		A6000FFF0000000000000021 /* MeetTabConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetTabConnection.swift; sourceTree = "<group>"; };
+		A6000FFF0000000000000022 /* MeetTabListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetTabListener.swift; sourceTree = "<group>"; };
+		A6000FFF0000000000000023 /* MeetRecordingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetRecordingCoordinator.swift; sourceTree = "<group>"; };
 		A8EC75A5273D424DD53BE8A6 /* LiveCaptionTranscriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCaptionTranscriber.swift; sourceTree = "<group>"; };
 		7891AF5162CC693B8CC05972 /* LiveCaptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCaptions.swift; sourceTree = "<group>"; };
 		A02710000000000000000015 /* RecordingCaptureContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCaptureContracts.swift; sourceTree = "<group>"; };
@@ -197,6 +207,8 @@
 		A0242B123000000000000003 /* LosslessAudioFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LosslessAudioFixture.swift; sourceTree = "<group>"; };
 		87B6D18C3A50CD7A2061D24E /* DesignSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSnapshotTests.swift; sourceTree = "<group>"; };
 		A02710000000000000000013 /* RecorderMicrophoneRestoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderMicrophoneRestoreTests.swift; sourceTree = "<group>"; };
+		A6000FFF0000000000000060 /* MeetTabRecordingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetTabRecordingTests.swift; sourceTree = "<group>"; };
+		A6000FFF0000000000000080 /* MeetSpokenDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetSpokenDraftTests.swift; sourceTree = "<group>"; };
 		DA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemAudioCaptureAdapterTests.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE304 /* TimelineWorkflowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineWorkflowTests.swift; sourceTree = "<group>"; };
 		46189D5DFA1610F1DBACD437 /* TranscriptLibraryModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptLibraryModelTests.swift; sourceTree = "<group>"; };
@@ -406,6 +418,10 @@
 				C3A9E1F00000000000000003 /* LiveMicrophoneRecordingVocabulary.swift */,
 				A02710000000000000000011 /* MicrophoneRestoreMonitor.swift */,
 				A02710000000000000000014 /* MicrophoneInputBinding.swift */,
+				A6000FFF0000000000000020 /* MeetTabCapture.swift */,
+				A6000FFF0000000000000021 /* MeetTabConnection.swift */,
+				A6000FFF0000000000000022 /* MeetTabListener.swift */,
+				A6000FFF0000000000000023 /* MeetRecordingCoordinator.swift */,
 				A8EC75A5273D424DD53BE8A6 /* LiveCaptionTranscriber.swift */,
 				7891AF5162CC693B8CC05972 /* LiveCaptions.swift */,
 				A02710000000000000000015 /* RecordingCaptureContracts.swift */,
@@ -447,6 +463,8 @@
 				A0242B123000000000000003 /* LosslessAudioFixture.swift */,
 				87B6D18C3A50CD7A2061D24E /* DesignSnapshotTests.swift */,
 				A02710000000000000000013 /* RecorderMicrophoneRestoreTests.swift */,
+				A6000FFF0000000000000060 /* MeetTabRecordingTests.swift */,
+				A6000FFF0000000000000080 /* MeetSpokenDraftTests.swift */,
 				A22A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift */,
 				F5696F23409FC2574DF65AD5 /* FixtureSessionTests.swift */,
 				B0198AA144C943FF87190102 /* ConversationSidebarRowTests.swift */,
@@ -646,6 +664,8 @@
 				A0241B123000000000000003 /* LosslessAudioFixture.swift in Sources */,
 				951502DC539EED4DC28C01E1 /* DesignSnapshotTests.swift in Sources */,
 				A02710000000000000000003 /* RecorderMicrophoneRestoreTests.swift in Sources */,
+				A6000FFF0000000000000050 /* MeetTabRecordingTests.swift in Sources */,
+				A6000FFF0000000000000070 /* MeetSpokenDraftTests.swift in Sources */,
 				A21A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift in Sources */,
 				1F1D1AD4B3B9F501CC0AB5DF /* FixtureSessionTests.swift in Sources */,
 				B0198AA144C943FF87190101 /* ConversationSidebarRowTests.swift in Sources */,
@@ -709,6 +729,10 @@
 				C3A9E1F00000000000000004 /* LiveMicrophoneRecordingVocabulary.swift in Sources */,
 				A02710000000000000000001 /* MicrophoneRestoreMonitor.swift in Sources */,
 				A02710000000000000000004 /* MicrophoneInputBinding.swift in Sources */,
+				A6000FFF0000000000000010 /* MeetTabCapture.swift in Sources */,
+				A6000FFF0000000000000011 /* MeetTabConnection.swift in Sources */,
+				A6000FFF0000000000000012 /* MeetTabListener.swift in Sources */,
+				A6000FFF0000000000000013 /* MeetRecordingCoordinator.swift in Sources */,
 				7DE83E8A66EDDE5B1D6B9560 /* LiveCaptionTranscriber.swift in Sources */,
 				08C63B965D49D2D94B6D2D50 /* LiveCaptions.swift in Sources */,
 				A02710000000000000000005 /* RecordingCaptureContracts.swift in Sources */,

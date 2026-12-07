@@ -60,6 +60,8 @@ remains the only Final engine. It awaits operator approval.
 
 ## Required founding decisions
 
+[ADR 0020](0020-meet-tab-capture.md) admits an optional Chrome action for recording one Meet document with the chosen native microphone.
+
 | Proposed ADR | Status |
 |---|---|
 | SwiftUI + Rust + Leptos ownership | native slice recorded by ADR 0001; website foundation recorded by ADR 0003 |

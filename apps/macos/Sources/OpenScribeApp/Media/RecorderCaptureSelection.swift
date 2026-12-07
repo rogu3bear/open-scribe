@@ -10,6 +10,12 @@ struct RecorderCaptureSelection: @unchecked Sendable {
   let name: String
   let filter: SCContentFilter?
   let processId: pid_t?
+  var meetConnection: MeetTabConnection? = nil
+
+  static func meet(_ connection: MeetTabConnection) -> Self {
+    Self(kind: .applicationAudio, identity: "meet-tab:\(connection.id.uuidString)",
+      name: "Google Meet tab", filter: nil, processId: nil, meetConnection: connection)
+  }
 
   static let system = Self(
     kind: .systemAudio, identity: "authorized-system-audio",

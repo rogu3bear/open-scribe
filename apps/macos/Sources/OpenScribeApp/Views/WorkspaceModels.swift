@@ -1,8 +1,10 @@
+import Combine
 import Foundation
 import SwiftUI
 
 @MainActor
 final class MainWorkspaceNavigation: ObservableObject {
+  let openMeetTranscript = PassthroughSubject<Void, Never>()
   struct AudioReviewRequest: Equatable {
     let sessionId: String
     let id = UUID()

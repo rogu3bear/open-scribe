@@ -113,6 +113,9 @@ struct CaptureEnvironment {
       },
       requiredSources: [.microphone],
       systemCaptureFactory: { writer, selection in
+        if let connection = selection.meetConnection {
+          return MeetTabCaptureAdapter(writer: writer, connection: connection)
+        }
         if selection.kind == .applicationAudio, let filter = selection.filter {
           return SystemAudioCaptureAdapter(writer: writer, filter: filter)
         }

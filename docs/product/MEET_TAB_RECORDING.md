@@ -1,0 +1,39 @@
+# Record a Google Meet tab
+
+Open Scribe for Meet is a local development extension for desktop Google Chrome on macOS. One-time setup pairs a specific app build and adds a toolbar action. For live words, the Mac needs macOS 26 or later, an installed Apple speech asset for the current language and the live transcript setting enabled.
+
+1. Build an ordinary Open Scribe development app with Meet protocol version 1 and sign it using the repository’s local signing workflow. Open it once. In Open Scribe, choose the microphone to record. Using the same input and headphones as Meet makes the two-person sound check easier.
+2. Run `ruby script/setup_meet_extension.rb --install "/absolute/path/OpenScribeApp.app"`. The app and helper are paired to that build. Keep the paired app in place.
+3. In Chrome, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select `extension/meet` in this checkout. Pin **Open Scribe for Meet** in the Extensions menu.
+4. Join a call and wait for the remote participant’s audio. Click **Record playing Meet audio** in that tab. Open Scribe shows the live conversation. The button reads **REC** when both audio tracks have supplied their first durable samples. Hover over **!** for the reason if recording cannot start.
+5. A second click on the same tab stops and saves. You can also stop in Open Scribe. Switching to another tab keeps the selected Meet document as the source.
+
+The extension can copy audio that Meet plays through accessible media elements in the main document. If Meet exposes no such stream, the action reports that. Chrome’s own microphone mute controls delivery to the other participants. Open Scribe’s chosen physical microphone is a separate input and can still record while Meet is muted. Headphones keep audio playing elsewhere from reaching that physical microphone.
+
+## Repeat the checks
+
+To remove the pairing, stop recording, quit the paired app, and run `ruby script/setup_meet_extension.rb --remove "/absolute/path/OpenScribeApp.app"`. Remove **Open Scribe for Meet** in Chrome’s Extensions page. The helper checks its registration and app identity before removal. Saved recordings stay in the Open Scribe library.
+
+Run `node --test extension/meet/meet.test.cjs`, `bash script/check_meet_relay.sh`, and the hosted `MeetTabRecordingTests` suite. For the browser audio check, run the following from the checkout with the path to the Chrome for Testing executable.
+
+```sh
+node tools/meet-audio-proof/browser/run-fixture.mjs \
+  --chrome "/absolute/path/to/Google Chrome for Testing" \
+  --extension extension/meet \
+  --native-host tools/meet-audio-proof/browser/native-probe.mjs \
+  --native-host-name app.open_scribe.meet
+```
+
+The fixture creates a disposable profile, serves a synthetic Meet document at a local interception point, and exercises Chrome’s toolbar action. Two WebRTC peers and another tab produce distinct tones. It checks incoming and outgoing signal continuity across tab switches, recorded PCM and leakage. Its native receiver is a test probe. A person at each endpoint should separately verify real call audio, live text and saved playback on the paired app.
+
+For the hosted speech test, generate two known phrases in a temporary folder. With the following environment variable exported, run `MeetTabRecordingTests` through the repository’s isolated Xcode test host. The test uses the real Apple recognizer and reads the stored draft rows back from the session library.
+
+```sh
+spoken_dir=$(mktemp -d)
+say -v Samantha -r 165 -o "$spoken_dir/mic.aiff" "The green apples are on the kitchen table."
+say -v Alex -r 165 -o "$spoken_dir/meet.aiff" "The harbor ferry arrives on Tuesday morning."
+for channel in mic meet; do
+  ffmpeg -nostdin -i "$spoken_dir/$channel.aiff" -ar 48000 -ac 1 -f s16le "$spoken_dir/$channel.s16le"
+done
+export TEST_RUNNER_OPEN_SCRIBE_SPOKEN_MEET_FIXTURE="$spoken_dir"
+```

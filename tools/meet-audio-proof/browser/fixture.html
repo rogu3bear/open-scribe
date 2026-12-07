@@ -1,0 +1,130 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<title>Open Scribe two-peer audio fixture</title>
+<button id="start">Start synthetic audio</button>
+<audio id="playback" controls></audio>
+<output id="status">Idle</output>
+<script>
+const start = document.querySelector('#start');
+const playback = document.querySelector('#playback');
+const status = document.querySelector('#status');
+const call = location.hostname === 'meet.google.com';
+const tones = { downlink: 697, uplink: 1103, other: 1543 };
+const rtc = { iceServers: [] };
+let fixture = { ready: false };
+
+function tone(context, frequency, output) {
+  const oscillator = context.createOscillator();
+  const gain = context.createGain();
+  oscillator.frequency.value = frequency;
+  gain.gain.value = 0.07;
+  oscillator.connect(gain).connect(output);
+  oscillator.start();
+}
+
+function analyzer(context, stream) {
+  const meter = context.createAnalyser();
+  meter.fftSize = 4096;
+  meter.smoothingTimeConstant = 0;
+  context.createMediaStreamSource(stream).connect(meter);
+  return meter;
+}
+
+function readings(context, meter) {
+  const bins = new Float32Array(meter.frequencyBinCount);
+  meter.getFloatFrequencyData(bins);
+  return Object.fromEntries(Object.entries(tones).map(([name, frequency]) => {
+    const bin = Math.round(frequency * meter.fftSize / context.sampleRate);
+    const strength = Math.max(...bins.slice(bin - 1, bin + 2));
+    return [name, Number.isFinite(strength) ? Math.round(strength * 10) / 10 : -200];
+  }));
+}
+
+function awaitTrack(connection) {
+  return new Promise(resolve => connection.addEventListener('track', event => {
+    resolve(new MediaStream([event.track]));
+  }, { once: true }));
+}
+
+function forwardIce(from, to) {
+  const pending = [];
+  from.onicecandidate = ({ candidate }) => {
+    if (!candidate) return;
+    if (to.remoteDescription) to.addIceCandidate(candidate).catch(failed);
+    else pending.push(candidate);
+  };
+  return async () => {
+    for (const candidate of pending) await to.addIceCandidate(candidate);
+  };
+}
+
+async function packetCount(connection) {
+  const stats = await connection.getStats();
+  return Array.from(stats.values())
+    .filter(value => value.type === 'inbound-rtp' && value.kind === 'audio')
+    .reduce((sum, value) => sum + value.packetsReceived, 0);
+}
+
+async function startCall(context) {
+  const local = new RTCPeerConnection(rtc);
+  const remote = new RTCPeerConnection(rtc);
+  const localRemoteDescriptionSet = forwardIce(remote, local);
+  const remoteRemoteDescriptionSet = forwardIce(local, remote);
+  const remoteAudio = awaitTrack(local);
+  const localAudio = awaitTrack(remote);
+  const localTone = context.createMediaStreamDestination();
+  const remoteTone = context.createMediaStreamDestination();
+  tone(context, tones.uplink, localTone);
+  tone(context, tones.downlink, remoteTone);
+  for (const track of localTone.stream.getTracks()) local.addTrack(track, localTone.stream);
+  for (const track of remoteTone.stream.getTracks()) remote.addTrack(track, remoteTone.stream);
+  await local.setLocalDescription(await local.createOffer());
+  await remote.setRemoteDescription(local.localDescription);
+  await remoteRemoteDescriptionSet();
+  await remote.setLocalDescription(await remote.createAnswer());
+  await local.setRemoteDescription(remote.localDescription);
+  await localRemoteDescriptionSet();
+  const downlink = await remoteAudio;
+  const uplink = await localAudio;
+  const localMeter = analyzer(context, downlink);
+  const remoteMeter = analyzer(context, uplink);
+  playback.srcObject = downlink;
+  await playback.play();
+  fixture.measure = async () => ({
+    local: readings(context, localMeter), remote: readings(context, remoteMeter),
+    localPackets: await packetCount(local), remotePackets: await packetCount(remote),
+    localState: local.connectionState, remoteState: remote.connectionState,
+    playbackRunning: !playback.paused && !playback.muted && playback.volume === 1,
+    playbackTrackId: playback.srcObject.getAudioTracks()[0].id
+  });
+}
+
+function startOtherTab(context) {
+  const output = context.createMediaStreamDestination();
+  tone(context, tones.other, output);
+  const meter = analyzer(context, output.stream);
+  playback.srcObject = output.stream;
+  fixture.measure = () => ({ other: readings(context, meter), playbackRunning: !playback.paused });
+  return playback.play();
+}
+
+function failed(error) {
+  fixture.error = String(error);
+  status.value = fixture.error;
+}
+
+start.addEventListener('click', async event => {
+  fixture = { ready: false, userGesture: event.isTrusted && navigator.userActivation.isActive };
+  start.disabled = true;
+  const context = new AudioContext();
+  try {
+    await context.resume();
+    await (call ? startCall(context) : startOtherTab(context));
+    fixture.ready = true;
+    status.value = call ? 'Connected' : 'Playing an unrelated tone';
+  } catch (error) { failed(error); }
+});
+window.fixtureStatus = () => ({ ready: fixture.ready, error: fixture.error, userGesture: fixture.userGesture });
+window.measureFixture = () => fixture.measure();
+</script>

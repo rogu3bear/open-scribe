@@ -26,5 +26,7 @@
     <string>Open Scribe uses the microphone only when you explicitly start a recording that includes it.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>OpenScribeMeetProtocol</key>
+    <integer>1</integer>
 </dict>
 </plist>
