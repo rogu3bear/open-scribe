@@ -204,7 +204,8 @@ struct OpenScribeApp: App {
     #else
       let capture = production
     #endif
-    let controller = LiveMicrophoneRecordingController(environment: capture)
+    let controller = LiveMicrophoneRecordingController(environment: capture,
+      microphoneInputs: configuration.mode == .normal ? .system(defaults: configuration.preferences) : nil)
     let runtime = RuntimeLibraryStore(managedRoot: managedRoot, isLaunchRecoveryPending: launchHold)
     let importAuthority = ImportedMediaAuthorityAdapter(
       canBeginImport: { controller.canStart },

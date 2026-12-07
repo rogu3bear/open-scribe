@@ -98,6 +98,7 @@ final class PauseSource: MicrophoneCapturing, SystemAudioCapturing, @unchecked S
   var holdsFirstNotification = false
   var startGate: PauseStartGate?
   private(set) var microphoneStartCount = 0
+  private(set) var boundInput: MicrophoneDeviceIdentity?
   private(set) var didStart = false
   private(set) var stopCount = 0
   private var firstHandler: MicrophoneFirstSampleHandler?
@@ -110,6 +111,7 @@ final class PauseSource: MicrophoneCapturing, SystemAudioCapturing, @unchecked S
   init(writer: ManagedSegmentWriting) { self.writer = writer }
   func bindInput(to device: MicrophoneDeviceIdentity?) throws {
     if failInputBinding { throw MicrophoneCaptureAdapterError.inputDeviceChanged }
+    boundInput = device
   }
   func start(
     onFirstSample: @escaping MicrophoneFirstSampleHandler,

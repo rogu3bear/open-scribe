@@ -129,6 +129,28 @@ struct RecorderSourcesControl: View {
   }
 
   @ViewBuilder private var sourceButtons: some View {
+    if recorder.canStart, let inputs = recorder.microphoneInputs {
+      Picker("Microphone", selection: Binding(
+        get: { inputs.preferred?.uniqueID },
+        set: { uid in
+          if let uid {
+            if let device = inputs.available.first(where: { $0.uniqueID == uid }) { inputs.select(device) }
+          } else { inputs.select(nil) }
+        }
+      )) {
+        Text(inputs.systemDefault.map { "Mac input (\($0.localizedName))" } ?? "Mac input")
+          .tag(nil as String?)
+        ForEach(inputs.available, id: \.uniqueID) { device in
+          Text(device.localizedName).tag(Optional(device.uniqueID))
+        }
+        if let missing = inputs.preferred, inputs.next == nil {
+          Text("\(missing.localizedName) (disconnected)").tag(Optional(missing.uniqueID)).disabled(true)
+        }
+      }
+      if let message = inputs.unavailableMessage {
+        Text(message).font(.caption).foregroundStyle(.secondary)
+      }
+    }
     Button("Microphone only") { select(.microphoneOnly) }
       .disabled(recorder.isMicrophoneRetired)
     Button(recorder.sourceSelectionPresentation.systemAudioOptionTitle) { select(.system) }

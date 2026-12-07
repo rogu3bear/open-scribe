@@ -8,6 +8,75 @@ import XCTest
 final class RecorderMicrophoneRestoreTests: XCTestCase {
   private let device = MicrophoneDeviceIdentity(uniqueID: "restore-a", localizedName: "Microphone")
 
+  func testRememberedMicrophoneBindsByUIDAndRefusesSameNamedSubstitute() async throws {
+    let suite = "OpenScribe.Proof.inputs.\(UUID())"
+    let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { prefs.removePersistentDomain(forName: suite) }
+    let usb = MicrophoneDeviceIdentity(uniqueID: "usb-one", localizedName: "USB Mic")
+    let other = MicrophoneDeviceIdentity(uniqueID: "usb-two", localizedName: "USB Mic")
+    var pluggedIn = [usb, other]
+    let makeInputs = {
+      RecordingMicrophoneInputs(defaults: prefs, inventory: { pluggedIn }, readDefault: { other })
+    }
+    makeInputs().select(usb)
+    let inputs = makeInputs()
+    let harness = try PauseHarness(microphoneDeviceProbe: { other })
+    defer { harness.removeFiles() }
+    let recorder = LiveMicrophoneRecordingController(environment: harness.controller.environment,
+      microphoneInputs: inputs)
+    XCTAssertEqual(recorder.sourceSelectionPresentation.summary, "USB Mic + Mac system audio")
+    XCTAssertEqual(inputs.systemDefault, other)
+
+    pluggedIn = [other]
+    await recorder.start()
+    XCTAssertEqual(recorder.phase, .idle)
+    XCTAssertNil(recorder.activeSessionId)
+    XCTAssertTrue(harness.captures.microphones.isEmpty)
+    XCTAssertTrue(harness.captures.systems.isEmpty)
+    XCTAssertEqual(recorder.errorMessage, "Reconnect USB Mic or choose another microphone in Sources.")
+
+    pluggedIn.append(usb)
+    await recorder.start()
+    XCTAssertEqual(harness.captures.microphones.last?.boundInput, usb)
+    XCTAssertEqual(harness.captures.systems.count, 1)
+    try XCTUnwrap(harness.captures.microphones.last).emit(frames: 48_000, hostTime: harness.clock.now, value: 8192)
+    try XCTUnwrap(harness.captures.systems.last).emit(frames: 48_000, hostTime: harness.clock.now, value: 16384)
+    await waitUntil { recorder.phase == .capturing }
+    let original = try XCTUnwrap(harness.captures.microphones.last)
+    original.observe(.routeInterrupted, identity: MicrophoneCaptureIdentity(authorization: original.writer.authorization),
+      sequence: 1)
+    await waitUntil { recorder.showsReconnect }
+    recorder.reconnectMicrophone()
+    await waitUntil { harness.captures.microphones.count == 2 }
+    let restored = try XCTUnwrap(harness.captures.microphones.last)
+    XCTAssertEqual(restored.boundInput, usb)
+    harness.clock.advance(seconds: 1)
+    try restored.emit(frames: 48_000, hostTime: harness.clock.now, value: 8192)
+    try XCTUnwrap(harness.captures.systems.last).emit(frames: 48_000, hostTime: harness.clock.now, value: 16384)
+    await waitUntil { !recorder.isMicrophoneRetired }
+    XCTAssertEqual(harness.captures.systems.count, 1)
+    XCTAssertEqual(harness.captures.systems.last?.stopCount, 0)
+    await recorder.stop()
+    await waitUntil { recorder.mixdownStatus != nil }
+    inputs.select(nil)
+    XCTAssertEqual(makeInputs().next, other)
+  }
+
+  func testOrdinaryResumeKeepsOriginalMicrophoneWhenMacDefaultChanges() async throws {
+    let probe = DeviceProbeBox(device: device)
+    let harness = try PauseHarness(microphoneDeviceProbe: { probe.device })
+    defer { harness.removeFiles() }
+    try await harness.captureAndPause()
+    let original = try XCTUnwrap(harness.captures.microphones.first?.boundInput)
+    probe.device = MicrophoneDeviceIdentity(uniqueID: "different", localizedName: "AirPods")
+    harness.clock.advance(seconds: 1)
+    await harness.controller.start(resuming: true)
+    XCTAssertEqual(harness.captures.microphones.last?.boundInput, original)
+    try await harness.capture()
+    await harness.controller.stop()
+    await harness.waitForMixdown()
+  }
+
   func testSilentRestoreTimesOutAndRetriesWithoutStoppingTheOtherSource() async throws {
     let deadlines = ManualRestoreDeadlines()
     defer { deadlines.releaseAll() }

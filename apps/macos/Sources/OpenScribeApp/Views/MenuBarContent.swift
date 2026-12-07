@@ -181,7 +181,7 @@ struct MenuBarContent: View {
 
   var recordActionEnabled: Bool {
     MainWorkspaceActions.canRecord(
-      liveCanStart: liveRecording.canStart,
+      liveCanStart: liveRecording.canStart && liveRecording.microphoneInputs?.unavailableMessage == nil,
       importIsBusy: importedMediaAuthority.isBusy
     )
   }

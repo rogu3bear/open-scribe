@@ -54,6 +54,18 @@ struct MicrophoneRestoreState {
 }
 
 extension LiveMicrophoneRecordingController {
+  /// Prefer the previously authorized input even when Meet or macOS now uses
+  /// another default. The existing confirmation handles any replacement.
+  private func inputForReconnect(_ approved: MicrophoneDeviceIdentity?) -> MicrophoneDeviceIdentity? {
+    guard let inputs = microphoneInputs else { return environment.microphoneDeviceProbe() }
+    inputs.refresh()
+    if let preferred = inputs.preferred, preferred.uniqueID == approved?.uniqueID,
+      let device = inputs.available.first(where: { $0.uniqueID == preferred.uniqueID }) {
+      return device
+    }
+    return inputs.systemDefault
+  }
+
   var showsUseThisMicrophone: Bool {
     showsReconnect && restore.pendingDifferentDevice != nil
   }
@@ -137,7 +149,7 @@ extension LiveMicrophoneRecordingController {
       if restore.cancelled { cancelOpenMicrophoneRestore() }
       return false
     }
-    let observedDevice = environment.microphoneDeviceProbe()
+    let observedDevice = inputForReconnect(approved)
     guard observedDevice?.uniqueID != approved.uniqueID else { return true }
     cancelOpenMicrophoneRestore()
     // Starting has not confirmed the span, so describe resume. Recording
@@ -226,7 +238,7 @@ extension LiveMicrophoneRecordingController {
       return
     }
     let deadline = ContinuousClock.now.advanced(by: MicrophoneRestoreMonitor.timeout)
-    guard let currentDevice = environment.microphoneDeviceProbe() else {
+    guard let currentDevice = inputForReconnect(approvedDevice) else {
       notice = .microphoneUnavailable(restoreContinuation(continuingRecording))
       return
     }

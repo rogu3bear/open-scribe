@@ -41,6 +41,10 @@ struct ContentView: View {
       liveCanStart: liveRecording.canStart, importIsBusy: importedMediaAuthority.isBusy)
   }
 
+  private var recordingReady: Bool {
+    canRecord && liveRecording.microphoneInputs?.unavailableMessage == nil
+  }
+
   private var actions: ConversationActions {
     ConversationActions(
       store: store, transcripts: transcripts, playback: recoveredSessions,
@@ -170,14 +174,15 @@ struct ContentView: View {
           scheduler: scheduler,
           reference: store.library.references[selectedSession.sessionId],
           audioReviewRequest: navigation.audioReviewRequest,
-          canStartNewRecording: canRecord,
+          canStartNewRecording: recordingReady,
           newRecordingTitle: MenuBarContent.recordTitle(
             lifecycle: .interrupted, summary: liveRecording.sourceSelectionPresentation.summary),
           newRecordingUnavailableReason: importedMediaAuthority.isBusy
             ? "Wait for the current import to finish before starting a new recording."
             : liveRecording.isLaunchRecoveryPending()
               ? liveRecording.readinessText
-              : "Finish the current recording action before starting a new recording.",
+              : liveRecording.microphoneInputs?.unavailableMessage
+                ?? "Finish the current recording action before starting a new recording.",
           onStartNewRecording: startRecording,
           loadRecorderEvents: { (try? liveRecording.detail(sessionId: $0).events) ?? [] },
           suggestions: suggestions,
@@ -188,7 +193,7 @@ struct ContentView: View {
       }
     } else {
       EmptyConversationWorkspace(
-        canRecord: canRecord,
+        canRecord: recordingReady,
         canImport: canImport,
         hasConversations: !store.library.isEmpty,
         sourceSummary: liveRecording.sourceSelectionPresentation.summary,
@@ -239,7 +244,7 @@ struct ContentView: View {
         title: title, identifier: "Toolbar record",
         shortcut: ConversationControlLabels.recordShortcut,
         help: "Record \(liveRecording.captureSelection.recordedAudio)", style: .record,
-        isEnabled: canRecord, action: startRecording)
+        isEnabled: recordingReady, action: startRecording)
         .accessibilityLabel(title)
     }
   }

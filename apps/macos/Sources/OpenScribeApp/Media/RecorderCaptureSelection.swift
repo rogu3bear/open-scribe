@@ -33,16 +33,19 @@ struct RecorderSourceSelectionPresentation: Equatable {
   let systemAudioOptionTitle: String
 
   init(
-    selection: RecorderCaptureSelection, microphoneRetired: Bool,
+    selection: RecorderCaptureSelection, microphoneName: String? = nil, microphoneRetired: Bool,
     selectedAudioRetired: Bool = false
   ) {
     var names: [String] = []
-    if !microphoneRetired { names.append("Microphone") }
+    if !microphoneRetired { names.append(microphoneName ?? "Microphone") }
     if selection.kind != nil, !selectedAudioRetired { names.append(selection.name) }
-    summary =
-      names.isEmpty
-      ? "No available source for resume"
-      : names == ["Microphone"] ? "Microphone only" : names.joined(separator: " + ")
+    if names.isEmpty {
+      summary = "No available source for resume"
+    } else if names.count == 1, !microphoneRetired {
+      summary = "\(names[0]) only"
+    } else {
+      summary = names.joined(separator: " + ")
+    }
 
     var notices: [String] = []
     if microphoneRetired {

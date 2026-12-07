@@ -17,7 +17,9 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   /// What the recorder last told the person recording. Set only by the
   /// recorder and its restore extension.
   @Published var notice: RecorderNotice?
-  var errorMessage: String? { notice?.text }
+  var errorMessage: String? {
+    notice?.text ?? (canStart ? microphoneInputs?.unavailableMessage : nil)
+  }
   private(set) var failure: RecorderFailureCode?
   /// The last failure's log code, for proofs and tests.
   var failureCode: String? { failure?.rawValue }
@@ -31,6 +33,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   @Published private(set) var mixdownStatus: String?
   @Published private(set) var lastSavedSessionId: String?
   let liveCaptions: LiveCaptionModel
+  let microphoneInputs: RecordingMicrophoneInputs?
   /// No recording or import may begin while launch recovery scans the library.
   var isLaunchRecoveryPending: @MainActor () -> Bool
 
@@ -61,8 +64,9 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   /// Shown only while a missing capture permission is about to be requested.
   private var permissionPreflight: String?
 
-  init(environment: CaptureEnvironment) {
+  init(environment: CaptureEnvironment, microphoneInputs: RecordingMicrophoneInputs? = nil) {
     self.environment = environment
+    self.microphoneInputs = microphoneInputs
     requiredSources = environment.requiredSources
     if environment.requiredSources.contains(.systemAudio) {
       captureSelection = .system
@@ -72,6 +76,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     restore = MicrophoneRestoreState(
       monitor: MicrophoneRestoreMonitor(wait: environment.restoreTimeoutWait))
     super.init()
+    microphoneInputs?.didChange = { [weak self] in self?.objectWillChange.send() }
     watchers.observePower(
       sleep: { [weak self] in await self?.systemWillSleep() },
       wake: { [weak self] in self?.systemDidWake() })
@@ -169,6 +174,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     // A new session clears retirement; a resumed span preserves it.
     RecorderSourceSelectionPresentation(
       selection: captureSelection,
+      microphoneName: microphoneInputs.map { inputs in
+        (canStart ? inputs.next ?? inputs.preferred : selectedMicrophoneDevice)?.localizedName
+          ?? "Microphone"
+      },
       microphoneRetired: !canStart && isMicrophoneRetired,
       selectedAudioRetired: !canStart
         && captureSelection.kind.map { failedSources.contains($0) } == true
@@ -195,7 +204,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   }
 
   var readinessText: String {
-    CaptureStatusPresentation.readiness(
+    if !isLaunchRecoveryPending(), let message = microphoneInputs?.unavailableMessage {
+      return message
+    }
+    return CaptureStatusPresentation.readiness(
       recordedAudio: captureSelection.recordedAudio,
       launchRecoveryPending: isLaunchRecoveryPending())
   }
@@ -218,7 +230,9 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       savedNote: mixdownStatus)
   }
 
-  var statusText: String { CaptureStatusPresentation.recorderText(statusFacts) }
+  var statusText: String {
+    phase == .idle ? readinessText : CaptureStatusPresentation.recorderText(statusFacts)
+  }
 
   /// Warning is a notice, not a failure. Capture continues, and the reserve
   /// stop keeps its own message in `errorMessage`.
@@ -233,6 +247,11 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
 
   func start(resuming: Bool = false) async {
     guard resuming ? canResume : canStart else { return }
+    // Resolve a new recording's input at the click. A permission sheet or
+    // another app changing the system default must not retarget this span.
+    microphoneInputs?.refresh()
+    if !resuming, microphoneInputs?.unavailableMessage != nil { return }
+    let newInput = resuming ? nil : microphoneInputs?.next ?? environment.microphoneDeviceProbe()
     let approvedPausedRestore = resuming ? restore.approvedPausedDevice : nil
     restore.approvedPausedDevice = nil
     var restoringMicrophone = approvedPausedRestore != nil
@@ -252,7 +271,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     activeSessionId = nil
     if !resuming {
       diagnosticSessionId = nil
-      selectedMicrophoneDevice = nil
+      selectedMicrophoneDevice = newInput
       restore.pendingDifferentDevice = nil
       restore.sealedWriter = nil
       restore.segmentOpen = false
@@ -270,6 +289,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       if permission.currentState == .notDetermined {
         permissionPreflight = Self.microphonePermissionExplanation
         phase = .requestingPermission
+      } else {
+        phase = .preparing
       }
       let permissionState = await permission.request()
       permissionPreflight = nil
@@ -289,7 +310,6 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
           code: RecorderFailureCode(permission: permissionState))
         return
       }
-      selectedMicrophoneDevice = environment.microphoneDeviceProbe()
     }
 
     phase = .preparing
