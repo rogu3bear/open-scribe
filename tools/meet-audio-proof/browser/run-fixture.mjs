@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
+import { runSpokenExchange } from './spoken-driver.mjs';
 
 const folder = dirname(fileURLToPath(import.meta.url));
 const meet = 'https://meet.google.com/abc-defg-hij';
@@ -15,7 +16,9 @@ const { values: options } = parseArgs({ options: {
   extension: { type: 'string' },
   'native-host': { type: 'string' },
   'native-host-name': { type: 'string' },
-  headed: { type: 'boolean' }
+  headed: { type: 'boolean' },
+  'spoken-dir': { type: 'string' },
+  hosted: { type: 'boolean' },
 } });
 assert(options.chrome, 'Pass the full Chrome for Testing executable path with --chrome.');
 assert(!options.extension || options['native-host'] && options['native-host-name'],
@@ -23,6 +26,9 @@ assert(!options.extension || options['native-host'] && options['native-host-name
 
 const runFolder = await mkdtemp(join(tmpdir(), 'openscribe-meet-proof-'));
 const profile = join(runFolder, 'profile');
+const spoken = options['spoken-dir'] && await realpath(options['spoken-dir']);
+assert(!options.hosted || spoken && options.extension, 'Hosted speech needs a fixture directory and extension');
+assert(!spoken || options.extension && !options.headed, 'Spoken proof requires a silent disposable browser');
 await mkdir(profile);
 const extensionSource = options.extension ? await realpath(options.extension) : undefined;
 const extension = extensionSource ? join(runFolder, 'extension-input') : undefined;
@@ -56,11 +62,12 @@ const args = [
   '--proxy-server=http://127.0.0.1:9',
 ];
 if (!options.headed) args.push('--headless=new', '--mute-audio');
+if (spoken) args.push('--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream');
 if (extension) args.push('--enable-unsafe-extension-debugging');
 args.push('about:blank');
 const child = spawn(options.chrome, args, {
   stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
-  env: { ...process.env, OPEN_SCRIBE_MEET_PROBE_DIR: runFolder },
+  env: { ...process.env, OPEN_SCRIBE_MEET_PROBE_DIR: runFolder, OPEN_SCRIBE_MEET_BRIDGE_DIR: spoken || '' },
 });
 
 let stderr = '';
@@ -183,17 +190,22 @@ try {
   if (extension) {
     await call('Extensions.triggerAction', {id: extensionId, targetId: await actionTarget(otherUrl)});
     await sleep(600);
-    assert(!(await readFile(join(runFolder, 'extension-start.json')).catch(() => undefined)),
+    const wrongTabStart = options.hosted ? join(spoken, 'chrome-connection') : join(runFolder, 'extension-start.json');
+    assert(!(await readFile(wrongTabStart).catch(() => undefined)),
       'Wrong tab opened a native recording');
     events.push('toolbar command on unrelated tab did not open native recorder');
   }
   const main = await page();
-  const fixture = await readFile(join(folder, 'fixture.html'));
+  let fixture = await readFile(join(folder, 'fixture.html'), 'utf8');
+  if (spoken) {
+    const script = await readFile(join(folder, 'spoken-page.js'), 'utf8');
+    fixture = fixture.replace('<script>', () => '<script>' + script + '</script><script>');
+  }
   listeners.set(`${main.sessionId}:Fetch.requestPaused`, async ({requestId, request}) => {
     assert.equal(request.url, meet, 'Unexpected network request in call fixture');
     await call('Fetch.fulfillRequest', {
       requestId, responseCode: 200, responseHeaders: [{name: 'Content-Type', value: 'text/html; charset=utf-8'}],
-      body: fixture.toString('base64'),
+      body: Buffer.from(fixture).toString('base64'),
     }, main.sessionId);
     events.push('synthetic Meet-shaped document fulfilled before network');
   });
@@ -203,29 +215,47 @@ try {
   if (extension) {
     const targetId = await actionTarget(meet);
     await call('Extensions.triggerAction', {id: extensionId, targetId});
-    await eventually('first native PCM', async () => !!(await readFile(join(runFolder, 'extension.s16le')).catch(() => undefined))?.length);
+    const startedFile = options.hosted ? join(spoken, 'recording.json') : join(runFolder, 'extension.s16le');
+    await eventually('first native PCM and recorder readiness',
+      async () => !!(await readFile(startedFile).catch(() => undefined))?.length, 30000);
     receipt.checkpoints.push(await measure(main, other, 'during-capture'));
-    const bytesBeforeDeviceChange = (await readFile(join(runFolder, 'extension.s16le'))).length;
-    await evaluate(main, "navigator.mediaDevices.dispatchEvent(new Event('devicechange'))");
-    receipt.checkpoints.push(await measure(main, other, 'after-simulated-device-notification'));
-    assert((await readFile(join(runFolder, 'extension.s16le'))).length > bytesBeforeDeviceChange,
-      'A device inventory notification stopped capture of a live Meet stream');
-    await call('Target.activateTarget', {targetId: other.targetId});
-    const previousBytes = (await readFile(join(runFolder, 'extension.s16le'))).length;
-    receipt.checkpoints.push(await measure(main, other, 'during-other-tab'));
-    assert((await readFile(join(runFolder, 'extension.s16le'))).length > previousBytes,
-      'PCM stopped when switching to the unrelated tab');
-    await call('Target.activateTarget', {targetId: main.targetId});
-    await call('Extensions.triggerAction', {id: extensionId, targetId});
-    await eventually('native stop receipt', async () => !!(await readFile(join(runFolder, 'extension-stop.json')).catch(() => undefined))?.length);
-    const pcm = await readFile(join(runFolder, 'extension.s16le'));
-    receipt.nativeStop = JSON.parse(await readFile(join(runFolder, 'extension-stop.json'), 'utf8'));
-    assert.equal(receipt.nativeStop.frames, pcm.length / 2);
-    receipt.pcmSHA256 = createHash('sha256').update(pcm).digest('hex');
-    const toneCheck = spawnSync(process.execPath, [join(folder, '../audio/check-tones.mjs'),
-      '--format', 's16le', join(runFolder, 'extension.s16le')], {encoding: 'utf8'});
-    if (toneCheck.stdout) await writeFile(join(runFolder, 'tones.json'), toneCheck.stdout);
-    assert.equal(toneCheck.status, 0, toneCheck.stderr || toneCheck.error?.message);
+    if (spoken) {
+      await runSpokenExchange({
+        root: spoken, receipt, callPage: expression => evaluate(main, expression),
+        switchTab: which => call('Target.activateTarget', {targetId: (which === 'meet' ? main : other).targetId}),
+        measure: name => measure(main, other, name),
+        awaitLive: async phase => {
+          if (options.hosted) await eventually('live words for ' + phase,
+            async () => !!(await readFile(join(spoken, phase + '.json')).catch(() => undefined))?.length, 18000);
+        },
+      });
+      await call('Extensions.triggerAction', {id: extensionId, targetId});
+      const savedFile = options.hosted ? join(spoken, 'saved.json') : join(runFolder, 'extension-stop.json');
+      await eventually('saved speech recording', async () => !!(await readFile(savedFile).catch(() => undefined))?.length, 45000);
+      receipt.nativeStop = JSON.parse(await readFile(savedFile, 'utf8'));
+    } else {
+      const bytesBeforeDeviceChange = (await readFile(join(runFolder, 'extension.s16le'))).length;
+      await evaluate(main, "navigator.mediaDevices.dispatchEvent(new Event('devicechange'))");
+      receipt.checkpoints.push(await measure(main, other, 'after-simulated-device-notification'));
+      assert((await readFile(join(runFolder, 'extension.s16le'))).length > bytesBeforeDeviceChange,
+        'A device inventory notification stopped capture of a live Meet stream');
+      await call('Target.activateTarget', {targetId: other.targetId});
+      const previousBytes = (await readFile(join(runFolder, 'extension.s16le'))).length;
+      receipt.checkpoints.push(await measure(main, other, 'during-other-tab'));
+      assert((await readFile(join(runFolder, 'extension.s16le'))).length > previousBytes,
+        'PCM stopped when switching to the unrelated tab');
+      await call('Target.activateTarget', {targetId: main.targetId});
+      await call('Extensions.triggerAction', {id: extensionId, targetId});
+      await eventually('native stop receipt', async () => !!(await readFile(join(runFolder, 'extension-stop.json')).catch(() => undefined))?.length);
+      const pcm = await readFile(join(runFolder, 'extension.s16le'));
+      receipt.nativeStop = JSON.parse(await readFile(join(runFolder, 'extension-stop.json'), 'utf8'));
+      assert.equal(receipt.nativeStop.frames, pcm.length / 2);
+      receipt.pcmSHA256 = createHash('sha256').update(pcm).digest('hex');
+      const toneCheck = spawnSync(process.execPath, [join(folder, '../audio/check-tones.mjs'),
+        '--format', 's16le', join(runFolder, 'extension.s16le')], {encoding: 'utf8'});
+      if (toneCheck.stdout) await writeFile(join(runFolder, 'tones.json'), toneCheck.stdout);
+      assert.equal(toneCheck.status, 0, toneCheck.stderr || toneCheck.error?.message);
+    }
   } else {
     receipt.checkpoints.push(await measure(main, other, 'control-no-capture'));
   }
@@ -238,12 +268,13 @@ try {
     assert(Math.abs(current.local.downlink - previous.local.downlink) < 4, 'Downlink level changed');
     assert(Math.abs(current.remote.uplink - previous.remote.uplink) < 4, 'Uplink level changed');
   }
-  if (extension) {
+  if (extension && !spoken) {
     const sealed = await readFile(join(runFolder, 'extension.s16le'));
     assert.equal(createHash('sha256').update(sealed).digest('hex'), receipt.pcmSHA256,
       'Captured PCM changed after Stop');
   }
-  receipt.result = extension ? 'extension, browser and PCM checks passed' : 'browser fixture control passed';
+  receipt.result = spoken ? 'two-way speech captured across browser playback switch' :
+    extension ? 'extension, browser and PCM checks passed' : 'browser fixture control passed';
 } catch (error) {
   receipt.error = String(error.stack ?? error);
   process.exitCode = 1;

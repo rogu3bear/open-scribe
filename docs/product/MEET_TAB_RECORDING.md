@@ -10,9 +10,17 @@ Open Scribe for Meet is a local development extension for desktop Google Chrome 
 
 The extension can copy audio that Meet plays through accessible media elements in the main document. If Meet exposes no such stream, the action reports that. Chrome’s own microphone mute controls delivery to the other participants. Open Scribe’s chosen physical microphone is a separate input and can still record while Meet is muted. Headphones keep audio playing elsewhere from reaching that physical microphone.
 
-## Repeat the checks
-
 To remove the pairing, stop recording, quit the paired app, and run `ruby script/setup_meet_extension.rb --remove "/absolute/path/OpenScribeApp.app"`. Remove **Open Scribe for Meet** in Chrome’s Extensions page. The helper checks its registration and app identity before removal. Saved recordings stay in the Open Scribe library.
+
+## Unattended sound check
+
+Run `bash script/check_meet_sound.sh` on an Apple silicon Mac with Xcode, FFmpeg, Node, Chrome for Testing and the installed English Apple speech asset. The script finds Chrome for Testing in Applications or the Playwright cache. An executable path can also be passed as its sole argument. It builds the local Rust library on the first run. To reuse an existing matching build, set `OPEN_SCRIBE_MEET_CHECK_RUST_LIBRARY` to its static library.
+
+The check starts two local WebRTC peers, a competing audio tab and a separate Open Scribe test library. Both peers send known sentences. The test switches the browser’s playback device and keeps the competing tab in front for 42 seconds before both speakers talk again. It checks received speech in each direction, signal continuity across the switch and both live speaker labels. After reopening the recording, it independently transcribes each saved audio track and measures the competing tone in each one. The script prints the private directory containing `sound-check.json` and the generated audio.
+
+The test uses a disposable Chrome profile, simulated audio outputs, a generated microphone and a local test bridge. Google’s hosted Meet service, physical Bluetooth playback and phone-network audibility require separate evidence.
+
+## Component checks
 
 Run `node --test extension/meet/meet.test.cjs`, `bash script/check_meet_relay.sh`, and the hosted `MeetTabRecordingTests` suite. For the browser audio check, run the following from the checkout with the path to the Chrome for Testing executable.
 

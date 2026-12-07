@@ -57,6 +57,8 @@
 		A02710000000000000000003 /* RecorderMicrophoneRestoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02710000000000000000013 /* RecorderMicrophoneRestoreTests.swift */; };
 		A6000FFF0000000000000050 /* MeetTabRecordingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF0000000000000060 /* MeetTabRecordingTests.swift */; };
 		A6000FFF0000000000000070 /* MeetSpokenDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF0000000000000080 /* MeetSpokenDraftTests.swift */; };
+		A6000FFF0000000000000090 /* MeetBrowserSoundTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF00000000000000A0 /* MeetBrowserSoundTests.swift */; };
+		A6000FFF00000000000000B0 /* MeetBrowserTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF00000000000000C0 /* MeetBrowserTestSupport.swift */; };
 		CA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift */; };
 		AB61A3F920D148E6A9BCE304 /* TimelineWorkflowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC61A3F920D148E6A9BCE304 /* TimelineWorkflowTests.swift */; };
 		E29A4285E85FCA0A16EDD2F9 /* TranscriptLibraryModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46189D5DFA1610F1DBACD437 /* TranscriptLibraryModelTests.swift */; };
@@ -209,6 +211,8 @@
 		A02710000000000000000013 /* RecorderMicrophoneRestoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderMicrophoneRestoreTests.swift; sourceTree = "<group>"; };
 		A6000FFF0000000000000060 /* MeetTabRecordingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetTabRecordingTests.swift; sourceTree = "<group>"; };
 		A6000FFF0000000000000080 /* MeetSpokenDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetSpokenDraftTests.swift; sourceTree = "<group>"; };
+		A6000FFF00000000000000A0 /* MeetBrowserSoundTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetBrowserSoundTests.swift; sourceTree = "<group>"; };
+		A6000FFF00000000000000C0 /* MeetBrowserTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetBrowserTestSupport.swift; sourceTree = "<group>"; };
 		DA63A3F920D148E6A9BCE201 /* SystemAudioCaptureAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemAudioCaptureAdapterTests.swift; sourceTree = "<group>"; };
 		AC61A3F920D148E6A9BCE304 /* TimelineWorkflowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimelineWorkflowTests.swift; sourceTree = "<group>"; };
 		46189D5DFA1610F1DBACD437 /* TranscriptLibraryModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscriptLibraryModelTests.swift; sourceTree = "<group>"; };
@@ -465,6 +469,8 @@
 				A02710000000000000000013 /* RecorderMicrophoneRestoreTests.swift */,
 				A6000FFF0000000000000060 /* MeetTabRecordingTests.swift */,
 				A6000FFF0000000000000080 /* MeetSpokenDraftTests.swift */,
+				A6000FFF00000000000000A0 /* MeetBrowserSoundTests.swift */,
+				A6000FFF00000000000000C0 /* MeetBrowserTestSupport.swift */,
 				A22A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift */,
 				F5696F23409FC2574DF65AD5 /* FixtureSessionTests.swift */,
 				B0198AA144C943FF87190102 /* ConversationSidebarRowTests.swift */,
@@ -666,6 +672,8 @@
 				A02710000000000000000003 /* RecorderMicrophoneRestoreTests.swift in Sources */,
 				A6000FFF0000000000000050 /* MeetTabRecordingTests.swift in Sources */,
 				A6000FFF0000000000000070 /* MeetSpokenDraftTests.swift in Sources */,
+				A6000FFF0000000000000090 /* MeetBrowserSoundTests.swift in Sources */,
+				A6000FFF00000000000000B0 /* MeetBrowserTestSupport.swift in Sources */,
 				A21A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift in Sources */,
 				1F1D1AD4B3B9F501CC0AB5DF /* FixtureSessionTests.swift in Sources */,
 				B0198AA144C943FF87190101 /* ConversationSidebarRowTests.swift in Sources */,

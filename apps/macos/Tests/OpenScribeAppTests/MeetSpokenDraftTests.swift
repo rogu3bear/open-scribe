@@ -109,7 +109,7 @@ extension MeetTabRecordingTests {
       Set([local.trackId, remote.trackId]))
   }
 
-  private func spokenFixturePacket(_ pcm: Data, _ sequence: Int, _ blockSize: Int) -> Data {
+  func spokenFixturePacket(_ pcm: Data, _ sequence: Int, _ blockSize: Int) -> Data {
     let start = min(sequence * blockSize, pcm.count)
     var block = Data(pcm[start..<min(pcm.count, start + blockSize)])
     block.append(Data(repeating: 0, count: blockSize - block.count))
@@ -162,14 +162,14 @@ extension MeetTabRecordingTests {
     try wire.write(contentsOf: frame)
   }
 
-  private func waitForSpokenFixture(_ label: String, _ predicate: () -> Bool) async throws {
+  @nonobjc func waitForSpokenFixture(_ label: String, _ predicate: @escaping () -> Bool) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(10))
     while !predicate(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
     XCTAssertTrue(predicate(), label)
   }
 }
 
-private final class SpokenMicrophoneFactory: @unchecked Sendable {
+final class SpokenMicrophoneFactory: @unchecked Sendable {
   private(set) var source: SpokenMicrophone?
   func make(_ writer: ManagedSegmentWriting) -> SpokenMicrophone {
     let next = SpokenMicrophone(writer: writer)
@@ -178,7 +178,7 @@ private final class SpokenMicrophoneFactory: @unchecked Sendable {
   }
 }
 
-private final class SpokenMicrophone: MicrophoneCapturing, @unchecked Sendable {
+final class SpokenMicrophone: MicrophoneCapturing, @unchecked Sendable {
   private let core: CaptureSourceCore
   private let format: AVAudioFormat
   private var firstSample: MicrophoneFirstSampleHandler?

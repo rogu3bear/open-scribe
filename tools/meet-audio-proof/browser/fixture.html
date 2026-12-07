@@ -91,6 +91,9 @@ async function startCall(context) {
   const remoteMeter = analyzer(context, uplink);
   playback.srcObject = downlink;
   await playback.play();
+  if (typeof prepareSpokenEndpoints === 'function') {
+    window.spokenEndpoints = await prepareSpokenEndpoints(context, localTone, remoteTone, downlink, uplink, playback);
+  }
   fixture.measure = async () => ({
     local: readings(context, localMeter), remote: readings(context, remoteMeter),
     localPackets: await packetCount(local), remotePackets: await packetCount(remote),
