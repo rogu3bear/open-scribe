@@ -78,6 +78,9 @@ struct MenuBarContent: View {
       ) {
         Task {
           await liveRecording.start()
+          if liveRecording.canStop, let sessionId = liveRecording.activeSessionId {
+            navigation.followRecording(sessionId, visibleSessionId: store.library.now?.sessionId)
+          }
           store.refresh()
         }
       }
@@ -145,6 +148,13 @@ struct MenuBarContent: View {
       CaptureIssueLabel(message: recoveryError, isFailure: true)
     }
     Divider()
+    if liveRecording.canStop, let sessionId = liveRecording.activeSessionId {
+      Button("Show Live Transcript") {
+        navigation.followRecording(sessionId, visibleSessionId: store.library.now?.sessionId)
+        store.refresh()
+        openPrimaryWindow()
+      }
+    }
     Button("Open Open Scribe") {
       openPrimaryWindow()
     }

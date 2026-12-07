@@ -444,6 +444,31 @@ final class FixtureSessionTests: XCTestCase {
     )
   }
 
+  func testWorkspaceFollowsTheRecordingAfterItsSnapshotArrives() {
+    let navigation = MainWorkspaceNavigation()
+    navigation.select("saved")
+    navigation.followRecording("new", visibleSessionId: "previous")
+    navigation.synchronize(
+      currentSessionId: "previous", savedSessionIds: ["saved"], preferCurrentSession: false)
+    XCTAssertEqual(navigation.selectedSessionId, "saved")
+    navigation.synchronize(
+      currentSessionId: "new", savedSessionIds: ["saved"], preferCurrentSession: false)
+    XCTAssertEqual(navigation.selectedSessionId, "new")
+  }
+
+  func testWorkspaceRespectsAnExplicitSelectionWhileWaitingForTheRecording() {
+    let navigation = MainWorkspaceNavigation()
+    navigation.select("saved")
+    navigation.followRecording("new", visibleSessionId: nil)
+    navigation.select("saved")
+    navigation.synchronize(
+      currentSessionId: "new", savedSessionIds: ["saved"], preferCurrentSession: false)
+    XCTAssertEqual(navigation.selectedSessionId, "saved")
+
+    navigation.followRecording("new", visibleSessionId: "new")
+    XCTAssertEqual(navigation.selectedSessionId, "new")
+  }
+
   func testMainWorkspaceOpensTheExactConversationCreatedByImport() {
     XCTAssertEqual(
       MainWorkspaceSelection.reconcileImportedConversation(

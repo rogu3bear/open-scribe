@@ -11,8 +11,14 @@ final class MainWorkspaceNavigation: ObservableObject {
   @Published private(set) var selectedSessionId: String?
   @Published private(set) var audioReviewRequest: AudioReviewRequest?
   private(set) var pendingImportedSessionId: String?
+  private var pendingRecordingSessionId: String?
 
   func select(_ sessionId: String?) {
+    pendingRecordingSessionId = nil
+    updateSelection(sessionId)
+  }
+
+  private func updateSelection(_ sessionId: String?) {
     guard selectedSessionId != sessionId else { return }
     selectedSessionId = sessionId
     audioReviewRequest = nil
@@ -28,14 +34,30 @@ final class MainWorkspaceNavigation: ObservableObject {
     savedSessionIds: [String],
     preferCurrentSession: Bool
   ) {
+    if let recording = pendingRecordingSessionId,
+      recording == currentSessionId || savedSessionIds.contains(recording)
+    {
+      select(recording)
+      return
+    }
     let resolved = MainWorkspaceSelection.resolve(
       selectedSessionId: selectedSessionId,
       currentSessionId: currentSessionId,
       savedSessionIds: savedSessionIds,
       preferCurrentSession: preferCurrentSession
     )
-    select(resolved)
+    updateSelection(resolved)
     reconcileImportedConversation(savedSessionIds: savedSessionIds)
+  }
+
+  /// A successful start can precede the library snapshot. Follow that
+  /// recording when its row arrives, unless someone chooses another row.
+  func followRecording(_ sessionId: String, visibleSessionId: String?) {
+    if sessionId == visibleSessionId {
+      select(sessionId)
+    } else {
+      pendingRecordingSessionId = sessionId
+    }
   }
 
   func acceptImportedConversation(_ sessionId: String?, savedSessionIds: [String]) {
@@ -49,7 +71,7 @@ final class MainWorkspaceNavigation: ObservableObject {
       selectedSessionId: selectedSessionId,
       savedSessionIds: savedSessionIds
     )
-    select(resolution.selectedSessionId)
+    updateSelection(resolution.selectedSessionId)
     pendingImportedSessionId = resolution.pendingImportedSessionId
   }
 }

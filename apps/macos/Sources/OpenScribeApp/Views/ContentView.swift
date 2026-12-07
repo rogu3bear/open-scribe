@@ -32,6 +32,10 @@ struct ContentView: View {
     store.library.session(selectedSessionId)
   }
 
+  private var selectableCurrentSessionId: String? {
+    store.currentSession.flatMap { $0.didNotRecord ? nil : $0.sessionId }
+  }
+
   private var canRecord: Bool {
     MainWorkspaceActions.canRecord(
       liveCanStart: liveRecording.canStart, importIsBusy: importedMediaAuthority.isBusy)
@@ -107,7 +111,7 @@ struct ContentView: View {
         synchronizeSelection(preferCurrentSession: navigation.selectedSessionId == nil)
       }
     }
-    .onChange(of: store.currentSession?.sessionId) { _ in
+    .onChange(of: selectableCurrentSessionId) { _ in
       synchronizeSelection(preferCurrentSession: false)
     }
     .onChange(of: store.savedSessions.map(\.sessionId)) { _ in
@@ -337,8 +341,10 @@ struct ContentView: View {
   private func startRecording() {
     Task {
       await liveRecording.start()
+      if liveRecording.canStop, let sessionId = liveRecording.activeSessionId {
+        navigation.followRecording(sessionId, visibleSessionId: selectableCurrentSessionId)
+      }
       store.refresh()
-      synchronizeSelection(preferCurrentSession: true)
     }
   }
 
@@ -356,7 +362,7 @@ struct ContentView: View {
   /// window's problem banner instead.
   private func synchronizeSelection(preferCurrentSession: Bool) {
     navigation.synchronize(
-      currentSessionId: store.currentSession.flatMap { $0.didNotRecord ? nil : $0.sessionId },
+      currentSessionId: selectableCurrentSessionId,
       savedSessionIds: store.savedSessions.filter { !$0.didNotRecord }.map(\.sessionId),
       preferCurrentSession: preferCurrentSession
     )

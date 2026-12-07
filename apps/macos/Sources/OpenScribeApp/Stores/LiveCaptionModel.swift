@@ -107,7 +107,7 @@ final class LiveCaptionModel: ObservableObject {
     guard let locale = installedLocale else {
       release(tracks, span: span)
       status = .unavailable(
-        "Live transcript needs Apple's speech model for your language. Download it in Settings.")
+        "Apple’s speech model for your language is unavailable. You can transcribe the saved audio after recording.")
       return
     }
     let identity = LiveCaptionEngineIdentity(
