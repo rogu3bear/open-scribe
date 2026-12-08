@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// progress as a live transcript, or a saved conversation as an interview.
 struct ContentView: View {
   @Environment(\.isSceneVerification) private var isSceneVerification
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @ObservedObject var store: RuntimeLibraryStore
   @ObservedObject var importedMediaAuthority: ImportedMediaAuthorityAdapter
   @ObservedObject var liveRecording: LiveMicrophoneRecordingController
@@ -23,6 +24,15 @@ struct ContentView: View {
   /// default; a hosted proof can supply a file URL and still press Export.
   var exportTranscriptDestination: @MainActor (String) -> URL? = ConversationExportPanel.choose
   @StateObject private var librarySearch = LibrarySearchState()
+  @State private var showsSources = false
+
+  private var canChooseSources: Bool { liveRecording.canStart || liveRecording.canResume }
+
+  private func setSourcesVisible(_ visible: Bool) {
+    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+      showsSources = visible
+    }
+  }
 
   private var selectedSessionId: String? {
     navigation.selectedSessionId
@@ -61,6 +71,16 @@ struct ContentView: View {
       )
     } detail: {
       detail
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .topTrailing) {
+          if showsSources {
+            RecorderSourcesControl(
+              recorder: liveRecording, store: store,
+              presentation: .panel(onClose: { setSourcesVisible(false) }))
+              .transition(reduceMotion ? .identity : .move(edge: .trailing))
+          }
+        }
+        .clipped()
     }
     .navigationSplitViewStyle(.balanced)
   }
@@ -98,10 +118,20 @@ struct ContentView: View {
       ToolbarItemGroup(placement: .primaryAction) {
         RecorderControls(recorder: liveRecording, store: store)
       }
-      ToolbarItem(placement: .primaryAction) {
-        RecorderSourcesControl(recorder: liveRecording, store: store)
-      }
       ToolbarItemGroup(placement: .primaryAction) { importButton }
+      ToolbarItem(placement: .primaryAction) {
+        Button { setSourcesVisible(!showsSources) } label: {
+          Label("Sources", systemImage: "line.3.horizontal")
+            .labelStyle(.iconOnly)
+            .frame(width: 24, height: 24)
+        }
+        .disabled(!canChooseSources)
+        .accessibilityValue(showsSources ? "Expanded" : "Collapsed")
+        .help(showsSources ? "Hide recording sources" : "Show recording sources")
+      }
+    }
+    .onChange(of: canChooseSources) { enabled in
+      if !enabled { setSourcesVisible(false) }
     }
     .onAppear {
       store.refresh()
