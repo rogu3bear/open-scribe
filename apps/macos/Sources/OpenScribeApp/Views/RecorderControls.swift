@@ -67,29 +67,38 @@ struct RecorderControls: View {
 /// Which sources the next recording captures. It is its own control, apart
 /// from Record, in the toolbar and in the menu bar.
 struct RecorderSourcesControl: View {
-  /// A `.menu`-style `MenuBarExtra` never shows a `.popover`, so the menu bar
-  /// presents Sources as a native submenu instead. The main window keeps the
-  /// popover.
-  enum Presentation { case popover, menu }
+  enum Presentation { case panel(onClose: () -> Void), menu }
 
   @ObservedObject var recorder: LiveMicrophoneRecordingController
   @ObservedObject var store: RuntimeLibraryStore
-  var presentation: Presentation = .popover
+  let presentation: Presentation
   @StateObject private var picker = RecorderApplicationPicker()
-  @State private var showsSources = false
 
   var body: some View {
     let sourcesEnabled = recorder.canStart || recorder.canResume
     switch presentation {
-    case .popover:
-      Button("Sources", systemImage: "slider.horizontal.3") { showsSources = true }
-        .disabled(!sourcesEnabled)
-        .help(recorder.sourceSelectionPresentation.help)
-        .popover(isPresented: $showsSources) {
+    case .panel(let close):
+      VStack(spacing: 0) {
+        HStack(alignment: .center) {
+          Text("Recording sources").scribeSectionHeading()
+          Spacer()
+          Button(action: close) {
+            Image(systemName: "xmark").frame(width: 24, height: 24)
+          }
+          .buttonStyle(.borderless)
+          .keyboardShortcut(.cancelAction)
+          .accessibilityLabel("Close recording sources")
+        }
+        .padding(.horizontal, ScribeSpacing.standard)
+        .padding(.vertical, ScribeSpacing.compact)
+        Divider()
+        ScrollView {
           VStack(alignment: .leading, spacing: ScribeSpacing.compact) {
-            Text("Recording sources").scribeSectionHeading()
             sourceSelectionSummary
+            Divider()
             sourceButtons
+              .pickerStyle(.radioGroup)
+              .disabled(!sourcesEnabled)
             if let error = picker.errorMessage {
               CaptureIssueLabel(message: error, isFailure: true)
             }
@@ -97,8 +106,16 @@ struct RecorderSourcesControl: View {
               "Source changes take effect when you record or resume."
             )
             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-          }.padding(ScribeSpacing.standard).frame(width: 340)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(ScribeSpacing.standard)
         }
+      }
+      .frame(width: 320)
+      .frame(maxHeight: .infinity, alignment: .top)
+      .background(.regularMaterial)
+      .overlay(alignment: .leading) { Divider() }
+      .accessibilityElement(children: .contain)
     case .menu:
       Menu("Sources", systemImage: "slider.horizontal.3") {
         sourceSelectionSummary
@@ -166,7 +183,7 @@ struct RecorderSourcesControl: View {
   private func select(_ selection: RecorderCaptureSelection) {
     recorder.selectCaptureSource(selection)
     store.refresh()
-    showsSources = false
+    if case .panel(let close) = presentation { close() }
   }
 }
 
