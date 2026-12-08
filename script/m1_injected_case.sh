@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 
 run_case() {
-	local scenario="$1" proof_root="$2" media_root="$2/media" app_pid='' mounted=0 pressure_filled=0
+	local scenario="$1" media_root="$2/media"
 	local app_binary="$3" script_dir phase session journal status
+	# Each case runs in its own subshell. Stock macOS Bash unwinds function
+	# locals before its EXIT trap, so keep cleanup state in that subshell.
+	proof_root="$2"
+	app_pid=''
+	mounted=0
+	pressure_filled=0
 	script_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 	release_pressure() {
 		[[ "$pressure_filled" == 1 ]] || return 0

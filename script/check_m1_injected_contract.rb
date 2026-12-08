@@ -108,7 +108,51 @@ Dir.mktmpdir('open-scribe-m1-verifier.') do |root|
   demand(status.exitstatus == 1 && error.include?('M1_INJECTED_RED:') &&
          File.file?(observed) && File.read(observed).strip == 'owned-media-root-at-launch',
          "proof launch root setup failed: #{error}")
-  puts "M1_HARNESS_CONTRACT_GREEN cases=#{cases.length + 4}"
-  puts 'proof=verifier_control_and_rejection_fixtures,owned_launch_media_root,host_volume_refused_before_write'
+  # Exercise the real EXIT trap and pressure-file removal after a failure.
+  # The app and mount commands below have no host effects.
+  cleanup_probe = <<~'BASH'
+    set -euo pipefail
+    source "$1/m1_injected_case.sh"
+    probe_root="$2"
+    candidate_assert() { :; }
+    fixture_app() { :; }
+    hdiutil() {
+      case "$1" in
+        create|attach) return 0 ;;
+        detach)
+          [[ "$2" == "$probe_root/volume" && ! -e "$2/owned-pressure-fill" ]] || return 1
+          echo detached >>"$probe_root/cleanup.log" ;;
+        *) return 1 ;;
+      esac
+    }
+    ruby() {
+      [[ "$1" == */m1_fill_volume.rb && "$2" == "$probe_root/volume" && "$3" == "$probe_root" ]] || return 1
+      mkdir "$2/owned-pressure-fill"
+      : >"$2/owned-pressure-fill/reserve"
+      : >"$2/owned-pressure-fill/tail"
+    }
+    touch() {
+      [[ "$1" == "$probe_root/injection-go" ]] || return 1
+      echo "$app_pid" >"$probe_root/expected-pid"
+      return 37
+    }
+    kill() {
+      [[ "$2" == "$(cat "$probe_root/expected-pid")" ]] || return 1
+      if [[ "$1" == -KILL ]]; then echo stopped >>"$probe_root/cleanup.log"; fi
+    }
+    wait() { [[ "$1" == "$(cat "$probe_root/expected-pid")" ]]; }
+    (run_case storage-exhaustion "$probe_root" fixture_app) 2>&1 | cat
+  BASH
+  ['/bin/bash', 'bash'].each_with_index do |bash, index|
+    probe_root = File.join(root, "pressure-cleanup-#{index}")
+    Dir.mkdir(probe_root)
+    File.write(File.join(probe_root, 'injection-ready.json'), '{}')
+    output, error, status = Open3.capture3(bash, '-c', cleanup_probe, 'pressure-cleanup', __dir__, probe_root)
+    log = File.join(probe_root, 'cleanup.log')
+    demand(status.exitstatus == 37 && File.file?(log) && File.readlines(log, chomp: true) == %w[stopped detached],
+           "#{bash} lost the failure status or skipped pressure cleanup: #{output}#{error}")
+  end
+  puts "M1_HARNESS_CONTRACT_GREEN cases=#{cases.length + 5}"
+  puts 'proof=verifier_control_and_rejection_fixtures,owned_launch_media_root,host_volume_refused_before_write,failed_pressure_case_cleanup'
   puts 'excludes=app_build,app_runtime,injected_failure_acceptance,m1_completion'
 end
