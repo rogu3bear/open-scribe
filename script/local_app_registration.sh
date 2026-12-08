@@ -3,6 +3,24 @@
 bundle_id="app.open-scribe.dev"
 lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
+quit_registered_copies() {
+	# NSRunningApplication requests an ordinary AppKit quit. The recorder can
+	# finish asynchronously or decline it. Target only this bundle identity.
+	/usr/bin/osascript -l JavaScript - "$bundle_id" <<'JXA'
+ObjC.import('AppKit');
+function run(args) {
+  const running = () => $.NSRunningApplication.runningApplicationsWithBundleIdentifier(args[0]);
+  const apps = running();
+  for (let i = 0; i < apps.count; i++) {
+    if (!apps.objectAtIndex(i).terminate) throw Error('Open Scribe declined Quit');
+  }
+  const deadline = Date.now() + 30000;
+  while (running().count > 0 && Date.now() < deadline) $.NSThread.sleepForTimeInterval(0.25);
+  if (running().count > 0) throw Error('Open Scribe is still open. Finish saving before retrying.');
+}
+JXA
+}
+
 registered_copies() {
 	"$lsregister" -dump | awk -v bundle_id="$bundle_id" '
 		/^---/ { path = "" }

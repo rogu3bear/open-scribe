@@ -16,18 +16,7 @@ destination="/Applications/Open Scribe.app"
 	exit 64
 }
 
-if pgrep -x OpenScribeApp >/dev/null; then
-	osascript -e "tell application id \"$bundle_id\" to quit" >/dev/null 2>&1 || true
-	attempt=0
-	while pgrep -x OpenScribeApp >/dev/null && [[ "$attempt" -lt 10 ]]; do
-		sleep 0.3
-		attempt=$((attempt + 1))
-	done
-	if pgrep -x OpenScribeApp >/dev/null; then
-		pkill -x OpenScribeApp || true
-		sleep 0.4
-	fi
-fi
+quit_registered_copies
 
 tccutil reset All "$bundle_id"
 printf 'PRIVACY_RESET service=All bundle=%s\n' "$bundle_id"

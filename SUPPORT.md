@@ -95,7 +95,9 @@ local Developer ID, and verifies that Launch Services lists it as the only
 copy with bundle ID `app.open-scribe.dev`. Build outputs and backups are
 preserved. The microphone grant survives the next build with the same signing
 identity. Screen Recording can still ask again after the executable changes.
-`uninstall_app.sh` still clears both grants. An unsigned
+Both scripts request a normal Quit and wait for the recorder to finish saving.
+If the app stays open, the script stops before replacing it or resetting permissions.
+`uninstall_app.sh` clears both grants. An unsigned
 Xcode product named `OpenScribeApp.app` is a different privacy client. Neither
 tool is a routine source check; invoke one only when intending that effect.
 Uninstall preserves the ordinary library; Trash, backups, exports and original

@@ -30,25 +30,7 @@ source_app="${1:-$default_source}"
 	exit 64
 }
 
-quit_app() {
-	if ! pgrep -x OpenScribeApp >/dev/null; then
-		return 0
-	fi
-	osascript -e "tell application id \"$bundle_id\" to quit" >/dev/null 2>&1 || true
-	local _attempt
-	for _attempt in 1 2 3 4 5 6 7 8 9 10; do
-		pgrep -x OpenScribeApp >/dev/null || return 0
-		sleep 0.3
-	done
-	pkill -x OpenScribeApp || true
-	sleep 0.4
-	if pgrep -x OpenScribeApp >/dev/null; then
-		printf 'INSTALL_RED: Open Scribe is still running\n' >&2
-		exit 1
-	fi
-}
-
-quit_app
+quit_registered_copies
 
 rm -rf "$destination"
 ditto "$source_app" "$destination"
