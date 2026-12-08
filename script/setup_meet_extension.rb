@@ -10,6 +10,7 @@ HOST_NAME = "app.open_scribe.meet".freeze
 EXTENSION_ORIGIN = "chrome-extension://eabjncomhakkpmogfijpfgapagngpnae/".freeze
 ORDINARY_BUNDLE = "app.open-scribe.dev".freeze
 VERIFICATION_BUNDLE = "app.open-scribe.dev.verification".freeze
+INSTALLED_APP = "/Applications/Open Scribe.app".freeze
 
 def run(*arguments)
   stdout, stderr, status = Open3.capture3(*arguments)
@@ -50,10 +51,17 @@ def production_library(app, bundle)
   end
   user_library = File.join(Dir.home, "Library")
   user_library = File.join(user_library, "Containers", bundle, "Data", "Library") if sandboxed
-  library = File.join(user_library, "Application Support", "Open Scribe")
+  info, = run("/usr/bin/plutil", "-convert", "json", "-o", "-", File.join(app, "Contents", "Info.plist"))
+  development = JSON.parse(info)["OpenScribeDebugStorageRouting"] == "YES" && app != INSTALLED_APP
+  name = development ? "Open Scribe Development" : "Open Scribe"
+  library = File.join(user_library, "Application Support", name)
   raise "Open the selected build normally once to establish its Library before pairing" unless File.directory?(library)
 
-  File.realpath(library)
+  canonical = File.realpath(library)
+  if development && canonical != File.join(File.realpath(File.dirname(library)), name)
+    raise "The development Library must not be redirected"
+  end
+  canonical
 end
 
 def private_directory(path, created_directories)

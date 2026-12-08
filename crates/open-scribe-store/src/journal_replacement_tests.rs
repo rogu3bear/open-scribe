@@ -102,9 +102,10 @@ fn characterize_ordinary_v1_journal_growth_without_claiming_deadlines() {
         if [16, 32, 64, 128].contains(&index) {
             let cost = store.journal_cost();
             println!(
-                "JOURNAL_COST records={index} validated={} copied={} written={} write_calls={} sync_calls={} elapsed_ns={}",
+                "JOURNAL_COST records={index} validated={} copied={} cloned={} written={} write_calls={} sync_calls={} elapsed_ns={}",
                 cost.bytes_validated - before.bytes_validated,
                 cost.bytes_copied - before.bytes_copied,
+                cost.bytes_cloned - before.bytes_cloned,
                 cost.bytes_written - before.bytes_written,
                 cost.write_calls - before.write_calls,
                 cost.sync_calls - before.sync_calls,
@@ -116,9 +117,16 @@ fn characterize_ordinary_v1_journal_growth_without_claiming_deadlines() {
     assert_eq!(cost.appends - before.appends, 128);
     assert_eq!(
         cost.bytes_validated - before.bytes_validated,
-        cost.bytes_copied - before.bytes_copied
+        (cost.bytes_copied - before.bytes_copied) + (cost.bytes_cloned - before.bytes_cloned)
     );
-    assert_eq!(cost.write_calls - before.write_calls, 128 * 3);
+    let writes = cost.write_calls - before.write_calls;
+    if cost.bytes_copied == before.bytes_copied {
+        assert_eq!(writes, 128 * 2);
+    } else if cost.bytes_cloned == before.bytes_cloned {
+        assert_eq!(writes, 128 * 3);
+    } else {
+        assert!((128 * 2..=128 * 3).contains(&writes));
+    }
     assert_eq!(cost.sync_calls - before.sync_calls, 128 * 2);
 }
 use std::sync::atomic::{AtomicBool, Ordering};

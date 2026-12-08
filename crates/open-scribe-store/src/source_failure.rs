@@ -1080,13 +1080,9 @@ mod tests {
         file.write_all(b"data").unwrap();
         file.write_all(&(-1_i64).to_be_bytes()).unwrap();
         file.write_all(&0_u32.to_be_bytes()).unwrap();
-        file.write_all(&vec![
-            0_u8;
-            sample_count as usize
-                * 2
-                * usize::from(authorization.channels)
-        ])
-        .unwrap();
+        crate::test_pcm::SilentPcm::Sparse
+            .append(&mut file, sample_count, authorization.channels)
+            .unwrap();
         file.sync_all().unwrap();
     }
 

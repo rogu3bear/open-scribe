@@ -1548,6 +1548,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "open-scribe-darwin-fs"
+version = "0.0.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "open-scribe-diarize"
 version = "0.0.0"
 dependencies = [
@@ -1589,6 +1596,7 @@ dependencies = [
 name = "open-scribe-store"
 version = "0.0.0"
 dependencies = [
+ "open-scribe-darwin-fs",
  "open-scribe-diarize",
  "open-scribe-domain",
  "open-scribe-evidence",

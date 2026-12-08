@@ -57,7 +57,7 @@ run_case() {
 	}
 	if [[ "$scenario" == storage-exhaustion ]]; then
 		mkdir "$proof_root/volume"
-		hdiutil create -size 1536m -fs APFS -type SPARSE -volname OpenScribeM1Proof \
+		hdiutil create -size 96m -fs APFS -type SPARSE -volname OpenScribeM1Proof \
 			"$proof_root/pressure.sparseimage" >"$proof_root/volume.log" 2>&1
 		hdiutil attach -nobrowse -mountpoint "$proof_root/volume" "$proof_root/pressure.sparseimage" \
 			>>"$proof_root/volume.log" 2>&1

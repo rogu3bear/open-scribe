@@ -5,6 +5,7 @@ members = [
     "crates/open-scribe-types",
     "crates/open-scribe-domain",
     "crates/open-scribe-evidence",
+    "crates/open-scribe-darwin-fs",
     "crates/open-scribe-store",
     "crates/open-scribe-asr",
     "crates/open-scribe-diarize",

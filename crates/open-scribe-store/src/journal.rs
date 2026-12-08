@@ -134,8 +134,21 @@ pub(crate) fn atomic_replace_journal_with_records(
             "session journal is not a regular append target",
         ));
     }
-    let existing = fs::read(journal_path)?;
-    if existing.is_empty() || !existing.ends_with(b"\n") {
+    let mut source = File::from(
+        fd_fs::open(
+            journal_path,
+            fd_fs::OFlags::RDONLY | fd_fs::OFlags::NOFOLLOW | fd_fs::OFlags::CLOEXEC,
+            fd_fs::Mode::empty(),
+        )
+        .map_err(std::io::Error::from)?,
+    );
+    let length = source.metadata()?.len();
+    let mut last = [0u8; 1];
+    if length > 0 {
+        source.seek(std::io::SeekFrom::End(-1))?;
+        source.read_exact(&mut last)?;
+    }
+    if last != *b"\n" {
         return Err(StoreError::IntegrityMismatch(
             "session journal is not a complete append target",
         ));
@@ -145,14 +158,31 @@ pub(crate) fn atomic_replace_journal_with_records(
     let temporary_path = session_directory.join(&temporary_name);
     let mut unmeasured = JournalCost::default();
     let cost = cost.unwrap_or(&mut unmeasured);
+    let mut owns_temporary = false;
     let result = (|| {
-        let mut temporary = journal_replacement::create_temporary(&temporary_path)?;
+        #[cfg(target_os = "macos")]
+        let clone = journal_replacement::clone_prefix(&source, &temporary_path)?;
+        #[cfg(not(target_os = "macos"))]
+        let clone: Option<File> = None;
+        let cloned = clone.is_some();
+        let mut temporary = match clone {
+            Some(file) => file,
+            None => journal_replacement::create_temporary(&temporary_path)?,
+        };
+        owns_temporary = true;
         let mut counted = journal_cost::CountedWriter {
             inner: &mut temporary,
             cost,
         };
-        counted.write_all(&existing)?;
-        counted.cost.bytes_copied += existing.len() as u64;
+        if cloned {
+            counted.cost.bytes_cloned += length;
+        } else {
+            source.rewind()?;
+            let mut existing = Vec::new();
+            source.read_to_end(&mut existing)?;
+            counted.write_all(&existing)?;
+            counted.cost.bytes_copied += existing.len() as u64;
+        }
         #[cfg(test)]
         if failure == Some(JournalReplacementFailurePoint::PartialWriteNoSpace) {
             let encoded = serde_json::to_vec(&records[0])?;
@@ -167,6 +197,7 @@ pub(crate) fn atomic_replace_journal_with_records(
         counted.inner.sync_all()?;
         interrupt_journal_replace_if(failure, JournalReplacementFailurePoint::TemporarySync)?;
         fs::rename(&temporary_path, journal_path)?;
+        owns_temporary = false;
         #[cfg(test)]
         if failure == Some(JournalReplacementFailurePoint::AfterRenameNoSpace) {
             return Err(std::io::Error::from_raw_os_error(28).into());
@@ -177,7 +208,7 @@ pub(crate) fn atomic_replace_journal_with_records(
         interrupt_journal_replace_if(failure, JournalReplacementFailurePoint::DirectorySync)?;
         Ok(())
     })();
-    if result.is_err() {
+    if owns_temporary {
         let _ = fs::remove_file(&temporary_path);
     }
     result

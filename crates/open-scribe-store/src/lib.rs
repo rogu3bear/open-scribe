@@ -88,6 +88,8 @@ mod journal_cost;
 mod journal_replacement;
 mod library_recovery;
 mod storage_reserve;
+#[cfg(test)]
+mod test_pcm;
 mod writer;
 pub use journal_cost::JournalCost;
 mod session_times;
@@ -472,6 +474,33 @@ mod tests {
             append_journal_record(&mut file, record).unwrap();
         }
         file.sync_all().unwrap();
+    }
+
+    #[test]
+    fn polling_an_idle_library_never_commits_a_database_change() {
+        let temp = TempDir::new().unwrap();
+        let store = open_store(&temp);
+        let observer = Connection::open_with_flags(
+            store.managed_root.join(DATABASE_NAME),
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .unwrap();
+        let data_version = || {
+            observer
+                .query_row("PRAGMA data_version", [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        let before = data_version();
+        println!(
+            "SQLite poll fixture: mmap_size={} wal_autocheckpoint={} page_size={}",
+            database_value(&store, "PRAGMA mmap_size"),
+            database_value(&store, "PRAGMA wal_autocheckpoint"),
+            database_value(&store, "PRAGMA page_size"),
+        );
+        for _ in 0..60 {
+            store.runtime_library_snapshot().unwrap();
+        }
+        assert_eq!(data_version(), before);
     }
 
     #[test]

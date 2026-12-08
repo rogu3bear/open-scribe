@@ -105,28 +105,37 @@ fn launch_hashes_each_recovered_segment_at_most_once() {
     );
 }
 
-/// Fixture of 200 sealed five-second segments (two sources, 100 each) killed
-/// right after the next successors were reserved. Prints launch timing.
+/// Keep both source counts and the crash boundary in the ordinary regression.
 #[test]
 fn two_hundred_segment_library_relaunch_hashes_each_segment_once() {
+    two_hundred_segment_relaunch(480, SilentPcm::Sparse);
+}
+
+#[test]
+#[ignore = "five-second PCM per segment for representative recovery timings"]
+fn two_hundred_full_segments_measure_recovery_time() {
+    two_hundred_segment_relaunch(240_000, SilentPcm::Written);
+}
+
+fn two_hundred_segment_relaunch(samples: u64, pcm: SilentPcm) {
     const SEGMENTS_PER_SOURCE: u64 = 100;
-    const SAMPLES: u64 = 240_000;
     let temp = TempDir::new().unwrap();
     let mut store = SessionStore::open(temp.path()).unwrap();
-    let (session, sources) = recording_pair(&mut store);
+    let (session, sources) = recording_pair_with_pcm(&mut store, pcm);
     let mut current = sources;
     let mut written = vec![48_000_u64; current.len()];
     for index in 1..SEGMENTS_PER_SOURCE {
-        let host = 1 + index * 5_000_000_000;
+        // The initial segment supplied by recording_pair is one second.
+        let host = 1_000_000_001 + (index - 1) * (samples * 1_000_000_000 / 48_000);
         for slot in 0..current.len() {
             let next = store
                 .authorize_next_segment(session.clone(), current[slot].segment_id.clone())
                 .unwrap();
             create_media(&mut store, &next);
-            capture(&mut store, &next, host, SAMPLES);
+            capture_with_pcm(&mut store, &next, host, samples, pcm);
             seal(&mut store, &current[slot], host, written[slot]);
             current[slot] = next;
-            written[slot] = SAMPLES;
+            written[slot] = samples;
         }
     }
     for a in &current {

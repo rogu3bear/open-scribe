@@ -67,6 +67,8 @@ struct LaunchConfiguration {
   /// The production library, `~/Library/Application Support/Open Scribe`.
   /// Proof roots are validated against it; nothing else computes it.
   static let libraryDirectoryName = "Open Scribe"
+  static let developmentLibraryDirectoryName = "Open Scribe Development"
+  static let installedBundlePath = "/Applications/Open Scribe.app"
   /// The longest `--m1-drift-run-seconds` a drift run accepts.
   static let maximumDriftSeconds: UInt64 = 3 * 60 * 60
   static var productionRoot: URL? {
@@ -77,7 +79,8 @@ struct LaunchConfiguration {
   static func resolve(
     arguments: [String], environment: [String: String], normalRoot: URL,
     permitsProofs: Bool = developmentBuild,
-    verificationBuild: Bool = Bundle.main.bundleIdentifier?.hasSuffix(".verification") == true
+    verificationBuild: Bool = Bundle.main.bundleIdentifier?.hasSuffix(".verification") == true,
+    bundleURL: URL = Bundle.main.bundleURL
   ) throws -> LaunchConfiguration {
     let rootFlags: [String: (Mode, RootAction)] = [
       "--m1-injected-proof-root": (.synthetic, .injected),
@@ -94,10 +97,11 @@ struct LaunchConfiguration {
     ]
     let valueFlags = Set(rootFlags.keys).union([
       "--verification-root", "--verification-preferences", "--m1-proof-media-root",
-      "--m1-injected-case", "--m1-drift-run-seconds",
+      "--m1-injected-case", "--m1-drift-run-seconds", "--open-scribe-meet-managed-root",
     ])
     var values: [String: String] = [:]
     var scenes = false
+    var meetLaunch = false
     var testHost =
       environment["XCTestConfigurationFilePath"] != nil
       || environment["XCTestBundlePath"] != nil
@@ -117,6 +121,9 @@ struct LaunchConfiguration {
           scenes = true
         } else if flag == "--open-scribe-test-host" {
           testHost = true
+        } else if flag == "--open-scribe-meet-launch" {
+          guard !meetLaunch else { throw Rejection.conflict }
+          meetLaunch = true
         } else if flag.hasPrefix("--m0-proof") || flag.hasPrefix("--m1-")
           || flag.hasPrefix("--foundation-")
           || flag.hasPrefix("--verification-") || flag.hasPrefix("--local-only-")
@@ -133,14 +140,25 @@ struct LaunchConfiguration {
     let hasProofEnvironment =
       environment["OPEN_SCRIBE_PROOF_ROOT"] != nil
       || environment["OPEN_SCRIBE_PROOF_PREFERENCES"] != nil
+    let relayRoot = values.removeValue(forKey: "--open-scribe-meet-managed-root")
+    guard relayRoot == nil || meetLaunch else { throw Rejection.conflict }
     if selected.isEmpty && !scenes && !testHost {
       guard values.isEmpty, !hasProofEnvironment, !verificationBuild else {
         throw Rejection.conflict
       }
+      let library = permitsProofs
+        && bundleURL.standardizedFileURL.resolvingSymlinksInPath().path != installedBundlePath
+        ? try developmentRoot(beside: normalRoot) : normalRoot
+      // The relay may assert its configured root, but cannot choose where
+      // this app opens storage. Compare the canonical paths byte for byte.
+      if let relayRoot, relayRoot != library.standardizedFileURL.resolvingSymlinksInPath().path {
+        throw Rejection.unsafeRoot
+      }
       return LaunchConfiguration(
-        mode: .normal, action: .none, libraryRoot: normalRoot, proofRoot: nil,
+        mode: .normal, action: .none, libraryRoot: library, proofRoot: nil,
         mediaRoot: nil, preferences: .standard)
     }
+    guard !meetLaunch else { throw Rejection.conflict }
     guard permitsProofs else { throw Rejection.releaseProof }
     guard verificationBuild else { throw Rejection.preferencesNotIsolated }
     var mode: Mode = scenes ? .scenes : .testHost
@@ -189,6 +207,36 @@ struct LaunchConfiguration {
     return try make(mode, action, root, mediaRoot, values, environment, normalRoot)
   }
 
+  /// An uninstalled Debug app never follows a link into the installed library.
+  /// Inspect existing storage without creating it; the instance lock owns creation.
+  private static func developmentRoot(beside normalRoot: URL) throws -> URL {
+    let parent = normalRoot.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+    let root = parent.appendingPathComponent(developmentLibraryDirectoryName, isDirectory: true)
+    let production = normalRoot.standardizedFileURL.resolvingSymlinksInPath().path
+    guard root.path != production, !root.path.hasPrefix(production + "/"),
+      !production.hasPrefix(root.path + "/")
+    else { throw Rejection.unsafeRoot }
+    try validateDevelopmentItem(root, type: S_IFDIR)
+    for name in ["Sessions", "Models", "meet"] {
+      try validateDevelopmentItem(root.appendingPathComponent(name), type: S_IFDIR)
+    }
+    for name in ["Library.sqlite3", "Library.sqlite3-wal", "Library.sqlite3-shm", "Library.sqlite3-journal"] {
+      try validateDevelopmentItem(root.appendingPathComponent(name), type: S_IFREG)
+    }
+    return root
+  }
+
+  private static func validateDevelopmentItem(_ url: URL, type: mode_t) throws {
+    var item = stat()
+    if lstat(url.path, &item) != 0 {
+      guard errno == ENOENT else { throw Rejection.unsafeRoot }
+      return
+    }
+    guard item.st_mode & S_IFMT == type, item.st_uid == getuid(),
+      type != S_IFREG || item.st_nlink == 1
+    else { throw Rejection.unsafeRoot }
+  }
+
   private static func make(
     _ mode: Mode, _ action: Action, _ root: URL, _ media: URL?,
     _ values: [String: String], _ environment: [String: String], _ normalRoot: URL
@@ -234,11 +282,17 @@ struct LaunchConfiguration {
     let root = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
     let real = root.resolvingSymlinksInPath()
     let production = normalRoot.standardizedFileURL.resolvingSymlinksInPath().path
+    let development = normalRoot.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+      .appendingPathComponent(developmentLibraryDirectoryName).path
     guard root.path == real.path, root.path != production,
       !root.path.hasPrefix(production + "/"), !production.hasPrefix(root.path + "/"),
+      root.path != development, !root.path.hasPrefix(development + "/"),
+      !development.hasPrefix(root.path + "/"),
       root.path != "/", root.path != NSHomeDirectory(),
       !root.path.contains("/Library/Application Support/\(libraryDirectoryName)/")
-        && !root.path.hasSuffix("/Library/Application Support/\(libraryDirectoryName)")
+        && !root.path.hasSuffix("/Library/Application Support/\(libraryDirectoryName)"),
+      !root.path.contains("/Library/Application Support/\(developmentLibraryDirectoryName)/")
+        && !root.path.hasSuffix("/Library/Application Support/\(developmentLibraryDirectoryName)")
     else { throw Rejection.unsafeRoot }
     let attributes = try FileManager.default.attributesOfItem(atPath: root.path)
     guard attributes[.type] as? FileAttributeType == .typeDirectory,

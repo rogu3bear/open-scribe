@@ -23,6 +23,37 @@ pub(super) fn create_temporary(path: &Path) -> io::Result<File> {
     )
 }
 
+/// The clone and the portable copy both leave the canonical inode untouched.
+/// Retain the bounded create-new retry after releasing the emergency reserve.
+#[cfg(target_os = "macos")]
+pub(super) fn clone_prefix(source: &File, path: &Path) -> io::Result<Option<File>> {
+    use rustix::fs::{CWD, CloneFlags, Mode, OFlags, fclonefileat, open};
+    use rustix::io::Errno;
+
+    let cloned = retry_create(
+        || match fclonefileat(source, CWD, path, CloneFlags::empty()) {
+            Ok(()) => Ok(true),
+            Err(Errno::NOTSUP | Errno::NOSYS | Errno::XDEV) => Ok(false),
+            Err(error) => Err(error.into()),
+        },
+        || std::thread::sleep(Duration::from_millis(20)),
+    )?;
+    if !cloned {
+        return Ok(None);
+    }
+    match open(
+        path,
+        OFlags::APPEND | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => Ok(Some(File::from(fd))),
+        Err(error) => {
+            let _ = std::fs::remove_file(path);
+            Err(error.into())
+        }
+    }
+}
+
 fn retry_create<T>(
     mut create: impl FnMut() -> io::Result<T>,
     mut wait: impl FnMut(),

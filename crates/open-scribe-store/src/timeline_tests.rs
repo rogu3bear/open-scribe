@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_pcm::SilentPcm;
 use tempfile::TempDir;
 
 #[path = "reserved_successor_tests.rs"]
@@ -69,18 +70,32 @@ fn capture(
     host: u64,
     samples: u64,
 ) -> FirstSampleReceipt {
-    let receipt = write_sample_receipt(a, host, samples);
+    capture_with_pcm(store, a, host, samples, SilentPcm::Sparse)
+}
+
+fn capture_with_pcm(
+    store: &mut SessionStore,
+    a: &MediaOpenAuthorization,
+    host: u64,
+    samples: u64,
+    pcm: SilentPcm,
+) -> FirstSampleReceipt {
+    let receipt = write_sample_receipt(a, host, samples, pcm);
     store.accept_first_sample(receipt.clone()).unwrap();
     receipt
 }
 
-fn write_sample_receipt(a: &MediaOpenAuthorization, host: u64, samples: u64) -> FirstSampleReceipt {
+fn write_sample_receipt(
+    a: &MediaOpenAuthorization,
+    host: u64,
+    samples: u64,
+    pcm: SilentPcm,
+) -> FirstSampleReceipt {
     let mut file = OpenOptions::new()
         .append(true)
         .open(&a.absolute_path)
         .unwrap();
-    file.write_all(&vec![0_u8; samples as usize * 2 * usize::from(a.channels)])
-        .unwrap();
+    pcm.append(&mut file, samples, a.channels).unwrap();
     file.sync_all().unwrap();
     FirstSampleReceipt {
         session_id: a.session_id.clone(),
@@ -151,6 +166,13 @@ fn playback_alignment_bounds_cumulative_correction_and_preserves_gaps() {
 }
 
 fn recording_pair(store: &mut SessionStore) -> (SessionId, Vec<MediaOpenAuthorization>) {
+    recording_pair_with_pcm(store, SilentPcm::Sparse)
+}
+
+fn recording_pair_with_pcm(
+    store: &mut SessionStore,
+    pcm: SilentPcm,
+) -> (SessionId, Vec<MediaOpenAuthorization>) {
     let session = store
         .prepare_session_with_required_sources(
             PrepareSessionRequest {
@@ -193,7 +215,7 @@ fn recording_pair(store: &mut SessionStore) -> (SessionId, Vec<MediaOpenAuthoriz
         vec![1, 2]
     );
     for a in &sources {
-        capture(store, a, 1, 48_000);
+        capture_with_pcm(store, a, 1, 48_000, pcm);
     }
     store.confirm_recording(session.clone()).unwrap();
     (session, sources)
@@ -368,7 +390,7 @@ fn resume_requires_one_boundary_before_new_samples() {
             next
         })
         .collect();
-    let mut receipt = write_sample_receipt(&successors[0], 120_000_000_001, 480);
+    let mut receipt = write_sample_receipt(&successors[0], 120_000_000_001, 480, SilentPcm::Sparse);
     assert!(
         store.accept_first_sample(receipt.clone()).is_err(),
         "resume must be anchored before capture"

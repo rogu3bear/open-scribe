@@ -4,6 +4,83 @@ import XCTest
 
 @testable import OpenScribeApp
 
+/// A bounded mounted image shared by the controller and subprocess ENOSPC proofs.
+final class APFSExhaustionFixture {
+  let host: URL
+  let proof: URL
+  let volume: URL
+  let mediaRoot: URL
+  let filler: URL
+  private var mounted = false
+
+  init() throws {
+    host = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+      .appendingPathComponent("open-scribe-exhaustion-\(UUID().uuidString)", isDirectory: true)
+    proof = host.appendingPathComponent("proof", isDirectory: true)
+    volume = proof.appendingPathComponent("volume", isDirectory: true)
+    mediaRoot = volume.appendingPathComponent("media", isDirectory: true)
+    filler = volume.appendingPathComponent("owned-pressure-fill")
+    let image = proof.appendingPathComponent("pressure.sparseimage")
+
+    do {
+      try FileManager.default.createDirectory(at: volume, withIntermediateDirectories: true)
+      try Self.run(
+        "/usr/bin/hdiutil",
+        ["create", "-size", "96m", "-fs", "APFS", "-type", "SPARSE", "-volname",
+         "OpenScribeExhaustion", image.deletingPathExtension().path])
+      try Self.run(
+        "/usr/bin/hdiutil",
+        ["attach", "-nobrowse", "-mountpoint", volume.path, image.path])
+      mounted = true
+      var rootStatus = stat()
+      var volumeStatus = stat()
+      guard lstat(proof.path, &rootStatus) == 0, lstat(volume.path, &volumeStatus) == 0,
+        rootStatus.st_dev != volumeStatus.st_dev
+      else { throw CocoaError(.fileWriteOutOfSpace) }
+      try FileManager.default.createDirectory(at: mediaRoot, withIntermediateDirectories: true)
+    } catch {
+      close()
+      throw error
+    }
+  }
+
+  func close() {
+    if mounted {
+      guard (try? Self.run("/usr/bin/hdiutil", ["detach", "-force", volume.path])) != nil else {
+        return
+      }
+      mounted = false
+    }
+    try? FileManager.default.removeItem(at: host)
+  }
+
+  @discardableResult
+  func fillUntilNoSpaceRemains() throws -> String {
+    let repository = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let helper = repository.appendingPathComponent("script/m1_fill_volume.rb")
+    return try Self.run("/usr/bin/ruby", [helper.path, volume.path, proof.path])
+  }
+
+  @discardableResult
+  private static func run(_ executable: String, _ arguments: [String]) throws -> String {
+    let process = Process()
+    let output = Pipe()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    process.standardOutput = output
+    process.standardError = output
+    try process.run()
+    let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    process.waitUntilExit()
+    guard process.terminationStatus == 0 else {
+      throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: text])
+    }
+    return text
+  }
+}
+
 @MainActor
 final class PausePermission: MicrophonePermissionProviding {
   var currentState: MicrophonePermissionState = .authorized

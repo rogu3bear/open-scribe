@@ -26,6 +26,14 @@ git diff --check
 git status --short --branch
 ```
 
+On macOS, the scaffold, recorder, and M1 storage checks give the Rust store's
+native test processes a disposable APFS RAM disk for temporary files. Cargo
+keeps its normal build cache and runs the remaining tests as usual. Existing
+Cargo runner settings take precedence. Set `OPEN_SCRIBE_STORE_RAM=0` to use the
+ordinary temporary directory, or `OPEN_SCRIBE_STORE_RAM_MIB` to change the
+default 2048 MiB per store test process. Direct `cargo test` keeps its normal
+configuration.
+
 For a contributor candidate, commit the coherent slice after its focused checks,
 then run the single source/build/test entry on that clean commit. Measure existing
 targets and free space first; choose the Disk Guard budget from that measurement.

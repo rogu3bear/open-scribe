@@ -41,19 +41,7 @@ impl SessionStore {
             .ok_or(StoreError::InvalidState(
                 "capture emergency reserve could not be created",
             ))?;
-        // Actual writes, not set_len: a sparse file cannot free emergency blocks.
-        file.seek(std::io::SeekFrom::Start(MAGIC.len() as u64))?;
-        let block = [0xa5; 64 * 1024];
-        let allocation = (|| -> std::io::Result<()> {
-            let mut remaining = EMERGENCY_RESERVE_BYTES - MAGIC.len() as u64;
-            while remaining > 0 {
-                let count = remaining.min(block.len() as u64) as usize;
-                file.write_all(&block[..count])?;
-                remaining -= count as u64;
-            }
-            file.sync_all()
-        })();
-        if let Err(error) = allocation {
+        if let Err(error) = provision(&mut file, EMERGENCY_RESERVE_BYTES) {
             // No session has been created. Return a partial allocation too;
             // truncation itself can need unavailable APFS metadata space.
             drop(file);
@@ -132,5 +120,122 @@ impl SessionStore {
             }
         }
         Ok(Some(file))
+    }
+}
+
+fn provision(file: &mut File, bytes: u64) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    if let Ok(Some(private_bytes)) = open_scribe_darwin_fs::private_size(file) {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata()?;
+        if meta.len() == bytes && meta.blocks() * 512 >= bytes && private_bytes >= bytes {
+            return file.sync_all();
+        }
+        // F_PREALLOCATE allocates from the physical EOF. Start with just the
+        // ownership header, including when repairing a sparse or cloned file.
+        file.set_len(MAGIC.len() as u64)?;
+        file.rewind()?;
+        file.write_all(MAGIC)?;
+        if fd_fs::fallocate(&*file, fd_fs::FallocateFlags::empty(), 0, bytes).is_ok() {
+            file.sync_all()?;
+            let meta = file.metadata()?;
+            if meta.len() == bytes
+                && meta.blocks() * 512 >= bytes
+                && open_scribe_darwin_fs::private_size(file)
+                    .is_ok_and(|n| n.is_some_and(|n| n >= bytes))
+            {
+                return Ok(());
+            }
+        }
+    }
+    // Other filesystems, unsupported preallocation or a short physical
+    // allocation keep the existing real-write path. set_len alone is sparse.
+    file.seek(std::io::SeekFrom::Start(MAGIC.len() as u64))?;
+    let block = [0xa5; 64 * 1024];
+    let mut remaining = bytes - MAGIC.len() as u64;
+    while remaining > 0 {
+        let count = remaining.min(block.len() as u64) as usize;
+        file.write_all(&block[..count])?;
+        remaining -= count as u64;
+    }
+    file.sync_all()?;
+    #[cfg(target_os = "macos")]
+    if matches!(open_scribe_darwin_fs::private_size(file), Ok(Some(n)) if n < bytes) {
+        return Err(std::io::Error::other(
+            "capture reserve does not have enough private storage",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod allocation_tests {
+    use super::*;
+    use std::{
+        os::unix::fs::MetadataExt,
+        time::{Duration, SystemTime},
+    };
+
+    #[test]
+    fn repairs_a_sparse_reserve_and_reuses_its_private_allocation() {
+        const BYTES: u64 = 128 * 1024;
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(MAGIC).unwrap();
+        file.set_len(BYTES).unwrap();
+        assert!(file.metadata().unwrap().blocks() * 512 < BYTES);
+        provision(&mut file, BYTES).unwrap();
+        assert!(file.metadata().unwrap().blocks() * 512 >= BYTES);
+        if let Some(private) = open_scribe_darwin_fs::private_size(&file).unwrap() {
+            assert!(private >= BYTES);
+            let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+            file.set_modified(stamp).unwrap();
+            provision(&mut file, BYTES).unwrap();
+            assert_eq!(file.metadata().unwrap().modified().unwrap(), stamp);
+        }
+    }
+
+    #[test]
+    fn shared_clone_blocks_cannot_be_reused_as_emergency_space() {
+        const BYTES: u64 = 128 * 1024;
+        let directory = tempfile::tempdir().unwrap();
+        let mut reserve = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(directory.path().join("reserve"))
+            .unwrap();
+        reserve.write_all(MAGIC).unwrap();
+        reserve
+            .write_all(&vec![0x53; BYTES as usize - MAGIC.len()])
+            .unwrap();
+        reserve.sync_all().unwrap();
+        let Some(_) = open_scribe_darwin_fs::private_size(&reserve).unwrap() else {
+            return;
+        };
+        let clone = directory.path().join("clone");
+        match fd_fs::fclonefileat(&reserve, fd_fs::CWD, &clone, fd_fs::CloneFlags::empty()) {
+            Ok(()) => {}
+            Err(rustix::io::Errno::NOTSUP) => return,
+            Err(error) => panic!("clone reserve: {error}"),
+        }
+        assert!(reserve.metadata().unwrap().blocks() * 512 >= BYTES);
+        assert!(
+            open_scribe_darwin_fs::private_size(&reserve)
+                .unwrap()
+                .unwrap()
+                < BYTES
+        );
+        provision(&mut reserve, BYTES).unwrap();
+        assert!(
+            open_scribe_darwin_fs::private_size(&reserve)
+                .unwrap()
+                .unwrap()
+                >= BYTES
+        );
+        assert!(
+            std::fs::read(clone).unwrap()[MAGIC.len()..]
+                .iter()
+                .all(|b| *b == 0x53)
+        );
     }
 }
