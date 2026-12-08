@@ -204,7 +204,7 @@ final class DesignSnapshotTests: XCTestCase {
   }
 
   private static func temporaryRoot(_ label: String) throws -> URL {
-    let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let url = testFixtureDirectory.appendingPathComponent(
       "open-scribe-snapshot-\(label)-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url

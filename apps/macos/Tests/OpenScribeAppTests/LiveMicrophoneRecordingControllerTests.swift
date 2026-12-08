@@ -1515,7 +1515,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "OpenScribe.Proof.Dispatch.\(UUID())")!
         let configuration = LaunchConfiguration(
           mode: .synthetic, action: action,
-          libraryRoot: FileManager.default.temporaryDirectory, proofRoot: nil,
+          libraryRoot: testFixtureDirectory, proofRoot: nil,
           mediaRoot: nil, preferences: defaults)
         var dispatched = false
         XCTAssertFalse(controller.canStart)
@@ -1552,7 +1552,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
         startsPolling: false)
       let configuration = LaunchConfiguration(
         mode: .synthetic, action: .injected(.storageWarning),
-        libraryRoot: FileManager.default.temporaryDirectory, proofRoot: nil,
+        libraryRoot: testFixtureDirectory, proofRoot: nil,
         mediaRoot: nil, preferences: UserDefaults(suiteName: "OpenScribe.Proof.Dispatch.\(UUID())")!
       )
       var dispatched = false

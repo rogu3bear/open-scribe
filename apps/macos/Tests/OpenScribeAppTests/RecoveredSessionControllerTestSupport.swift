@@ -483,7 +483,7 @@ final class ImportedPlaybackLeaseSelection: @unchecked Sendable {
 @MainActor
 class RecoveredSessionTestCase: XCTestCase {
   func nativePlaybackCAF(frameCount: AVAudioFrameCount) throws -> URL {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-native-playback-tests", isDirectory: true)
       .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

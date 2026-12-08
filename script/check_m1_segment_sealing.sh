@@ -19,7 +19,6 @@ check_swift_bindings "$proof_root/rust" "$rust_library" "$proof_root/bindings"
 xcode_log="$proof_root/xcodebuild.log"
 # shellcheck source=script/native_test_environment.sh
 source "$script_dir/native_test_environment.sh"
-native_test_environment
 if ! run_native_test_suite "$proof_root/xcode" "$rust_library" MediaOpenProtocolTests 2>&1 | tee "$xcode_log"; then
 	printf '%s\n' 'M1_SEGMENT_SEALING_RED: Swift-to-Rust segment-seal proof failed' >&2
 	exit 1

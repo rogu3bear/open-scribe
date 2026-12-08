@@ -272,7 +272,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
   }
 
   func testImportedReviewRecordsUnresolvedSpeakersWithoutACalibratedModel() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("diarize-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -434,7 +434,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
   private func capturedSession() throws -> (
     root: URL, sessionId: String, capture: TimelineRuntimeProof.Capture
   ) {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     let capture = try TimelineRuntimeProof.capture(root: root)
     _ = try TimelineRuntimeProof.verify(root: root, sessionId: capture.sessionId)
     return (root, capture.sessionId, capture)
@@ -1098,7 +1098,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
     })
     let model = TranscriptLibraryModel(library: library)
     await model.load(sessionId: "old")
-    let destination = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let destination = testFixtureDirectory.appendingPathComponent(
       UUID().uuidString)
     let exporting = Task {
       await model.export(format: .plainText, to: destination, conversationTitle: "Original conversation")
@@ -1134,7 +1134,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
     let library = TranscriptTimingLibraryFake()
     let model = TranscriptLibraryModel(library: library)
     await model.load(sessionId: "new")
-    let destination = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let destination = testFixtureDirectory.appendingPathComponent(
       UUID().uuidString)
     let exported = await model.export(format: .plainText, to: destination, from: "old")
     XCTAssertFalse(exported)

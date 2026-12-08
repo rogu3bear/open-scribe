@@ -20,7 +20,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
   }
 
   private func temporaryRoot() -> URL {
-    FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    testFixtureDirectory.appendingPathComponent(UUID().uuidString)
   }
 
   private struct PlayableImport: Equatable {

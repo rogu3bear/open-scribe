@@ -5,7 +5,7 @@ import XCTest
 
 final class SingleInstanceGuardTests: XCTestCase {
   func testOnlyOneGuardOwnsTheLockUntilItReleases() throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }

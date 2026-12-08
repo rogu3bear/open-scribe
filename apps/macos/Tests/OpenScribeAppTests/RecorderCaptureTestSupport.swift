@@ -14,7 +14,7 @@ final class APFSExhaustionFixture {
   private var mounted = false
 
   init() throws {
-    host = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    host = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-exhaustion-\(UUID().uuidString)", isDirectory: true)
     proof = host.appendingPathComponent("proof", isDirectory: true)
     volume = proof.appendingPathComponent("volume", isDirectory: true)
@@ -325,7 +325,7 @@ final class PauseHarness {
   ) throws {
     root =
       managedRoot
-      ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      ?? testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     preparation = try NativeRecordingPreparation.open(managedRoot: root.path)
     let real = preparation
     let injector = rotationInjection ? RotationFailureInjectingPreparation(base: real) : nil

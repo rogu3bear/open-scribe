@@ -34,6 +34,12 @@ ordinary temporary directory, or `OPEN_SCRIBE_STORE_RAM_MIB` to change the
 default 2048 MiB per store test process. Direct `cargo test` keeps its normal
 configuration.
 
+The full native XCTest and recording component checks also place their disposable
+libraries, model installations and media on a verified APFS RAM disk. The
+`OPEN_SCRIBE_STORE_RAM_MIB` size applies to these runs too. Use
+`OPEN_SCRIBE_XCTEST_RAM=0` to run them in macOS temporary storage. Xcode's
+build products and result bundles stay at their usual locations.
+
 For a contributor candidate, commit the coherent slice after its focused checks,
 then run the single source/build/test entry on that clean commit. Measure existing
 targets and free space first; choose the Disk Guard budget from that measurement.

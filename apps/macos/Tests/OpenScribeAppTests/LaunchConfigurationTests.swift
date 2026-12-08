@@ -87,14 +87,14 @@ final class LaunchConfigurationTests: XCTestCase {
   }
 
   private func developmentFixture() throws -> URL {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-development-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     return root
   }
 
   func testVerificationBundleCannotFallBackAndOrdinaryBundleCannotRunProofs() throws {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
     let normal = root.appendingPathComponent("unused-production")
     XCTAssertThrowsError(
       try LaunchConfiguration.resolve(
@@ -119,7 +119,7 @@ final class LaunchConfigurationTests: XCTestCase {
     UserDefaults.standard.removeObject(forKey: "OpenScribeVerificationPreferenceProbe")
   }
   func testUnknownInjectedCaseIsRejectedBeforeAnyHandleCanOpen() throws {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-injected-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -135,7 +135,7 @@ final class LaunchConfigurationTests: XCTestCase {
     XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: proof.path).isEmpty)
   }
   func testEveryProofModeRefusesMissingMalformedProductionAndConflictingRoots() throws {
-    let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let directory = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-launch-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -177,7 +177,7 @@ final class LaunchConfigurationTests: XCTestCase {
   }
 
   func testLocalOnlyProofKeepsSyntheticAndExplicitLiveModesDistinct() throws {
-    let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let directory = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-local-proof-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -204,7 +204,7 @@ final class LaunchConfigurationTests: XCTestCase {
   }
 
   func testSceneAndTestHostUseExplicitRootAndIsolatedPreferencesWithoutRecoveryFallback() throws {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-proof-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -228,7 +228,7 @@ final class LaunchConfigurationTests: XCTestCase {
   }
 
   func testProofFlagsAreRejectedInReleaseAndRedirectedRootsAreRefused() throws {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-launch-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -291,7 +291,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// is killed by this test. Relaunch recovers an interrupted session and does
   /// not invent audio or a second journal.
   func testKillPreparationStopsBeforeMediaAndRecoversInterrupted() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-kill-preparation-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -403,7 +403,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// Recovery keeps both source files and makes the session reviewable. A second
   /// launch does not append the journal.
   func testKillRecordingKeepsBothSourcesAfterForcedTermination() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-kill-recording-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -528,7 +528,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// that process. Recovery keeps both source files and the marker and makes
   /// the session reviewable. A second launch does not append the journal.
   func testKillStopKeepsTheMarkerAndBothSourcesAfterForcedTermination() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-kill-stop-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -656,7 +656,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// source files and the marker, records each source as playable media, and
   /// makes the session reviewable. A second launch does not append the journal.
   func testKillSealRecoversReviewableMediaAfterForcedTermination() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-kill-seal-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -787,7 +787,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// Recovery keeps both source files, the marker, and the sealed segments, and
   /// the session stays reviewable. A second launch does not append the journal.
   func testKillProcessingKeepsSealedSourcesAfterForcedTermination() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-kill-processing-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -922,7 +922,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// second from each source. This launch does not open platform capture
   /// devices. The real-device live-pause-resume case stays a live launch.
   func testSyntheticPauseResumeKeepsBothSourcesAcrossTheBoundary() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-pause-resume-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -1034,7 +1034,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// storage warning, and keeps capturing. Stop then validates the stereo mix.
   /// This launch does not open platform capture devices.
   func testStorageWarningLaunchContinuesCaptureThenValidatesTheStereoMix() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-storage-warning-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -1164,7 +1164,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// visible, and both source tracks remain reviewable. This launch does not
   /// open platform capture devices.
   func testStorageCriticalLaunchStopsAtTheReserveAndKeepsBothSources() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-storage-critical-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -1470,7 +1470,7 @@ final class LaunchConfigurationTests: XCTestCase {
   }
 
   func testSleepWakeLaunchPausesAndWakeStaysPaused() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-sleep-wake-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -1581,7 +1581,7 @@ final class LaunchConfigurationTests: XCTestCase {
     _ scenario: String, expectedCase: LaunchConfiguration.InjectedCase,
     failedSource: String, survivor: String, failedLabel: String, notice: String
   ) async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-\(scenario)-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)

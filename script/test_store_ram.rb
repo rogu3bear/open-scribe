@@ -1,6 +1,6 @@
 #!/usr/bin/env ruby
-# Compile with the ordinary guarded Cargo frontend. Only the compiled
-# store tests receive a temporary directory on this disposable APFS disk.
+# Test fixtures use a disposable APFS disk. Build caches and test receipts
+# keep their ordinary paths.
 require "json"
 require "open3"
 require "pathname"
@@ -159,6 +159,7 @@ end
 if ARGV == ["--help"] || ARGV == ["-h"]
   puts "Usage: ruby script/test_store_ram.rb [-- LIBTEST_ARGUMENTS ...]"
   puts "       ruby script/test_store_ram.rb --smoke"
+  puts "       ruby script/test_store_ram.rb --xctest XCODEBUILD_ARGUMENTS ..."
   puts "OPEN_SCRIBE_STORE_RAM_MIB sets the test disk size (default 2048 MiB)."
   exit 0
 end
@@ -186,6 +187,15 @@ begin
   Signal.trap("INT") { exit 130 }
   Signal.trap("TERM") { exit 143 }
   exit run_tests_in_ram(executable, ARGV) if cargo_dispatch
+
+  if ARGV.first == "--xctest"
+    ARGV.shift
+    exit with_ram_disk(ram_size) { |root|
+      puts "XCTEST_RAM_FIXTURES #{root}"
+      system("/bin/bash", File.join(__dir__, "native_test_environment.sh"), root, *ARGV)
+      status_code($?)
+    }
+  end
 
   smoke = ARGV == ["--smoke"]
   ARGV.shift if ARGV.first == "--"

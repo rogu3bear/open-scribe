@@ -21,7 +21,6 @@ check_swift_bindings "$rust_target_dir" "$rust_library" "$proof_root"
 xcode_log="$proof_root/xcodebuild.log"
 # shellcheck source=script/native_test_environment.sh
 source "$script_dir/native_test_environment.sh"
-native_test_environment
 if ! run_native_test_suite "$proof_root/xcode" "$rust_library" MediaOpenProtocolTests 2>&1 | tee "$xcode_log"; then
 	printf '%s\n' 'M1_MEDIA_OPEN_RED: clean Xcode test failed' >&2
 	exit 1

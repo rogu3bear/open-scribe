@@ -96,6 +96,7 @@
 		A11A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapter.swift */; };
 		B11A3F920D148E6A9BCE201 /* BoundedAudioImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B01A3F920D148E6A9BCE201 /* BoundedAudioImport.swift */; };
 		A21A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift */; };
+		C81A42BDB7514E25A1BF0691 /* TestFixtureDirectory.swift in Sources */ = {isa = PBXBuildFile; fileRef = C81A42BDB7514E25A1BF0692 /* TestFixtureDirectory.swift */; };
 		B2744745AEC3151580B68BF1 /* HostedRecordingControlsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73A4552544AE0101E197C606 /* HostedRecordingControlsTests.swift */; };
 		A09E75C3AF1D4CC0EACE3670 /* OpenScribeCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A609D9E7F66672E1E60113B7 /* OpenScribeCore.swift */; };
 		B7FFA456C63F04859D1B2472 /* CompactLiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0F0D94D6B878C1D7BCA3F7 /* CompactLiveView.swift */; };
@@ -255,6 +256,7 @@
 		A12A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportedMediaAuthorityAdapter.swift; sourceTree = "<group>"; };
 		B01A3F920D148E6A9BCE201 /* BoundedAudioImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoundedAudioImport.swift; sourceTree = "<group>"; };
 		A22A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportedMediaAuthorityAdapterTests.swift; sourceTree = "<group>"; };
+		C81A42BDB7514E25A1BF0692 /* TestFixtureDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestFixtureDirectory.swift; sourceTree = "<group>"; };
 		73A4552544AE0101E197C606 /* HostedRecordingControlsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostedRecordingControlsTests.swift; sourceTree = "<group>"; };
 		A609D9E7F66672E1E60113B7 /* OpenScribeCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenScribeCore.swift; sourceTree = "<group>"; };
 		BC2B884506AEDD909F7A06DD /* AppTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTelemetry.swift; sourceTree = "<group>"; };
@@ -474,6 +476,7 @@
 				A6000FFF00000000000000A0 /* MeetBrowserSoundTests.swift */,
 				A6000FFF00000000000000C0 /* MeetBrowserTestSupport.swift */,
 				A22A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift */,
+				C81A42BDB7514E25A1BF0692 /* TestFixtureDirectory.swift */,
 				73A4552544AE0101E197C606 /* HostedRecordingControlsTests.swift */,
 				F5696F23409FC2574DF65AD5 /* FixtureSessionTests.swift */,
 				B0198AA144C943FF87190102 /* ConversationSidebarRowTests.swift */,
@@ -678,6 +681,7 @@
 				A6000FFF0000000000000090 /* MeetBrowserSoundTests.swift in Sources */,
 				A6000FFF00000000000000B0 /* MeetBrowserTestSupport.swift in Sources */,
 				A21A3F920D148E6A9BCE201 /* ImportedMediaAuthorityAdapterTests.swift in Sources */,
+				C81A42BDB7514E25A1BF0691 /* TestFixtureDirectory.swift in Sources */,
 				B2744745AEC3151580B68BF1 /* HostedRecordingControlsTests.swift in Sources */,
 				1F1D1AD4B3B9F501CC0AB5DF /* FixtureSessionTests.swift in Sources */,
 				B0198AA144C943FF87190101 /* ConversationSidebarRowTests.swift in Sources */,

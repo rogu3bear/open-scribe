@@ -1703,7 +1703,7 @@ final class RecorderPauseResumeTests: XCTestCase {
   }
 
   private func abandonRecordingAfterSystemAudioLoss() async throws -> AbandonedCapture {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       UUID().uuidString, isDirectory: true)
     let harness = try PauseHarness(managedRoot: root)
     await harness.controller.start()
@@ -1835,7 +1835,7 @@ final class RecorderPauseResumeTests: XCTestCase {
   }
 
   private func saveTwoConversations() async throws -> SavedLibrary {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       UUID().uuidString, isDirectory: true)
     let harness = try PauseHarness(managedRoot: root)
     var sessionIds: [String] = []
@@ -2373,7 +2373,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(harness.controller.phase, .saved)
     let sessionId = try XCTUnwrap(harness.captures.microphones.first).writer.authorization.sessionId
     let sourcePlan = try harness.preparation.playbackTimeline(sessionId: sessionId)
-    let exchange = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let exchange = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: exchange, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: exchange) }
     let package = exchange.appendingPathComponent("Call.openscribe", isDirectory: true)
@@ -2498,7 +2498,7 @@ final class RecorderPauseResumeTests: XCTestCase {
   func testTheDriftRunRecordsBothSourcesUntilItsDeadlineAndRefusesUnboundedRuns() async throws {
     let harness = try PauseHarness()
     defer { harness.removeFiles() }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     for seconds: UInt64 in [0, DriftRunProof.maximumSeconds + 1] {

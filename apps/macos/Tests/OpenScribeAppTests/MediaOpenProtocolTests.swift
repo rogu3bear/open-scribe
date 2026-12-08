@@ -160,7 +160,7 @@ final class MediaOpenProtocolTests: XCTestCase {
   }
 
   private func makeController() throws -> (NativeRecordingPreparation, URL) {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-media-open-tests", isDirectory: true)
       .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
     managedRoots.append(root)

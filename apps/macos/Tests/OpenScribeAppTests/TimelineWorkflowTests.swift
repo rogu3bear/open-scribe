@@ -5,7 +5,7 @@ import XCTest
 
 final class TimelineWorkflowTests: XCTestCase {
   func testDeletionWaitsForNativeMixdownAndCancellationKeepsTheAcceptedMix() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let capture = try TimelineRuntimeProof.capture(root: root)
     _ = try TimelineRuntimeProof.verify(root: root, sessionId: capture.sessionId)
@@ -30,7 +30,7 @@ final class TimelineWorkflowTests: XCTestCase {
 
   func testFailedNativeMixdownReleasesDeletionAdmissionAfterOutputCleanup() throws {
     enum InjectedFailure: Error { case encoding }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let capture = try TimelineRuntimeProof.capture(root: root)
     _ = try TimelineRuntimeProof.verify(root: root, sessionId: capture.sessionId)
@@ -51,7 +51,7 @@ final class TimelineWorkflowTests: XCTestCase {
   }
 
   func testTwoSegmentTracksRecoverAndRenderAtTheirOriginalOffsets() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let capture = try TimelineRuntimeProof.capture(root: root)
     let report = try TimelineRuntimeProof.verify(root: root, sessionId: capture.sessionId)
@@ -63,7 +63,7 @@ final class TimelineWorkflowTests: XCTestCase {
   }
 
   func testTimelineRejectsTimestampFreeCapture() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let capture = try TimelineRuntimeProof.capture(root: root)
     XCTAssertThrowsError(
@@ -71,7 +71,7 @@ final class TimelineWorkflowTests: XCTestCase {
   }
 
   func testRecoveredSourcesProduceAValidatedStereoMixWithoutReplacingTracks() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let capture = try TimelineRuntimeProof.capture(root: root)
     _ = try TimelineRuntimeProof.verify(root: root, sessionId: capture.sessionId)
@@ -112,7 +112,7 @@ final class TimelineWorkflowTests: XCTestCase {
   }
 
   func testSeekingRendersTheSameSamplesAsReadingFromTheStart() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let capture = try TimelineRuntimeProof.capture(root: root)
     _ = try TimelineRuntimeProof.verify(root: root, sessionId: capture.sessionId)
@@ -145,7 +145,7 @@ final class TimelineWorkflowTests: XCTestCase {
   /// beginning, middle, and end. The boundary gap stays inside the 100 ms
   /// limit. This capture is 32.25 seconds, so it is not a two-hour measurement.
   func testBothChannelsStayPlayableNearTheBeginningMiddleAndEnd() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let capture = try TimelineRuntimeProof.capture(root: root)
     let preparation = try NativeRecordingPreparation.open(managedRoot: root.path)
@@ -203,7 +203,7 @@ final class TimelineWorkflowTests: XCTestCase {
   }
 
   func testSourceDiscontinuityIsARealGapInRecoveredPlayback() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let capture = try TimelineRuntimeProof.capture(root: root)
     for (index, writer) in capture.writers.enumerated() {
