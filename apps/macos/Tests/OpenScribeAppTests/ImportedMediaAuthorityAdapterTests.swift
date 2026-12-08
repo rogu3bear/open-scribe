@@ -1613,6 +1613,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     let installed = await speech.install(record, from: URL(fileURLWithPath: modelPath))
     XCTAssertTrue(installed, speech.message ?? "")
     XCTAssertEqual(speech.installedModel?.modelId, "whisper-small.en-q5_1")
+    if installed { try InstalledSpeechFixture.remember(record, in: importRoot) }
     let finished = await waitUntil(timeoutNanoseconds: 180_000_000_000) {
       if case .finished = scheduler.state(for: sessionId) { return true }
       return false
@@ -2904,7 +2905,8 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       title: "Afternoon meeting", sourceURL: afternoonSource)
     XCTAssertNotEqual(morning.sessionId, afternoon.sessionId)
     let record = try XCTUnwrap(speech.models.first { $0.modelId == "whisper-small.en-q5_1" })
-    let installed = await speech.install(record, from: modelURL)
+    let installed = try await InstalledSpeechFixture.prepare(
+      record, in: managedRoot, speech: speech, source: modelURL)
     XCTAssertTrue(installed, speech.message ?? "")
     let sessionIds = [morning.sessionId, afternoon.sessionId]
     let transcribed = await waitUntil(timeoutNanoseconds: 180_000_000_000) {

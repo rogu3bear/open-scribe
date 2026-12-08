@@ -431,10 +431,10 @@ final class TranscriptLibraryModelTests: XCTestCase {
     XCTAssertNil(limited.message)
   }
 
-  private func capturedSession() throws -> (
+  private func capturedSession(in directory: URL = testFixtureDirectory) throws -> (
     root: URL, sessionId: String, capture: TimelineRuntimeProof.Capture
   ) {
-    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
+    let root = directory.appendingPathComponent(UUID().uuidString)
     let capture = try TimelineRuntimeProof.capture(root: root)
     _ = try TimelineRuntimeProof.verify(root: root, sessionId: capture.sessionId)
     return (root, capture.sessionId, capture)
@@ -718,7 +718,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
   /// what removes the conversation. That recovery stores no Trash URL. The
   /// URL returned by `systemTrash` is the only item removed.
   func testLaunchRecoverySettlesASystemTrashMoveThatStoppedBeforeCompletion() async throws {
-    let (root, sessionId, capture) = try capturedSession()
+    let (root, sessionId, capture) = try capturedSession(in: FileManager.default.temporaryDirectory)
     var trashedSession: URL?
     defer {
       if let trashedSession, self.removableSystemTrashChild(trashedSession, sessionId: sessionId) {

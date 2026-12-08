@@ -4593,7 +4593,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// The moved directory is removed after its digest is checked. The Trash
   /// folder itself is not removed.
   func testHostedDeletionConfirmUsesSystemTrash() async throws {
-    let root = testFixtureDirectory.appendingPathComponent(
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
       "open-scribe-system-trash-host-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let package = root.appendingPathComponent("Stored.openscribe")

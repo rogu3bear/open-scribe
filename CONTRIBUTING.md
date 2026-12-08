@@ -43,6 +43,9 @@ Keep at least 1 GiB free on the test volume after installing the 190 MB speech
 model and creating media. The 2048 MiB default allows for both.
 The real disk-full cases mount their own bounded 96 MiB sparse image outside
 the RAM volume so each attachment can be cleaned up independently.
+The two system Trash tests use the startup volume. The model-install and queue
+wakeup cases install the pinned file normally. Four downstream speech workflows
+can reuse independently verified APFS clones of that installation.
 
 For a contributor candidate, commit the coherent slice after its focused checks,
 then run the single source/build/test entry on that clean commit. Measure existing
