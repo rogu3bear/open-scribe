@@ -171,6 +171,11 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
     }
     let finalHostTime = await drainAndFinishStop()
     if let firstError {
+      // This adapter has drained its own queue even when the platform's
+      // stop or detach failed. Preserve its last frames before reporting loss.
+      if finalHostTime != nil, let writer = core.writer as? ManagedSegmentWriting {
+        try writer.synchronizePendingAudio()
+      }
       throw firstError
     }
     return finalHostTime

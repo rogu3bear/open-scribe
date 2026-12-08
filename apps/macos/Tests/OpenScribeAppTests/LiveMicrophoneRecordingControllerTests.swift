@@ -270,7 +270,9 @@ private actor SystemAudioStopGate {
 }
 
 private final class SegmentWriterFake: ManagedSegmentWriting, @unchecked Sendable {
-  func synchronizePendingAudio() throws {}
+  private(set) var pendingAudioFlushes = 0
+
+  func synchronizePendingAudio() throws { pendingAudioFlushes += 1 }
 
   let authorization: NativeMediaOpenAuthorization
 
@@ -1195,6 +1197,8 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
     XCTAssertEqual(controller.phase, .failed)
     XCTAssertEqual(controller.failureCode, "system-audio-stop")
+    XCTAssertEqual(microphoneWriter.pendingAudioFlushes, 1)
+    XCTAssertEqual(systemWriter.pendingAudioFlushes, 0)
     XCTAssertEqual(preparation.sealedSegmentCount, 0)
     XCTAssertEqual(preparation.interruptionReasons, [.captureFailed])
     XCTAssertEqual(microphone.stopCount, 1)

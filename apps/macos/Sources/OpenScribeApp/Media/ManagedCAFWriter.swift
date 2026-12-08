@@ -192,13 +192,13 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
   }
 
   func synchronizePendingAudio() throws {
-    guard file != nil else { throw ManagedCAFWriterError.alreadySealed }
     if synchronizedFrameCount < finalSampleCount { try synchronize() }
   }
 
   func firstSampleReceipt(hostTime: UInt64, frameCount: UInt64) throws
     -> NativeFirstSampleReceipt
   {
+    guard file != nil else { throw ManagedCAFWriterError.alreadySealed }
     try synchronizePendingAudio()
     return NativeFirstSampleReceipt(
       sessionId: authorization.sessionId,
