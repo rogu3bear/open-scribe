@@ -12,11 +12,26 @@ F_ALLOCATEALL = 4
 F_ALLOCATEPERSIST = 8
 F_PEOFPOSMODE = 3
 
+def same_absolute_path?(path, expected)
+  path.is_a?(String) && path.start_with?('/') && File.identical?(path, expected)
+end
+
+def fixture_attachment?(images, image_path, mount_path)
+  images.any? do |entry|
+    entry['owner-uid'] == Process.euid &&
+      same_absolute_path?(entry['image-path'], image_path) &&
+      entry.fetch('system-entities').any? do |entity|
+        same_absolute_path?(entity['mount-point'], mount_path)
+      end
+  end
+end
+
 def owned_volume(volume, proof_root)
   raise 'volume is not isolated from the host' if File.stat(volume).dev == File.stat(proof_root).dev
 
   root = File.realpath(proof_root)
-  raise 'unexpected volume path' if File.symlink?(volume) || File.realpath(volume) != File.join(root, 'volume')
+  mount_path = File.join(root, 'volume')
+  raise 'unexpected volume path' if File.symlink?(volume) || File.realpath(volume) != mount_path
 
   image_path = File.join(root, 'pressure.sparseimage')
   image = File.lstat(image_path)
@@ -24,14 +39,12 @@ def owned_volume(volume, proof_root)
 
   attached, inquiry = Open3.capture2('/usr/bin/hdiutil', 'info', '-plist')
   info, decoded = Open3.capture2('/usr/bin/plutil', '-convert', 'json', '-o', '-', '-', stdin_data: attached)
-  unless inquiry.success? && decoded.success? && JSON.parse(info).fetch('images').any? { |entry|
-    entry['image-path'] == image_path && entry['owner-uid'] == Process.euid &&
-      entry.fetch('system-entities').any? { |entity| entity['mount-point'] == File.join(root, 'volume') }
-  }
+  unless inquiry.success? && decoded.success? &&
+         fixture_attachment?(JSON.parse(info).fetch('images'), image_path, mount_path)
     raise 'mounted volume does not belong to the fixture sparse image'
   end
 
-  File.join(root, 'volume')
+  mount_path
 end
 
 def available_bytes(volume)
@@ -145,13 +158,15 @@ def fill_owned_directory(directory, available)
   end
 end
 
-begin
-  volume, proof_root = ARGV
-  raise 'usage: m1_fill_volume.rb VOLUME PROOF_ROOT' unless ARGV.length == 2
+if $PROGRAM_NAME == __FILE__
+  begin
+    volume, proof_root = ARGV
+    raise 'usage: m1_fill_volume.rb VOLUME PROOF_ROOT' unless ARGV.length == 2
 
-  volume = owned_volume(volume, proof_root)
-  fill_owned_directory(File.join(volume, 'owned-pressure-fill'), available_bytes(volume))
-rescue StandardError => error
-  warn "M1_VOLUME_RED: #{error.message}"
-  exit 1
+    volume = owned_volume(volume, proof_root)
+    fill_owned_directory(File.join(volume, 'owned-pressure-fill'), available_bytes(volume))
+  rescue StandardError => error
+    warn "M1_VOLUME_RED: #{error.message}"
+    exit 1
+  end
 end

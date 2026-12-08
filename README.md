@@ -48,8 +48,8 @@ Run the founding structure gate:
 ./script/check.sh --scaffold
 ```
 
-Build and qualify one clean, committed contributor candidate (choose a measured
-Disk Guard allowance as described in [Contributing](CONTRIBUTING.md)):
+Build and qualify one clean, committed contributor candidate using the staged
+speech fixtures and Disk Guard allowance described in [Contributing](CONTRIBUTING.md).
 
 ```bash
 candidate="$PWD/apps/macos/.build/candidates/$(git rev-parse HEAD)/candidate.json"
@@ -59,8 +59,8 @@ disk-guard run --budget-gb <measured> --volume "$PWD" -- ./script/check.sh --can
 
 The first command builds one unsigned app and test bundle, runs source and web
 checks, all native tests, synthetic recovery, and the thirteen permission-free
-M1 failure cases. The matrix includes an owned 1.5 GiB sparse APFS image for
-ENOSPC; account for that growth in the allowance. It uses synthetic capture
+M1 failure cases. The matrix reserves space on an owned 96 MiB sparse APFS
+image for the real ENOSPC check. It uses synthetic capture
 adapters and never starts the separate real-device controls case.
 The second command reruns recorder components with `test-without-building`
 against the recorded artifact. All
