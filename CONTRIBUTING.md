@@ -39,6 +39,8 @@ libraries, model installations and media on a verified APFS RAM disk. The
 `OPEN_SCRIBE_STORE_RAM_MIB` size applies to these runs too. Use
 `OPEN_SCRIBE_XCTEST_RAM=0` to run them in macOS temporary storage. Xcode's
 build products and result bundles stay at their usual locations.
+Keep at least 1 GiB free on the test volume after installing the 190 MB speech
+model and creating media. The 2048 MiB default allows for both.
 
 For a contributor candidate, commit the coherent slice after its focused checks,
 then run the single source/build/test entry on that clean commit. Measure existing

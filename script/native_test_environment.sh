@@ -13,6 +13,8 @@ native_test_environment() {
 	export TEST_RUNNER_OPEN_SCRIBE_CONTEXT_LIVE_CAPTURE=0
 	if [[ -n "${1:-}" ]]; then
 		export TEST_RUNNER_OPEN_SCRIBE_FIXTURE_DIRECTORY="$parent"
+	else
+		unset TEST_RUNNER_OPEN_SCRIBE_FIXTURE_DIRECTORY OPEN_SCRIBE_FIXTURE_DIRECTORY
 	fi
 	printf 'NATIVE_TEST_ISOLATION: root=%s preferences=%s\n' \
 		"$isolated_root" "$TEST_RUNNER_OPEN_SCRIBE_PROOF_PREFERENCES"
