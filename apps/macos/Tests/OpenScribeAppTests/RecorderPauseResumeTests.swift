@@ -226,6 +226,36 @@ final class RecorderPauseResumeTests: XCTestCase {
     return try XCTUnwrap(size).uint64Value
   }
 
+  func testQuitSealsSurvivingAudioWhileReconnectPermissionIsPending() async throws {
+    let device = MicrophoneDeviceIdentity(uniqueID: "selected-microphone", localizedName: "Mic")
+    let harness = try PauseHarness(microphoneDeviceProbe: { device })
+    defer { harness.removeFiles() }
+    let recorder = harness.controller
+    _ = try await captureAndRetireMicrophone(harness)
+    let id = try XCTUnwrap(recorder.activeSessionId)
+    let gate = PauseStartGate(description: "Reconnect permission sheet")
+    harness.permission.currentState = .notDetermined
+    harness.permission.requestGate = gate
+    recorder.reconnectMicrophone()
+    await fulfillment(of: [gate.entered], timeout: 4)
+    let didReply = expectation(description: "Sealed without waiting for permission")
+    XCTAssertEqual(recorder.requestTermination { allowed in
+      XCTAssertTrue(allowed)
+      XCTAssertEqual(recorder.phase, .saved)
+      didReply.fulfill()
+    }, .terminateLater)
+    await fulfillment(of: [didReply], timeout: 4)
+    let reopened = try NativeRecordingPreparation.open(managedRoot: harness.root.path)
+    XCTAssertEqual(try reopened.recorderDetail(sessionId: id).lifecycle, .readyForReview)
+    XCTAssertEqual(try reopened.playbackTimeline(sessionId: id).reduce(0) { $0 + $1.sampleCount }, 96_000)
+    harness.permission.currentState = .authorized
+    await gate.release()
+    await settle()
+    XCTAssertEqual(recorder.phase, .saved)
+    XCTAssertEqual(harness.captures.microphones.count, 1)
+    await harness.waitForMixdown()
+  }
+
   func testRestoreFailureBeforeFirstSampleLeavesReconnectAvailable() async throws {
     for failure in [MicrophoneSourceHealthEvent.routeInterrupted, .writerFailed] {
       let device = MicrophoneDeviceIdentity(uniqueID: "selected-microphone", localizedName: "Mic")

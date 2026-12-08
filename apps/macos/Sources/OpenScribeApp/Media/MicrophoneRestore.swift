@@ -17,6 +17,7 @@ struct MicrophoneRestoreState {
   var task: Task<Void, Never>?
   var sampleGate: RestoreSampleGate?
   var permissionTask: Task<Void, Never>?
+  var waitingForPermission = false
   /// Changes with every restore so a late callback cannot reach a later one.
   var generation = UUID()
   var cancelled = false
@@ -34,10 +35,21 @@ struct MicrophoneRestoreState {
     self.monitor = monitor
   }
 
-  /// Clears the restore with its session. A running restore keeps its task
-  /// and generation so it still recognizes itself when it resumes.
+  /// This restore has opened no media and written no journal event. The
+  /// system sheet may outlive the session; its answer must not restart it.
+  mutating func cancelPendingPermission() {
+    guard waitingForPermission else { return }
+    generation = UUID()
+    waitingForPermission = false
+    task?.cancel()
+    task = nil
+  }
+
+  /// A restore that already passed preflight keeps its task and generation
+  /// so it still recognizes itself when it resumes.
   mutating func endSession() {
     monitor.cancel()
+    cancelPendingPermission()
     pendingDifferentDevice = nil
     sealedWriter = nil
     capture = nil
@@ -113,6 +125,7 @@ extension LiveMicrophoneRecordingController {
   /// already accepted is kept.
   func cancelRestoreForStop() {
     restore.monitor.cancel()
+    restore.cancelPendingPermission()
     guard restore.task != nil || restore.segmentOpen else { return }
     restore.cancelled = true
     restore.sampleGate?.resume(false)
@@ -220,10 +233,11 @@ extension LiveMicrophoneRecordingController {
     var permissionState = permission.currentState
     if permissionState == .notDetermined {
       notice = .microphoneAccessNeededToRejoin
+      restore.waitingForPermission = true
       permissionState = await permission.request()
-      guard restore.generation == generation, !restore.cancelled, showsReconnect else {
-        return
-      }
+      guard restore.generation == generation else { return }
+      restore.waitingForPermission = false
+      guard !restore.cancelled, showsReconnect else { return }
     }
     if permissionState == .notDetermined {
       notice = .microphoneAccessNeededToRejoin
