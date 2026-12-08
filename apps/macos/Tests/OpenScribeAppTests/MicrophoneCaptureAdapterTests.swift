@@ -340,6 +340,50 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
     XCTAssertGreaterThan(media.length, 0)
   }
 
+  func testSegmentedMicrophoneRecordsBothStereoInputChannels() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    managedRoots.append(root)
+    let library = try NativeRecordingPreparation.open(managedRoot: root.path)
+    let session = try library.prepareSessionWithRequiredSources(
+      title: "Stereo microphone", requiredSources: [.microphone])
+    let now = mach_absolute_time()
+    try SegmentedCAFWriter.anchor(preparation: library, sessionId: session.sessionId, hostAnchor: now)
+    let authorization = try library.authorizeInitialMedia(
+      sessionId: session.sessionId, sourceKind: .microphone, sourceDisplayName: "Stereo microphone")
+    let file = try ManagedCAFWriter(authorization: authorization)
+    _ = try library.acceptMediaOpen(receipt: file.receipt())
+    let writer = SegmentedCAFWriter(current: file, preparation: library)
+    let input = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2))
+    let backend = FakeMicrophoneBackend(inputFormat: input)
+    let adapter = MicrophoneCaptureAdapter(backend: backend, writer: writer)
+    let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: input, frameCapacity: 4_410))
+    buffer.frameLength = buffer.frameCapacity
+    let samples = try XCTUnwrap(buffer.floatChannelData)
+    for i in 0..<Int(buffer.frameLength) {
+      samples[0][i] = i < 2_205 ? 0.5 : 0
+      samples[1][i] = i < 2_205 ? 0 : -0.5
+    }
+    try adapter.start(onFirstSample: { _ in }, onFailure: { XCTFail("Stereo microphone failed: \($0)") })
+    backend.emit(buffer, hostTime: now)
+    adapter.waitForAcceptedAudio()
+    let end = try XCTUnwrap(adapter.stop())
+    let receipt = try XCTUnwrap(writer.firstAcceptedReceipt())
+    XCTAssertEqual(receipt.trackId, authorization.trackId)
+    _ = try library.confirmRecording(sessionId: session.sessionId)
+    _ = try library.sealSegment(receipt: writer.sealSegmentReceipt(finalSampleHostTime: end))
+    let saved = try AVAudioFile(forReading: URL(fileURLWithPath: authorization.absolutePath))
+    XCTAssertEqual(saved.processingFormat.channelCount, 1)
+    XCTAssertEqual(saved.processingFormat.sampleRate, 48_000)
+    let decoded = try XCTUnwrap(AVAudioPCMBuffer(
+      pcmFormat: saved.processingFormat, frameCapacity: AVAudioFrameCount(saved.length)))
+    try saved.read(into: decoded)
+    let mono = try XCTUnwrap(decoded.floatChannelData?[0])
+    XCTAssertGreaterThan(decoded.frameLength, 4_000)
+    guard decoded.frameLength > 4_000 else { return }
+    XCTAssertGreaterThan(mono[1_000], 0.1)
+    XCTAssertLessThan(mono[3_500], -0.1)
+  }
+
   func testNinetySixKilohertzMonoBufferProducesDurableFrames() throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("open-scribe-microphone-tests", isDirectory: true)

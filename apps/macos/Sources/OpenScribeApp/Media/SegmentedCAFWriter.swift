@@ -180,13 +180,15 @@ final class SegmentedCAFWriter: ManagedSegmentWriting, @unchecked Sendable {
   }
 
   private func normalize(_ input: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
-    guard input.format.channelCount == format.channelCount else {
+    let downmixToMono = format.channelCount == 1 && input.format.channelCount > 1
+    guard input.format.channelCount == format.channelCount || downmixToMono else {
       throw ManagedCAFWriterError.unsupportedAuthorization
     }
     if input.format == format { return input }
     if converter?.inputFormat != input.format {
       converter = AVAudioConverter(from: input.format, to: format)
       converter?.primeMethod = .none
+      if downmixToMono { converter?.downmix = true }
     }
     guard let converter,
       let output = AVAudioPCMBuffer(
