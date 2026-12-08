@@ -62,6 +62,8 @@ final class SegmentedCAFWriter: ManagedSegmentWriting, @unchecked Sendable {
 
   func receipt() throws -> NativeMediaOpenReceipt { try currentWriter().receipt() }
 
+  func synchronizePendingAudio() throws { try currentWriter().synchronizePendingAudio() }
+
   /// The receipt of the segment whose accepted first sample begins at or before
   /// `hostTime`; a host time before every accepted sample names the first
   /// segment. Rust accepted every receipt here before it was published, and a

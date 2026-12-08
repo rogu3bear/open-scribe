@@ -15,6 +15,31 @@ final class MediaOpenProtocolTests: XCTestCase {
     try super.tearDownWithError()
   }
 
+  func testCaptureCheckpointsFirstSampleThenBoundsTheUnflushedAudioAndSealsTheTail() throws {
+    let (controller, _) = try makeController()
+    let session = try controller.prepareSessionWithRequiredSources(
+      title: "Capture checkpoints", requiredSources: [.microphone])
+    let authorization = try controller.authorizeInitialMedia(
+      sessionId: session.sessionId, sourceKind: .microphone, sourceDisplayName: "Test microphone")
+    let writer = try ManagedCAFWriter(authorization: authorization)
+    let packet = try TimelineRuntimeProof.buffer(frames: 2_400, value: 8192)
+    try writer.writeCapturedBuffer(packet)
+    XCTAssertEqual(writer.synchronizedFrameCount, 2_400)
+    for _ in 0..<4 { try writer.writeCapturedBuffer(packet) }
+    XCTAssertEqual(writer.synchronizedFrameCount, 2_400)
+    try writer.writeCapturedBuffer(packet)
+    XCTAssertEqual(writer.synchronizedFrameCount, 14_400)
+    try writer.writeCapturedBuffer(packet)
+    _ = try writer.firstSampleReceipt(hostTime: 42_000, frameCount: 2_400)
+    XCTAssertEqual(writer.synchronizedFrameCount, 16_800)
+    try writer.writeCapturedBuffer(packet)
+    let sealed = try writer.sealSegmentReceipt(finalSampleHostTime: 52_000)
+    XCTAssertEqual(writer.synchronizedFrameCount, 19_200)
+    let media = try AVAudioFile(forReading: URL(fileURLWithPath: authorization.absolutePath))
+    XCTAssertEqual(UInt64(media.length), sealed.finalSampleCount)
+    XCTAssertEqual(media.length, 19_200)
+  }
+
   func testSwiftCAFWriterRoundTripsCoarseEvidenceWithoutRecording() throws {
     let (controller, root) = try makeController()
     let prepared = try controller.prepareSessionWithRequiredSources(

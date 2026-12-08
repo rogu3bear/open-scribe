@@ -54,6 +54,7 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
   private let fileURL: URL
   private var converters: [String: AVAudioConverter] = [:]
   private var finalSampleCount: UInt64 = 0
+  private(set) var synchronizedFrameCount: UInt64 = 0
   private var sealedFinalSampleHostTime: UInt64?
   private var sealedReceipt: NativeSealSegmentReceipt?
 
@@ -116,9 +117,7 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
         samples[channel][index] = (phase - 128) * 128
       }
     }
-    try file.write(from: buffer)
-    finalSampleCount += UInt64(frameCount)
-    try synchronize()
+    try append(buffer, to: file)
   }
 
   @discardableResult
@@ -162,10 +161,20 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
     guard output.frameLength > 0 else {
       throw ManagedCAFWriterError.conversionFailed
     }
-    try file.write(from: output)
-    finalSampleCount += UInt64(output.frameLength)
-    try synchronize()
+    try append(output, to: file)
     return output.frameLength
+  }
+
+  private func append(_ buffer: AVAudioPCMBuffer, to file: AVAudioFile) throws {
+    try file.write(from: buffer)
+    finalSampleCount += UInt64(buffer.frameLength)
+    // Small capture callbacks often share a filesystem page. Flush the first
+    // buffer immediately, then at least once per quarter second of audio.
+    // Receipt and seal boundaries also flush any trailing frames.
+    let checkpointFrames = UInt64(authorization.sampleRateHz) / 4
+    if synchronizedFrameCount == 0 || finalSampleCount - synchronizedFrameCount >= checkpointFrames {
+      try synchronize()
+    }
   }
 
   func receipt() throws -> NativeMediaOpenReceipt {
@@ -182,10 +191,15 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
     )
   }
 
+  func synchronizePendingAudio() throws {
+    guard file != nil else { throw ManagedCAFWriterError.alreadySealed }
+    if synchronizedFrameCount < finalSampleCount { try synchronize() }
+  }
+
   func firstSampleReceipt(hostTime: UInt64, frameCount: UInt64) throws
     -> NativeFirstSampleReceipt
   {
-    guard file != nil else { throw ManagedCAFWriterError.alreadySealed }
+    try synchronizePendingAudio()
     return NativeFirstSampleReceipt(
       sessionId: authorization.sessionId,
       trackId: authorization.trackId,
@@ -240,5 +254,6 @@ final class ManagedCAFWriter: CapturedAudioWriting, @unchecked Sendable {
     let handle = try FileHandle(forUpdating: fileURL)
     try handle.synchronize()
     try handle.close()
+    synchronizedFrameCount = finalSampleCount
   }
 }

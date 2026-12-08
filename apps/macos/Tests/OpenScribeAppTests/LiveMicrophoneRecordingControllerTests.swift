@@ -270,6 +270,8 @@ private actor SystemAudioStopGate {
 }
 
 private final class SegmentWriterFake: ManagedSegmentWriting, @unchecked Sendable {
+  func synchronizePendingAudio() throws {}
+
   let authorization: NativeMediaOpenAuthorization
 
   init(authorization: NativeMediaOpenAuthorization) {

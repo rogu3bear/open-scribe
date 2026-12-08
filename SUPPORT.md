@@ -26,10 +26,17 @@ choosing a recipient. Export is not repair or proof that an operation succeeded.
 
 ## Storage and recovery
 
-The ordinary development library resolves beneath the current account's
-Application Support directory as `Open Scribe`. A sandboxed build can resolve
-it inside its app container. Proof/test launches use separate explicit roots.
+The installed app uses `Open Scribe` in the current account's Application
+Support directory. An uninstalled debug app and its paired Meet relay use
+`Open Scribe Development`. A sandboxed build can resolve its library inside
+its app container. Proof/test launches use separate explicit roots.
 Never use the ordinary library as a verification fixture.
+
+The recorder synchronizes the first sample of each segment and flushes the
+tail when sealing it. Between those boundaries it synchronizes at least every
+quarter second of incoming audio. An abrupt power loss can affect the latest
+audio since the previous flush. The Meet relay acknowledges each browser
+packet after that packet has been synchronized.
 
 Source audio, session files, `Library.sqlite3`, SQLite companions, journals,
 models and preferences have separate roles. Do not replace the database, edit

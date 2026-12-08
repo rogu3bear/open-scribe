@@ -9,6 +9,7 @@ typealias SystemAudioFailureHandler = @Sendable (SystemAudioCaptureAdapterError)
 
 protocol ManagedSegmentWriting: CapturedAudioWriting {
   var authorization: NativeMediaOpenAuthorization { get }
+  func synchronizePendingAudio() throws
   func receipt() throws -> NativeMediaOpenReceipt
   func sealSegmentReceipt(finalSampleHostTime: UInt64) throws -> NativeSealSegmentReceipt
   /// Rust's durable acceptance of `segmentId`'s first sample when this writer
