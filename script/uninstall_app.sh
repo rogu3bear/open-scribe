@@ -16,6 +16,7 @@ destination="/Applications/Open Scribe.app"
 	exit 64
 }
 
+lock_local_installation "$destination"
 quit_registered_copies
 
 tccutil reset All "$bundle_id"

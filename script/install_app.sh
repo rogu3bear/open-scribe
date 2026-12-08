@@ -30,12 +30,7 @@ source_app="${1:-$default_source}"
 	exit 64
 }
 
-quit_registered_copies
-
-rm -rf "$destination"
-ditto "$source_app" "$destination"
-"$script_dir/sign_local_app.sh" "$destination"
-register_installed_copy "$destination"
+install_local_copy "$source_app" "$destination" "$script_dir"
 
 printf 'INSTALLED %s\n' "$destination"
 printf 'REGISTERED\n%s\n' "$destination"

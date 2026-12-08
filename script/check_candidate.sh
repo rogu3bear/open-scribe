@@ -25,6 +25,7 @@ fi
 source_checks() {
 	node --test extension/meet/meet.test.cjs tools/meet-audio-proof/audio/check-tones.test.mjs
 	bash "$script_dir/check_meet_relay.sh"
+	bash "$script_dir/check_local_install.sh"
 	"$script_dir/check_candidate_record.sh"
 	ruby "$script_dir/check_macos_build_configuration_test.rb"
 	bash "$script_dir/check_m1_operator_snapshot.sh"

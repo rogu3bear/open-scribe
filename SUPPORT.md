@@ -90,8 +90,9 @@ See [model authority](docs/models/README.md).
 ## Installation, removal and documents
 
 Use [isolated contributor qualification](CONTRIBUTING.md). The local
-`install_app.sh` replaces `/Applications/Open Scribe.app`, signs it with the
-local Developer ID, and verifies that Launch Services lists it as the only
+`install_app.sh` stages and signs a copy with the local Developer ID, then
+replaces `/Applications/Open Scribe.app`. It restores the previous installation
+if registration fails. It verifies that Launch Services lists it as the only
 copy with bundle ID `app.open-scribe.dev`. Build outputs and backups are
 preserved. The microphone grant survives the next build with the same signing
 identity. Screen Recording can still ask again after the executable changes.
