@@ -1,15 +1,11 @@
 use super::*;
 use crate::TranscriptionRunIdentity;
-use crate::transcripts::tests::{Fixture, complete_all, identity, imported_fixture, plan};
+use crate::transcripts::test_support::{
+    Fixture, complete_all, identity, plan, transcribed_fixture,
+};
 
 fn transcribed() -> (Fixture, String) {
-    let mut fixture = imported_fixture(144_000);
-    let run = fixture
-        .store
-        .begin_transcription_run(&identity(&fixture, "options-a"), &plan())
-        .unwrap();
-    let revision = complete_all(&mut fixture, &run, ["alpha", "bravo"]);
-    (fixture, revision)
+    transcribed_fixture("options-a", ["alpha", "bravo"])
 }
 
 fn state(fixture: &Fixture, reference: &EvidenceRef) -> ResolutionState {
@@ -135,7 +131,12 @@ fn audio_ranges_recheck_the_sealed_bytes_and_deletion_is_reported() {
         .store
         .cite_transcript_segment(
             &session,
-            &fixture.store.transcript_document(&session).unwrap()[0].revision_id,
+            &fixture
+                .store
+                .conversation_document(&session, crate::DocumentScope::FinalOnly)
+                .map(|document| document.segments)
+                .unwrap()[0]
+                .revision_id,
             0,
         )
         .unwrap();

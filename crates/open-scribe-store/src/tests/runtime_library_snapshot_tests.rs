@@ -49,6 +49,15 @@ fn runtime_library_snapshot_projects_recording_timer_and_required_sources() {
         .current_session
         .unwrap();
     assert_eq!(interrupted.lifecycle, "interrupted");
+    assert!(
+        interrupted.preserved_audio,
+        "accepted samples are audio a later launch recovers"
+    );
+    assert!(interrupted.can_move_to_trash);
+    assert!(
+        !current.can_move_to_trash,
+        "an open capture is never offered for Trash"
+    );
     assert_eq!(
         interrupted.interruption_reason,
         Some(SessionInterruptionReason::CaptureFailed)
@@ -101,6 +110,10 @@ fn an_older_interrupted_session_stays_listed_beside_a_newer_one() {
     assert_eq!(listed.session_id, older);
     assert_eq!(listed.lifecycle, "interrupted");
     assert!(listed.playable_media.is_none());
+    for attempt in [&current, listed] {
+        assert!(!attempt.preserved_audio, "a start failure kept no audio");
+        assert!(attempt.can_move_to_trash);
+    }
 }
 
 #[test]
@@ -240,14 +253,16 @@ fn runtime_library_snapshot_reads_session_and_sources_from_one_database_moment()
         })
         .unwrap();
 
-    if let Some(current) = snapshot.current_session {
-        assert!(
-            current.lifecycle != "recording"
-                || current
-                    .sources
-                    .iter()
-                    .all(|source| source.lifecycle == "capturing"),
-            "one snapshot combined a pre-seal Recording session with post-seal source state"
-        );
+    let current = snapshot.current_session.unwrap();
+    assert_eq!(current.session_id, prepared.session_id);
+    assert_eq!(current.lifecycle, "recording");
+    assert_eq!(current.sources.len(), 2);
+    for kind in [MediaSourceKind::Microphone, MediaSourceKind::SystemAudio] {
+        let source = current
+            .sources
+            .iter()
+            .find(|source| source.kind == kind)
+            .unwrap();
+        assert_eq!(source.lifecycle, "capturing");
     }
 }

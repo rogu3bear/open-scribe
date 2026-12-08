@@ -8,11 +8,12 @@
 //! produced from its leased bytes; Rust rehashes the original and checks the
 //! companion's format and exact sample count before reading it.
 
-use super::import::{COMPRESSED_IMPORT_MEDIA_FORMAT, ImportedPlaybackLease};
+use super::import::ImportedPlaybackLease;
 use super::{
     MEDIA_FORMAT_CAF_PCM_S16LE, MEDIA_SAMPLE_RATE_HZ, SessionStore, StoreError, inspect_pcm_caf,
+    lowercase_hex, missing_row, sha256_file_at,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{MEDIA_FORMAT_M4A_ALAC_OR_AAC, SessionId};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
@@ -21,8 +22,6 @@ use std::path::Path;
 /// A positive placement gap larger than one 48 kHz frame starts a new span.
 const SPAN_GAP_NANOSECONDS: i64 = 1_000_000_000 / MEDIA_SAMPLE_RATE_HZ as i64 + 1;
 
-/// One sealed segment placed on the session timeline: source ID, segment ID,
-/// start and preceding gap in nanoseconds, frame count, and channel count.
 type PlacedSegment = (String, String, i64, i64, u64, u16);
 
 /// Content-free reasons a derived companion cannot represent its sealed source.
@@ -94,7 +93,7 @@ pub fn transcription_input_digest(
             .as_bytes(),
         );
     }
-    hex(&hasher.finalize())
+    lowercase_hex(&hasher.finalize())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -156,7 +155,7 @@ impl SessionStore {
                 rusqlite::params![
                     &session.0,
                     MEDIA_FORMAT_CAF_PCM_S16LE,
-                    COMPRESSED_IMPORT_MEDIA_FORMAT
+                    MEDIA_FORMAT_M4A_ALAC_OR_AAC
                 ],
                 |row| row.get::<_, String>(0),
             )?
@@ -176,12 +175,7 @@ impl SessionStore {
                 [&session.0],
                 |row| row.get(0),
             )
-            .map_err(|error| match error {
-                rusqlite::Error::QueryReturnedNoRows => {
-                    StoreError::InvalidState("session is not saved for review")
-                }
-                other => StoreError::Sqlite(other),
-            })?;
+            .map_err(missing_row("session is not saved for review"))?;
         let (placed, compressed) = if origin == "import" {
             self.imported_placement(session, track_id)?
         } else {
@@ -323,7 +317,7 @@ impl SessionStore {
             ));
         }
         let lease = self.lease_imported_playback(&input.session_id)?;
-        if lease.media_format() != COMPRESSED_IMPORT_MEDIA_FORMAT {
+        if lease.media_format() != MEDIA_FORMAT_M4A_ALAC_OR_AAC {
             return Err(StoreError::IntegrityMismatch(
                 "imported media changed format since planning",
             ));
@@ -396,7 +390,7 @@ impl SessionStore {
                     &session.0,
                     track_id,
                     MEDIA_FORMAT_CAF_PCM_S16LE,
-                    COMPRESSED_IMPORT_MEDIA_FORMAT
+                    MEDIA_FORMAT_M4A_ALAC_OR_AAC
                 ],
                 |row| {
                     Ok((
@@ -416,7 +410,7 @@ impl SessionStore {
         }
         let compressed = rows
             .first()
-            .is_some_and(|row| row.4 == COMPRESSED_IMPORT_MEDIA_FORMAT);
+            .is_some_and(|row| row.4 == MEDIA_FORMAT_M4A_ALAC_OR_AAC);
         let placed = rows
             .into_iter()
             .map(|(source_id, segment_id, frames, channels, _)| {
@@ -449,8 +443,10 @@ impl SessionStore {
         let channels = self.connection.query_row(
             "SELECT json_extract(payload_json, '$.original_media.channel_count')
              FROM session_events
-             WHERE session_id = ?1 AND event_kind = 'media_imported'
-               AND json_extract(payload_json, '$.segment_id') = ?2",
+             WHERE session_id = ?1
+               AND event_kind IN ('media_imported', 'segment_restored')
+               AND json_extract(payload_json, '$.segment_id') = ?2
+               AND json_extract(payload_json, '$.original_media.channel_count') IN (1, 2)",
             [&session.0, segment_id],
             |row| row.get::<_, Option<i64>>(0),
         );
@@ -508,18 +504,8 @@ fn verify_sealed_bytes(
             "sealed segment format changed since sealing",
         ));
     }
-    let mut hasher = Sha256::new();
-    let mut offset = 0_u64;
-    let mut buffer = vec![0_u8; 1 << 20];
-    while offset < length {
-        let read = lease.file().read_at(&mut buffer, offset)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-        offset += read as u64;
-    }
-    if offset != length || hex(&hasher.finalize()) != segment.digest_sha256 {
+    let (digest, read) = sha256_file_at(lease.file(), length)?;
+    if read != length || digest != segment.digest_sha256 {
         return Err(StoreError::IntegrityMismatch(
             "sealed segment bytes differ from their sealed digest",
         ));
@@ -570,30 +556,10 @@ impl SealedTrackReader {
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    bytes
-        .iter()
-        .fold(String::with_capacity(64), |mut out, byte| {
-            let _ = write!(out, "{byte:02x}");
-            out
-        })
-}
-
 pub(super) fn verify_full_digest(file: &File, expected: &str) -> Result<(), StoreError> {
     let length = file.metadata()?.len();
-    let mut hasher = Sha256::new();
-    let mut offset = 0_u64;
-    let mut buffer = vec![0_u8; 1 << 20];
-    while offset < length {
-        let read = file.read_at(&mut buffer, offset)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-        offset += read as u64;
-    }
-    if offset != length || hex(&hasher.finalize()) != expected {
+    let (digest, read) = sha256_file_at(file, length)?;
+    if read != length || digest != expected {
         return Err(StoreError::IntegrityMismatch(
             "imported bytes differ from their sealed digest",
         ));

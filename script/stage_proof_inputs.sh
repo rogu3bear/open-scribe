@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Stages the real-model and local-only proof inputs in a durable directory:
-# the pinned speech model from its manifest origin, verified by length and
-# SHA-256, and the spoken samples the tests document, regenerated with `say`
-# and `afconvert`. It writes `env.sh` for the variables those proofs read.
-# This is an explicit developer fetch; the app itself never downloads.
+# Explicit developer fetch for local proof inputs. Source the generated env.sh
+# to give the proof runners the staged model and speech samples.
 
 script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
@@ -25,7 +22,7 @@ model="$directory/$file_name"
 
 model_matches() {
 	[[ -f "$1" && ! -L "$1" && "$(stat -f '%z' "$1")" == "$expected_bytes" &&
-	"$(shasum -a 256 "$1" | cut -d ' ' -f 1)" == "$expected_sha256" ]]
+		"$(shasum -a 256 "$1" | cut -d ' ' -f 1)" == "$expected_sha256" ]]
 }
 if ! model_matches "$model"; then
 	partial="$model.partial"

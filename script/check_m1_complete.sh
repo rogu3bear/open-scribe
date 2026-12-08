@@ -6,6 +6,8 @@ repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 cd "$repo_root"
 # shellcheck source=script/candidate.sh
 source "$script_dir/candidate.sh"
+# shellcheck source=script/m1_scenarios.sh
+source "$script_dir/m1_scenarios.sh"
 qualified_candidate=0
 if [[ "$#" != 0 ]]; then
 	[[ "$#" == 2 && "$1" == --candidate ]] || candidate_fail 'usage: check.sh --m1-complete [--candidate /absolute/candidate.json]'
@@ -30,7 +32,7 @@ has_case() {
 	rg -Fxq "$marker" "$log" && rg -Fxq "candidate_record_sha256=$candidate_record_digest" "$log"
 }
 
-cases=(storage-warning storage-critical storage-exhaustion microphone-loss system-loss application-loss selected-app-exit sleep-wake kill-preparation kill-recording kill-stop kill-seal kill-processing live-pause-resume)
+cases=("${m1_permission_free_cases[@]}" "$m1_attended_case")
 missing=()
 proven=()
 for scenario in "${cases[@]}"; do

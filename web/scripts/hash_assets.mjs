@@ -88,13 +88,3 @@ await writeFile(
     hashes,
   }, null, 2)}\n`,
 );
-await writeFile(
-  join(root, "target/web-asset-hashes.env"),
-  [
-    `export OPEN_SCRIBE_WEB_JS_HASH="${hashes.js}"`,
-    `export OPEN_SCRIBE_WEB_WASM_HASH="${hashes.wasm}"`,
-    `export OPEN_SCRIBE_WEB_CSS_HASH="${hashes.css}"`,
-    `export OPEN_SCRIBE_WEB_BOOT_HASH="${hashes.boot}"`,
-    "",
-  ].join("\n"),
-);

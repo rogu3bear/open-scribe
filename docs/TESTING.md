@@ -6,6 +6,33 @@ Open Scribe tests the evidence chain in order: source/configuration, determinist
 
 Characterization tests pin observed behavior before correction. Safety-critical invariants—durable media before capture claims, audio survival independent of transcription, required-source truth, and recovery—need tests at the layer that owns the claim plus runtime evidence on an exact artifact.
 
+### December 6, 2026 — Repository refactor and verification
+
+These results describe the working tree based on `c4860541a5d0a5ab77896b1dff49f5f0d31207da`.
+
+| Decision | Behavior protected |
+| --- | --- |
+| Bind each transcript speaker assignment to a name revision when it is written. | A later rename cannot rewrite what an earlier assignment displayed. Migration 22 preserves the previous reader's choice for existing timestamp ties. |
+| Share playback-media selection between library views and leases, and journal timing between single and batch appends. | Ambiguous import receipts cannot select media. Both journal paths retain the first-sample time. Package restore consumes the verifier's typed file declarations and rechecks the bytes it imports. |
+| Scope frame fingerprints to the current authorization and playback cleanup to the current playback request. | A completed task from an old scope cannot suppress the first frame in a new scope or clear a newer playback request. |
+| Share recording eligibility across native controls and move hosted recording tests to their own file in the same XCTest class. | Import, recorder and playback checks still exercise their own entry points. All 58 existing Objective-C test selectors and method signatures matched across the split. |
+| Have the web build read the CSS hash from its asset manifest and have unmatched routes set HTTP 404. | An independently stale stylesheet in rendered HTML or the Worker bundle now fails the artifact check. A router test covers status on known and missing paths. |
+| Share candidate receipt checks and distinguish an empty process list from an inspection failure. | Permission-free fixtures and attended runs retain separate admission rules. Full candidate qualification still requires observing the exact running executable. |
+
+The migration SQL passed nine SQLite cases covering timestamp ties, clock rollback,
+reopen, immutable history, transaction rollback and deletion. The M1 harness
+passed 15 injected cases. Candidate fixtures passed 46 milestone receipt cases
+(M1 6, M2 14, M3 15, M4 11), 15 integrity rejections and the simulated process
+inspection cases. The real process check stopped when macOS `pgrep` returned 3.
+All four milestone commands reproduced their baseline HOLD output.
+
+The native source contract passed, including the generated FFI surface and the
+app target's effective Debug entitlements, sandbox and hardened runtime settings.
+Swift syntax, Rust formatting, shell lint and the retained web artifact checks
+also passed. The web verifier rejected separate stale-Worker and stale-HTML fixtures.
+Disk Guard could not write its reservation state in this session. Fresh Cargo,
+XCTest and Worker builds remain unverified on this tree.
+
 ### Offscreen imported-audio boundary
 
 `bash script/check_imported_audio_round_trip.sh <absolute-new-output-directory>`
@@ -232,9 +259,18 @@ The candidate directory retains the proof root, reports, diagnostic logs and
 an atomically published, non-replacing `m4-local-only-<mode>.json` receipt.
 Candidate, artifact, input, report and log identities remain bound; failures
 retain their evidence. Completion rejects changed, redirected or stale
-evidence and reports qualified modes, but still returns `M4_COMPLETE_HOLD`
-for the remaining provider, deletion, crash-report and intelligence boundaries.
-This development-artifact result does not qualify signed sandboxing, system
+evidence and reports qualified modes, but still returns `M4_COMPLETE_HOLD`.
+`secret_handling` and `crash_report_content_check` leave `missing` only when
+this checkout's committed diagnostics export source re-verifies.
+`provider_category_authorization` leaves only when the committed hosted
+Settings provider proof re-verifies. Each check is not a candidate receipt,
+leaves `qualification=none at the M4 completion plane`, and restores its
+names when any marker is absent. `system_trash_deletion_runtime` leaves
+only when the hosted Trash confirm and the interrupted-move launch recovery
+both re-verify. A checkout without those files, including the
+candidate-record fixture, keeps the names. Capability and intelligence
+boundaries stay until their own qualification exists. This
+development-artifact result does not qualify signed sandboxing, system
 Trash, live capture, omitted context, platform support or public release.
 Earlier dated commands and receipts below retain their historical scope.
 

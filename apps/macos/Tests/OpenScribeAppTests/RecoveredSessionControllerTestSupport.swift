@@ -30,8 +30,8 @@ final class RecoveryPreparationFake: PlayableSessionRecovering, @unchecked Senda
 @MainActor
 final class RecoveredAudioPlayerFake: RecoveredAudioPlaying {
   var transcriptPositionNanoseconds: Int64?
-  private(set) var recoveredReceipt: String?
-  private(set) var importedReceipt: String?
+  private(set) var recoveredReceipt: NativePlaybackDescriptor?
+  private(set) var importedReceipt: NativePlaybackDescriptor?
   private(set) var importedStartNanoseconds: Int64?
   private(set) var retainedLease: AnyObject?
   private(set) var importedGeneration: UUID?
@@ -44,12 +44,11 @@ final class RecoveredAudioPlayerFake: RecoveredAudioPlaying {
   private var terminationHandler: (@Sendable (PlaybackTermination) -> Void)?
 
   func playRecovered(
-    receipt: String,
-    retaining lease: AnyObject,
+    lease: ImportedPlaybackLeaseHolding,
     generation: UUID
   ) async throws {
     if let playError { throw playError }
-    recoveredReceipt = receipt
+    recoveredReceipt = lease.playbackDescriptor()
     retainedLease = lease
     importedGeneration = generation
     if holdRecoveredPlayback {
@@ -60,13 +59,12 @@ final class RecoveredAudioPlayerFake: RecoveredAudioPlaying {
   }
 
   func playImported(
-    receipt: String,
-    retaining lease: AnyObject,
+    lease: ImportedPlaybackLeaseHolding,
     generation: UUID,
     startNanoseconds: Int64
   ) async throws {
     if let playError { throw playError }
-    importedReceipt = receipt
+    importedReceipt = lease.playbackDescriptor()
     importedStartNanoseconds = startNanoseconds
     retainedLease = lease
     importedGeneration = generation
@@ -123,30 +121,32 @@ func recoveredDescriptorReceipt(
   fileDescriptor: Int32 = 44,
   byteLength: UInt64 = 100_000,
   digest: String = String(repeating: "a", count: 64)
-) -> String {
-  "v2;fd=\(fileDescriptor);byte_length=\(byteLength);sha256=\(digest);chunk_byte_length=65536"
+) -> NativePlaybackDescriptor {
+  NativePlaybackDescriptor(
+    strategy: .chunkedCaf, fileDescriptor: fileDescriptor, byteLength: byteLength,
+    digestSha256: digest, readLimitBytes: nativeCapturePolicy().playbackChunkBytes)
 }
 
 final class ImportedPlaybackLeaseFake: ImportedPlaybackLeaseHolding, @unchecked Sendable {
-  let path: String
+  let descriptor: NativePlaybackDescriptor
 
-  init(path: String) {
-    self.path = path
+  init(descriptor: NativePlaybackDescriptor) {
+    self.descriptor = descriptor
   }
 
-  func playbackPath() -> String { path }
+  func playbackDescriptor() -> NativePlaybackDescriptor { descriptor }
 }
 
 final class ReleasingPlaybackLeaseProbe: ImportedPlaybackLeaseHolding, @unchecked Sendable {
-  private let path: String
+  private let descriptor: NativePlaybackDescriptor
   private let released: SendableFlag
 
-  init(path: String, released: SendableFlag) {
-    self.path = path
+  init(descriptor: NativePlaybackDescriptor, released: SendableFlag) {
+    self.descriptor = descriptor
     self.released = released
   }
 
-  func playbackPath() -> String { path }
+  func playbackDescriptor() -> NativePlaybackDescriptor { descriptor }
 
   deinit {
     released.set()
@@ -299,10 +299,12 @@ final class DescriptorPlaybackLeaseProbe: ImportedPlaybackLeaseHolding,
     self.closeRecorder = closeRecorder
   }
 
-  func playbackPath() -> String {
-    recovered
-      ? "v2;fd=\(fileDescriptor);byte_length=\(byteLength);sha256=\(digestSha256);chunk_byte_length=65536"
-      : "v1;fd=\(fileDescriptor);byte_length=\(byteLength);sha256=\(digestSha256);max_byte_length=268435456"
+  func playbackDescriptor() -> NativePlaybackDescriptor {
+    NativePlaybackDescriptor(
+      strategy: recovered ? .chunkedCaf : .snapshotCaf,
+      fileDescriptor: fileDescriptor, byteLength: UInt64(byteLength), digestSha256: digestSha256,
+      readLimitBytes: recovered
+        ? nativeCapturePolicy().playbackChunkBytes : nativeCapturePolicy().playbackSnapshotMaxBytes)
   }
 
   deinit {
@@ -523,27 +525,6 @@ class RecoveredSessionTestCase: XCTestCase {
     XCTAssertEqual(finalizedFile.length, AVAudioFramePosition(frameCount))
     return url
   }
-  final func waitUntil(
-    timeoutNanoseconds: UInt64 = 3_000_000_000,
-    _ predicate: @escaping () -> Bool
-  ) async -> Bool {
-    let started = DispatchTime.now().uptimeNanoseconds
-    while !predicate() {
-      if DispatchTime.now().uptimeNanoseconds - started >= timeoutNanoseconds {
-        return false
-      }
-      try? await Task.sleep(nanoseconds: 10_000_000)
-    }
-    return true
-  }
-  final func assertEventually(
-    file: StaticString = #filePath,
-    line: UInt = #line,
-    _ predicate: @escaping () -> Bool
-  ) async {
-    let observed = await waitUntil(predicate)
-    XCTAssertTrue(observed, file: file, line: line)
-  }
   func recoveredSession(
     sessionId: String = "session-recovered",
     sourceId: String = "source-recovered",
@@ -571,15 +552,16 @@ class RecoveredSessionTestCase: XCTestCase {
     )
   }
   func savedSession(
-    sessionId: String = "session-imported", availability: String, absolutePath: String?,
+    sessionId: String = "session-imported", availability: NativePlayableMediaAvailability,
+    absolutePath: String?,
     byteLength: UInt64 = 192_068, sourceDisplayName: String = "interview.caf"
   ) -> RuntimeSessionPresentation {
     RuntimeSessionPresentation(
       native: NativeRuntimeSessionSnapshot(
         sessionId: sessionId,
         title: "Saved conversation",
-        lifecycle: "ready_for_review",
-        health: "healthy",
+        titleSource: .person, lifecycle: .readyForReview,
+        health: .healthy,
         elapsedSeconds: 2,
         journalDurable: true,
         mediaFilesOpen: false,
@@ -602,12 +584,14 @@ class RecoveredSessionTestCase: XCTestCase {
 
 func descriptorReceipt(
   fileDescriptor: Int32 = 42,
+  byteLength: UInt64? = nil,
   bytes: Data = Data(repeating: 0, count: 192_068),
   digest: String? = nil
-) -> String {
+) -> NativePlaybackDescriptor {
   let acceptedDigest =
     digest
     ?? SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
-  return
-    "v1;fd=\(fileDescriptor);byte_length=\(bytes.count);sha256=\(acceptedDigest);max_byte_length=268435456"
+  return NativePlaybackDescriptor(
+    strategy: .snapshotCaf, fileDescriptor: fileDescriptor, byteLength: byteLength ?? UInt64(bytes.count),
+    digestSha256: acceptedDigest, readLimitBytes: nativeCapturePolicy().playbackSnapshotMaxBytes)
 }

@@ -15,6 +15,8 @@ mode="run"
 candidate_record=""
 # shellcheck source=script/candidate.sh
 source "$script_dir/candidate.sh"
+# shellcheck source=script/swift_build_support.sh
+source "$script_dir/swift_build_support.sh"
 
 while [[ "$#" -gt 0 ]]; do
 	argument="$1"
@@ -57,12 +59,12 @@ if [[ -n "$candidate_record" ]]; then
 	if [[ "$mode" != --verify ]]; then candidate_require_checks; fi
 	case "$mode" in
 	--m1-live-microphone-proof | --m1-dual-source-runtime-proof | --m1-forced-termination-recovery-proof)
-		if pgrep -x OpenScribeApp >/dev/null; then
+		if candidate_app_running --any; then
 			candidate_fail 'close Open Scribe before a live device proof'
 		fi
 		;;
 	*)
-		if candidate_executable_running "$app_binary"; then
+		if candidate_app_running "$app_binary"; then
 			candidate_fail 'the candidate executable is already running'
 		fi
 		;;
@@ -94,26 +96,18 @@ trap cleanup EXIT
 if [[ -z "$candidate_record" ]]; then
 	bindings_tmp="$(mktemp -d "$macos_root/.build/uniffi.XXXXXX")"
 	rust_library="$(bash "$script_dir/build_rust_macos.sh" "$rust_target_dir")"
-	CARGO_TARGET_DIR="$rust_target_dir" cargo run --locked -p open-scribe-uniffi \
-		--features bindgen \
-		--bin uniffi-bindgen \
-		-- generate \
-		--library "$rust_library" \
-		--language swift \
-		--out-dir "$bindings_tmp"
-	xcrun swift-format format --in-place "$bindings_tmp/OpenScribeCore.swift"
-	xcrun clang-format -i "$bindings_tmp/OpenScribeFFI.h"
+	generate_swift_bindings "$rust_target_dir" "$rust_library" "$bindings_tmp"
 
 	cmp "$bindings_tmp/OpenScribeCore.swift" \
 		"$macos_root/Sources/OpenScribeApp/Generated/OpenScribeCore.swift" || {
-		printf '%s\n' 'M0_NATIVE_RED: generated Swift binding is stale' >&2
-		exit 1
-	}
+			printf '%s\n' 'M0_NATIVE_RED: generated Swift binding is stale' >&2
+			exit 1
+		}
 	cmp "$bindings_tmp/OpenScribeFFI.h" \
 		"$macos_root/Sources/OpenScribeFFI/include/OpenScribeFFI.h" || {
-		printf '%s\n' 'M0_NATIVE_RED: generated C binding is stale' >&2
-		exit 1
-	}
+			printf '%s\n' 'M0_NATIVE_RED: generated C binding is stale' >&2
+			exit 1
+		}
 	ruby "$script_dir/check_macos_build_configuration.rb" "$rust_target_dir"
 fi
 
@@ -293,7 +287,7 @@ run)
 		printf '%s\n' 'M1_DUAL_SOURCE_RUNTIME_RED: built app identity is unavailable' >&2
 		exit 1
 	}
-	if pgrep -f "^$app_binary([[:space:]]|$)" >/dev/null 2>&1; then
+	if candidate_app_running --any; then
 		printf '%s\n' 'M1_LIVE_MICROPHONE_RED: close the existing Open Scribe development app before running the proof' >&2
 		exit 1
 	fi
@@ -322,9 +316,9 @@ run)
 	[[ "$capture_receipt" == *"stage=requested detail=explicit-command"* &&
 		"$capture_receipt" == *"stage=capturing detail=first-sample-durable"* &&
 		"$capture_receipt" == *"stage=saved detail=saved"* ]] || {
-		printf '%s\n' 'M1_LIVE_MICROPHONE_RED: requested, first-sample, and saved runtime receipts were not all observed' >&2
-		exit 1
-	}
+			printf '%s\n' 'M1_LIVE_MICROPHONE_RED: requested, first-sample, and saved runtime receipts were not all observed' >&2
+			exit 1
+		}
 	database="$proof_root/Library.sqlite3"
 	[[ "$(sqlite3 -readonly "$database" 'SELECT COUNT(*) FROM sessions;')" == 1 ]] || {
 		printf '%s\n' 'M1_DUAL_SOURCE_RUNTIME_RED: proof did not own exactly one session' >&2
@@ -339,9 +333,9 @@ run)
 	sealed_count="$(sqlite3 -readonly "$database" "SELECT COUNT(*) FROM segments WHERE lifecycle = 'sealed' AND sample_count > 0 AND digest IS NOT NULL;")"
 	[[ "$caf_count" -ge 2 && "$sealed_count" == "$caf_count" &&
 		"$(sqlite3 -readonly "$database" 'SELECT COUNT(*) FROM segments;')" == "$caf_count" ]] || {
-		printf 'M1_DUAL_SOURCE_RUNTIME_RED: CAF files and sealed segment rows disagree (files=%s, sealed=%s)\n' "$caf_count" "$sealed_count" >&2
-		exit 1
-	}
+			printf 'M1_DUAL_SOURCE_RUNTIME_RED: CAF files and sealed segment rows disagree (files=%s, sealed=%s)\n' "$caf_count" "$sealed_count" >&2
+			exit 1
+		}
 	[[ "$(sqlite3 "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM sources WHERE lifecycle = 'sealed';")" == "2" ]] || {
 		printf '%s\n' 'M1_DUAL_SOURCE_RUNTIME_RED: both sources were not durably sealed' >&2
 		exit 1
@@ -360,9 +354,9 @@ run)
 		caf_file="$proof_root/Sessions/$session_id/$relative_path"
 		[[ -f "$caf_file" && ! -L "$caf_file" && "$expected_samples" -gt 0 &&
 			("$expected_channels" == 1 || "$expected_channels" == 2) ]] || {
-			printf 'M1_DUAL_SOURCE_RUNTIME_RED: invalid saved segment: %s\n' "$relative_path" >&2
-			exit 1
-		}
+				printf 'M1_DUAL_SOURCE_RUNTIME_RED: invalid saved segment: %s\n' "$relative_path" >&2
+				exit 1
+			}
 		actual_digest="$(shasum -a 256 "$caf_file" | cut -d ' ' -f 1)"
 		[[ "$actual_digest" == "$expected_digest" && "$(stat -f '%z' "$caf_file")" == "$expected_bytes" ]] || {
 			printf 'M1_DUAL_SOURCE_RUNTIME_RED: Rust media evidence differs from %s\n' "$relative_path" >&2
@@ -401,7 +395,7 @@ run)
 		printf '%s\n' 'M1_FORCED_RECOVERY_RED: built app identity is unavailable' >&2
 		exit 1
 	}
-	if pgrep -f "^$app_binary([[:space:]]|$)" >/dev/null 2>&1; then
+	if candidate_app_running --any; then
 		printf '%s\n' 'M1_FORCED_RECOVERY_RED: close the existing Open Scribe development app before running the proof' >&2
 		exit 1
 	fi
@@ -428,26 +422,26 @@ run)
 	done
 	[[ "$capture_receipt" == *"stage=capture-requested detail=explicit-command"* &&
 		"$capture_receipt" == *"stage=capture-durable detail=awaiting-external-kill"* ]] || {
-		printf '%s\n' 'M1_FORCED_RECOVERY_RED: durable first-sample receipt was not observed' >&2
-		exit 1
-	}
+			printf '%s\n' 'M1_FORCED_RECOVERY_RED: durable first-sample receipt was not observed' >&2
+			exit 1
+		}
 	[[ "$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM sessions WHERE lifecycle = 'recording' AND media_files_open = 1;")" == 1 ]] || {
 		printf '%s\n' 'M1_FORCED_RECOVERY_RED: dual-source Recording was not durable' >&2
 		exit 1
 	}
 	sleep 35
 	[[ "$(ps -p "$app_pid" -o comm= 2>/dev/null)" == "$app_binary" &&
-	"$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM sources WHERE lifecycle = 'capturing' AND kind IN ('microphone', 'system_audio');")" == 2 ]] || {
-		printf '%s\n' 'M1_FORCED_RECOVERY_RED: both real sources did not continue through the segmented span' >&2
-		exit 1
-	}
+		"$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM sources WHERE lifecycle = 'capturing' AND kind IN ('microphone', 'system_audio');")" == 2 ]] || {
+			printf '%s\n' 'M1_FORCED_RECOVERY_RED: both real sources did not continue through the segmented span' >&2
+			exit 1
+		}
 	caf_count="$(find "$proof_root" -type f -name '*.caf' | wc -l | tr -d ' ')"
 	[[ "$caf_count" -ge 4 &&
 		"$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM (SELECT sources.kind FROM sources JOIN tracks ON tracks.source_id = sources.id JOIN segments ON segments.track_id = tracks.id WHERE sources.kind IN ('microphone', 'system_audio') AND segments.original_start IS NOT NULL GROUP BY sources.kind HAVING COUNT(*) >= 2);")" == 2 &&
 		"$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(DISTINCT sources.kind) FROM sources JOIN tracks ON tracks.source_id = sources.id JOIN segments ON segments.track_id = tracks.id WHERE sources.kind IN ('microphone', 'system_audio') AND segments.lifecycle = 'capturing' AND segments.original_start IS NOT NULL;")" == 2 ]] || {
-		printf 'M1_FORCED_RECOVERY_RED: both sources need prior segments and live first-sampled tails before SIGKILL (files=%s)\n' "$caf_count" >&2
-		exit 1
-	}
+			printf 'M1_FORCED_RECOVERY_RED: both sources need prior segments and live first-sampled tails before SIGKILL (files=%s)\n' "$caf_count" >&2
+			exit 1
+		}
 	kill -KILL "$app_pid"
 	wait "$app_pid" 2>/dev/null || true
 	for _ in {1..40}; do
@@ -487,9 +481,9 @@ run)
 	done
 	[[ "$recovery_receipt" == *"stage=recovered"* &&
 		"$recovery_receipt" == *"stage=playback-opened detail=native-audio-engine"* ]] || {
-		printf '%s\n' 'M1_FORCED_RECOVERY_RED: recovery and native playback receipts were not both observed' >&2
-		exit 1
-	}
+			printf '%s\n' 'M1_FORCED_RECOVERY_RED: recovery and native playback receipts were not both observed' >&2
+			exit 1
+		}
 	for _ in {1..40}; do
 		kill -0 "$recovery_pid" 2>/dev/null || break
 		sleep 0.25
@@ -528,14 +522,14 @@ run)
 	}
 	caf_count_after="$(find "$proof_root/Sessions" -type f -name '*.caf' | wc -l | tr -d ' ')"
 	[[ "$(sqlite3 "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM sources WHERE lifecycle = 'sealed';")" == "2" &&
-	"$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM segments WHERE lifecycle = 'sealed' AND sample_count > 0 AND digest IS NOT NULL;")" == "$caf_count_after" &&
-	"$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM (SELECT sources.kind FROM sources JOIN tracks ON tracks.source_id = sources.id JOIN segments ON segments.track_id = tracks.id WHERE sources.kind IN ('microphone', 'system_audio') AND segments.lifecycle = 'sealed' GROUP BY sources.kind HAVING COUNT(*) >= 2 AND SUM(segments.sample_count) >= 1440000);")" == 2 &&
-	"$(sqlite3 "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM segments WHERE lifecycle = 'sealed' AND recovery_state = 'recovered';")" == "2" &&
-	"$(sqlite3 "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM session_events WHERE event_kind = 'playable_media_recovered';")" == "2" &&
-	"$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(DISTINCT sources.kind) FROM session_events JOIN sources ON sources.id = json_extract(session_events.payload_json, '$.source_id') WHERE session_events.event_kind = 'playable_media_recovered';")" == 2 ]] || {
-		printf '%s\n' 'M1_FORCED_RECOVERY_RED: recovery did not atomically preserve both required sources' >&2
-		exit 1
-	}
+		"$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM segments WHERE lifecycle = 'sealed' AND sample_count > 0 AND digest IS NOT NULL;")" == "$caf_count_after" &&
+		"$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM (SELECT sources.kind FROM sources JOIN tracks ON tracks.source_id = sources.id JOIN segments ON segments.track_id = tracks.id WHERE sources.kind IN ('microphone', 'system_audio') AND segments.lifecycle = 'sealed' GROUP BY sources.kind HAVING COUNT(*) >= 2 AND SUM(segments.sample_count) >= 1440000);")" == 2 &&
+		"$(sqlite3 "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM segments WHERE lifecycle = 'sealed' AND recovery_state = 'recovered';")" == "2" &&
+		"$(sqlite3 "$proof_root/Library.sqlite3" "SELECT COUNT(*) FROM session_events WHERE event_kind = 'playable_media_recovered';")" == "2" &&
+		"$(sqlite3 -readonly "$proof_root/Library.sqlite3" "SELECT COUNT(DISTINCT sources.kind) FROM session_events JOIN sources ON sources.id = json_extract(session_events.payload_json, '$.source_id') WHERE session_events.event_kind = 'playable_media_recovered';")" == 2 ]] || {
+			printf '%s\n' 'M1_FORCED_RECOVERY_RED: recovery did not atomically preserve both required sources' >&2
+			exit 1
+		}
 	launch_app --m1-forced-termination-recovery-root "$proof_root"
 	replay_pid="$(<"$pid_file")"
 	verify_app_pid="$replay_pid"
@@ -552,9 +546,9 @@ run)
 	done
 	[[ "$replay_receipt" == *"stage=recovered"* &&
 		"$replay_receipt" == *"stage=playback-opened detail=native-audio-engine"* ]] || {
-		printf '%s\n' 'M1_FORCED_RECOVERY_RED: repeated relaunch did not retain playable recovery' >&2
-		exit 1
-	}
+			printf '%s\n' 'M1_FORCED_RECOVERY_RED: repeated relaunch did not retain playable recovery' >&2
+			exit 1
+		}
 	for _ in {1..40}; do
 		kill -0 "$replay_pid" 2>/dev/null || break
 		sleep 0.25
@@ -587,9 +581,9 @@ run)
 		caf_file="$proof_root/Sessions/$session_id/$relative_path"
 		[[ -f "$caf_file" && ! -L "$caf_file" && "$expected_samples" -gt 0 &&
 			("$expected_channels" == 1 || "$expected_channels" == 2) ]] || {
-			printf 'M1_FORCED_RECOVERY_RED: invalid recovered segment: %s\n' "$relative_path" >&2
-			exit 1
-		}
+				printf 'M1_FORCED_RECOVERY_RED: invalid recovered segment: %s\n' "$relative_path" >&2
+				exit 1
+			}
 		actual_digest="$(shasum -a 256 "$caf_file" | cut -d ' ' -f 1)"
 		[[ "$actual_digest" == "$expected_digest" && "$(stat -f '%z' "$caf_file")" == "$expected_bytes" ]] || {
 			printf 'M1_FORCED_RECOVERY_RED: Rust media evidence differs from %s\n' "$relative_path" >&2

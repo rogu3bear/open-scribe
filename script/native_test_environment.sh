@@ -14,3 +14,21 @@ native_test_environment() {
 	printf 'NATIVE_TEST_ISOLATION: root=%s preferences=%s\n' \
 		"$isolated_root" "$TEST_RUNNER_OPEN_SCRIBE_PROOF_PREFERENCES"
 }
+
+run_native_test_suite() {
+	local derived_data="$1" rust_library="$2" suite="$3"
+	xcodebuild \
+		-project apps/macos/OpenScribe.xcodeproj \
+		-scheme OpenScribeApp \
+		-configuration Debug \
+		-derivedDataPath "$derived_data" \
+		ARCHS=arm64 \
+		ONLY_ACTIVE_ARCH=YES \
+		LIBRARY_SEARCH_PATHS="$(dirname "$rust_library")" \
+		MACOSX_DEPLOYMENT_TARGET=13.0 \
+		CODE_SIGNING_ALLOWED=NO \
+		OPEN_SCRIBE_VERIFICATION_SUFFIX=.verification \
+		-parallel-testing-enabled NO \
+		test \
+		"-only-testing:OpenScribeAppTests/$suite"
+}

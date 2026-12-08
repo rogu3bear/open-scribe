@@ -1,16 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Runs one qualified candidate's local-only workflow as a direct child of
-# a sandbox profile that refuses every IP connection, listener, and bind.
-# Then it checks that the workflow completed, that no IP socket appeared in
-# once-a-second samples, and that no diagnostic surface contains session
-# content. Sampling establishes absence only at the sampled instants, not a
-# count of connection attempts. Sandbox refusal and static symbol/source
-# checks are separate evidence; denial-log behavior is not assumed.
-# Local inputs: OPEN_SCRIBE_LOCAL_PROOF_MODEL (the pinned speech model file)
-# and OPEN_SCRIBE_LOCAL_PROOF_SPEECH_CAF (a 48 kHz spoken CAF whose words
-# include "recording safe").
+# Socket samples establish absence only at the sampled instants. The sandbox
+# enforces network denial. The symbol and source checks give separate evidence.
 # Default mode is synthetic and omits screen context. --live-context is a
 # separate explicitly authorized screen-capture check, never an implicit retry.
 
@@ -58,10 +50,10 @@ speech_digest="$(candidate_sha256 "$speech_source")"
 receipt="$candidate_root/m4-local-only-$mode.json"
 [[ ! -e "$receipt" && ! -L "$receipt" ]] || hold "receipt_already_exists:$receipt"
 if [[ "$mode" == live-context ]]; then
-	if pgrep -x OpenScribeApp >/dev/null; then
+	if candidate_app_running --any; then
 		hold "another_open_scribe_process_is_running"
 	fi
-elif candidate_executable_running "$app"; then
+elif candidate_app_running "$app"; then
 	hold "candidate_executable_is_already_running"
 fi
 
@@ -145,7 +137,7 @@ fi
 candidate_local_only_report_valid "$report" "$mode" "$speech_digest" ||
 	fail "workflow_report_incomplete:$(jq -c . "$report")"
 [[ "$(candidate_sha256 "$model_source")" == "$model_digest" &&
-"$(candidate_sha256 "$speech_source")" == "$speech_digest" ]] || fail "supplied_inputs_changed"
+	"$(candidate_sha256 "$speech_source")" == "$speech_digest" ]] || fail "supplied_inputs_changed"
 
 sleep 2
 /usr/bin/log show --start "$start" --info --debug --style compact \

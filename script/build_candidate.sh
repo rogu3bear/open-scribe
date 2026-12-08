@@ -4,6 +4,8 @@ set -euo pipefail
 script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd -P)"
 cd "$repo_root"
+# shellcheck source=script/swift_build_support.sh
+source "$script_dir/swift_build_support.sh"
 # shellcheck source=script/candidate.sh
 source "$script_dir/candidate.sh"
 [[ "$#" == 1 && "$1" == /* ]] || candidate_fail 'usage: build_candidate.sh /absolute/new-directory/candidate.json'
@@ -22,13 +24,7 @@ build_native() {
 	export CARGO_INCREMENTAL=0
 	"$script_dir/check_apple_toolchain.sh"
 	rust_library="$(bash "$script_dir/build_rust_macos.sh" "$rust_target_dir")"
-	CARGO_TARGET_DIR="$rust_target_dir" cargo run --locked -p open-scribe-uniffi \
-		--features bindgen --bin uniffi-bindgen -- generate \
-		--library "$rust_library" --language swift --out-dir "$candidate_root/bindings"
-	xcrun swift-format format --in-place "$candidate_root/bindings/OpenScribeCore.swift"
-	xcrun clang-format -i "$candidate_root/bindings/OpenScribeFFI.h"
-	cmp "$candidate_root/bindings/OpenScribeCore.swift" apps/macos/Sources/OpenScribeApp/Generated/OpenScribeCore.swift
-	cmp "$candidate_root/bindings/OpenScribeFFI.h" apps/macos/Sources/OpenScribeFFI/include/OpenScribeFFI.h
+	check_swift_bindings "$rust_target_dir" "$rust_library" "$candidate_root/bindings"
 	ruby "$script_dir/check_macos_build_configuration.rb" "$rust_target_dir"
 	xcodebuild -project apps/macos/OpenScribe.xcodeproj -scheme OpenScribeApp \
 		-configuration Debug -derivedDataPath "$derived_data" \

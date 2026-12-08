@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Open Scribe for Meet",
+  "version": "0.1.0",
+  "description": "Record the currently open Meet document’s playing call audio in Open Scribe.",
+  "minimum_chrome_version": "116",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAyhORPCnuLDJp3jsbmQj2eAvRAlFiRJIATHa3aMNC1EeeVr4HXLtf0uya5Ep5AVs7PtZzjyetb7LFzdF9BJNdSyZdjquUfVoltlSgQ1ycUyfiN9cyKh7dK7k+0yN15/ulmo4KOAwJAeY1yxUWcvSr+l7rOojAsziUWN+j245BRGfYMy+AbIoMDrycJGtI7sIssmkmhyHzRo4Vt5RiZ/B+zBy9qttaXR/mj7fDYv9R8mTl83zxZXXJvrkyuDJaicYWMTXR4U6KeZHYdsnr+eDRtn+Gb9904OjBEsBooYktw50vTJdcosVeief0DHOvUBPcOSMQQpBJehwPfHNK2R6/awIDAQAB",
+  "permissions": ["activeTab", "nativeMessaging", "scripting"],
+  "action": {"default_title": "Record playing Meet audio"},
+  "background": {"service_worker": "worker.js"},
+  "web_accessible_resources": [{
+    "resources": ["pcm-worklet.js"],
+    "matches": ["https://meet.google.com/*"]
+  }]
+}

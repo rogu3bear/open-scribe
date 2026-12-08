@@ -77,7 +77,7 @@
 ## Validate candidate record tooling
 
 - Commands: `bash script/check_candidate_record.sh`; `bash script/check_native_contracts.sh`; `ruby script/check_m1_injected_contract.rb`; `bash script/check_m1_operator_snapshot.sh`.
-- Expected: `CANDIDATE_RECORD_TEST_GREEN` (14 rejections); `M1_COMPLETE_RECEIPT_TEST_GREEN` (6 fixtures); `NATIVE_CONTRACT_GREEN`; `M1_HARNESS_CONTRACT_GREEN` (14 fixtures).
+- Expected: `CANDIDATE_RECORD_TEST_GREEN`; `M1_COMPLETE_RECEIPT_TEST_GREEN` (6 fixtures); `M2_COMPLETE_RECEIPT_TEST_GREEN` (14); `NATIVE_CONTRACT_GREEN`; `M1_HARNESS_CONTRACT_GREEN` (15 fixtures).
 - Excludes: builds, runtime, capture, signing, release.
 
 ## Qualify one contributor build
@@ -92,7 +92,7 @@
 
 ## Local verification
 
-- `./script/build_and_run.sh --verify`: `NATIVE_FIXTURE_XCODE_GREEN`; `./script/build_web.sh`: `WEB_BUILD_GREEN`; then `./script/check.sh --m4-local-only`: `M4_LOCAL_ONLY_GREEN`.
+- `./script/build_web.sh` produces `WEB_BUILD_GREEN`. For offline verification, use the [candidate-bound workflow](docs/TESTING.md#candidate-bound-offline-workflow).
 - `./script/stage_proof_inputs.sh /absolute/dir`: `PROOF_INPUTS_READY`; its `env.sh` feeds `cargo test -p open-scribe-asr -p open-scribe-core`, native verify, and local-only. Unset: skip/hold.
 
 ## Admission rule

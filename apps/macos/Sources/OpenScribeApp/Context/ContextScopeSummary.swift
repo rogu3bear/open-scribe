@@ -61,6 +61,8 @@ enum ContextScopeSummary {
 
   static let retention = "No screen images are kept. Only recognized text is saved."
 
+  static let off = "Context is off. Open Scribe is not reading the screen."
+
   static func exclusions(_ exclusions: [String]) -> String {
     let names: [String: String] = [
       "open_scribe": "Open Scribe", "dock": "the Dock", "menu_bar": "the menu bar",
@@ -79,7 +81,6 @@ enum ContextScopeSummary {
       : "Screen Recording permission is off. Open Scribe will ask when you authorize."
   }
 
-  /// One line for compact surfaces, such as the menu bar.
   static func line(_ scope: NativeContextScope, events: UInt32) -> String {
     "\(modeName(scope.request.mode)): \(condition(scope)) · \(events) context event\(events == 1 ? "" : "s")"
   }

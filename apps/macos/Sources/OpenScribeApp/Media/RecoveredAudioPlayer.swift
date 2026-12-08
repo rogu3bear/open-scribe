@@ -11,15 +11,14 @@ protocol PlayableSessionRecovering: AnyObject, Sendable {
 
 extension PlayableSessionRecovering {
   func recoverCaptureSafety() throws -> NativeMediaRecovery {
-    NativeMediaRecovery(
-      captureSafetyComplete: true, playable: try recoverPlayableSessions(), findings: [])
+    NativeMediaRecovery(playable: try recoverPlayableSessions(), findings: [])
   }
 }
 
 extension NativeRecordingPreparation: PlayableSessionRecovering {}
 
 protocol ImportedPlaybackLeaseHolding: AnyObject, Sendable {
-  func playbackPath() -> String
+  func playbackDescriptor() -> NativePlaybackDescriptor
 }
 
 extension NativeImportedPlaybackLease: ImportedPlaybackLeaseHolding {}
@@ -27,10 +26,10 @@ extension NativeImportedPlaybackLease: ImportedPlaybackLeaseHolding {}
 @MainActor
 protocol RecoveredAudioPlaying: AnyObject {
   var transcriptPositionNanoseconds: Int64? { get }
-  func playRecovered(receipt: String, retaining lease: AnyObject, generation: UUID) async throws
+  func playRecovered(lease: ImportedPlaybackLeaseHolding, generation: UUID) async throws
   /// `startNanoseconds` is a position in the imported media, from its start.
   func playImported(
-    receipt: String, retaining lease: AnyObject, generation: UUID, startNanoseconds: Int64
+    lease: ImportedPlaybackLeaseHolding, generation: UUID, startNanoseconds: Int64
   ) async throws
   func setPlaybackTerminationHandler(
     _ handler: @escaping @Sendable (PlaybackTermination) -> Void
@@ -332,20 +331,11 @@ enum StructuredImportedPlaybackCopy {
       AppTelemetry.signposter.endInterval("playback_copy", signpost)
       DiagnosticTiming.note("playback_copy", milliseconds: milliseconds)
     }
-    return try await withThrowingTaskGroup(of: Result.self) { group in
-      group.addTask(priority: .utility) {
-        try Task.checkCancellation()
-        if pthread_main_np() != 0 {
-          AppTelemetry.performanceStall(operation: "playback_copy_main", milliseconds: 0)
-        }
-        let result = try operation { Task.isCancelled }
-        try Task.checkCancellation()
-        return result
+    return try await StructuredNativeIO.read {
+      if pthread_main_np() != 0 {
+        AppTelemetry.performanceStall(operation: "playback_copy_main", milliseconds: 0)
       }
-      guard let result = try await group.next() else {
-        throw CancellationError()
-      }
-      return result
+      return try operation { Task.isCancelled }
     }
   }
 }
@@ -385,8 +375,7 @@ final class RecoveredAudioPlayer: RecoveredAudioPlaying {
   }
 
   func playRecovered(
-    receipt serializedReceipt: String,
-    retaining lease: AnyObject,
+    lease: ImportedPlaybackLeaseHolding,
     generation: UUID
   ) async throws {
     try Task.checkCancellation()
@@ -394,7 +383,7 @@ final class RecoveredAudioPlayer: RecoveredAudioPlaying {
     activeGeneration = generation
     generationCell.set(generation)
     do {
-      let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: serializedReceipt)
+      let receipt = try RecoveredPlaybackDescriptorReceipt(lease.playbackDescriptor())
       let source = try await StructuredImportedPlaybackCopy.run { isCancelled in
         try VerifiedDescriptorPlaybackSource.prepare(
           receipt: receipt,
@@ -416,8 +405,7 @@ final class RecoveredAudioPlayer: RecoveredAudioPlaying {
   }
 
   func playImported(
-    receipt serializedReceipt: String,
-    retaining lease: AnyObject,
+    lease: ImportedPlaybackLeaseHolding,
     generation: UUID,
     startNanoseconds: Int64
   ) async throws {
@@ -426,39 +414,18 @@ final class RecoveredAudioPlayer: RecoveredAudioPlaying {
     activeGeneration = generation
     generationCell.set(generation)
     do {
-      if serializedReceipt.hasPrefix("v3;") {
-        let receipt = try RecoveredPlaybackDescriptorReceipt(serialized: serializedReceipt)
-        let source = try await StructuredImportedPlaybackCopy.run { isCancelled in
-          try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt, isCancelled: isCancelled)
-        }
-        try Task.checkCancellation()
-        guard activeGeneration == generation else { throw CancellationError() }
-        try beginCallbackPlayback(
-          source: source, fileTypeHint: receipt.fileTypeHint, kind: .imported,
-          retaining: lease, generation: generation, startNanoseconds: startNanoseconds
-        )
-        return
-      }
-      let receipt = try ImportedPlaybackDescriptorReceipt(serialized: serializedReceipt)
-      try ImportedPlaybackMemoryPolicy.validate(receipt)
+      let descriptor = lease.playbackDescriptor()
       let lifecycle = lifecycle
-      let snapshot = try await StructuredImportedPlaybackCopy.run { isCancelled in
-        try AnonymousImportedPlaybackSnapshot.copy(
-          from: receipt,
-          isCancelled: isCancelled,
-          onRegionRelease: {
-            lifecycle.observe(.anonymousRegionReleased(generation))
-          }
-        )
+      let source = try await StructuredImportedPlaybackCopy.run { isCancelled in
+        try ImportedPlaybackSource(
+          descriptor: descriptor, isCancelled: isCancelled,
+          onRegionRelease: { lifecycle.observe(.anonymousRegionReleased(generation)) })
       }
       try Task.checkCancellation()
       guard activeGeneration == generation else { throw CancellationError() }
       try beginCallbackPlayback(
-        source: snapshot.region,
-        kind: .imported,
-        retaining: lease,
-        generation: generation,
-        startNanoseconds: startNanoseconds
+        source: source.bytes, fileTypeHint: source.fileTypeHint, kind: .imported,
+        retaining: lease, generation: generation, startNanoseconds: startNanoseconds
       )
     } catch {
       releasePlaybackResources(generation: generation)
@@ -573,8 +540,8 @@ final class RecoveredAudioPlayer: RecoveredAudioPlaying {
 }
 
 extension RecoveredAudioPlaying {
-  func playImported(receipt: String, retaining lease: AnyObject, generation: UUID) async throws {
+  func playImported(lease: ImportedPlaybackLeaseHolding, generation: UUID) async throws {
     try await playImported(
-      receipt: receipt, retaining: lease, generation: generation, startNanoseconds: 0)
+      lease: lease, generation: generation, startNanoseconds: 0)
   }
 }

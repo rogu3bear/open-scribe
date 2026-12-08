@@ -8,14 +8,15 @@ Historical investigations remain in [Testing](docs/TESTING.md).
 
 ### An existing host proc macro need not be loadable
 
-**Experimentally reproduced, exact retained artifacts:** the cold-web-before
-`rustversion` dylib exists with its expected hash, but `dlopen` rejects its
-misaligned LINKEDIT string pool. The hash-bound cold-web-after control loads.
-`ruby script/check_nuance.rb --proc-macro` checks both. This establishes an
-existence-versus-loadability counterexample on this host; it does not reproduce
-a fresh cold build or prove that every compiler/SDK combination has the fault.
-The release build-dependency strip policy is current configuration, not loader
-proof. Build history: [candidate infrastructure](docs/TESTING.md#september-29-2026--candidate-build-infrastructure).
+The cold web build from `71fa611` produced a `rustversion` dylib that `dlopen`
+rejected for a misaligned LINKEDIT string pool. After the release build-dependency
+strip override, the rebuilt control loaded. The [build record](docs/TESTING.md#september-29-2026--candidate-build-infrastructure)
+identifies both runs.
+
+`ruby script/check_nuance.rb --proc-macro` verifies each dylib's recorded hash
+before testing it with the host loader. A missing file or changed hash yields
+`STALE` for that artifact. A pass reproduces the loader observation for that
+file. Qualifying a fresh build requires running the build itself.
 
 ### Releasing reserve space does not prove replacement allocation
 

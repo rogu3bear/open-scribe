@@ -4,11 +4,6 @@ import XCTest
 @testable import OpenScribeApp
 
 final class SingleInstanceGuardTests: XCTestCase {
-  func testOnlyAnOccupiedLockActivatesAnExistingInstance() {
-    XCTAssertTrue(SingleInstanceGuardError.alreadyRunning.shouldActivateExistingInstance)
-    XCTAssertFalse(SingleInstanceGuardError.cannotOpen(EACCES).shouldActivateExistingInstance)
-  }
-
   func testOnlyOneGuardOwnsTheLockUntilItReleases() throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -18,7 +13,12 @@ final class SingleInstanceGuardTests: XCTestCase {
 
     let first = try SingleInstanceGuard(lockFileURL: lockFile)
     XCTAssertThrowsError(try SingleInstanceGuard(lockFileURL: lockFile)) { error in
-      XCTAssertEqual(error as? SingleInstanceGuardError, .alreadyRunning)
+      let occupied = error as? SingleInstanceGuardError
+      XCTAssertEqual(occupied, .alreadyRunning)
+      XCTAssertEqual(occupied?.shouldActivateExistingInstance, true)
+    }
+    XCTAssertThrowsError(try SingleInstanceGuard(lockFileURL: root)) { error in
+      XCTAssertEqual((error as? SingleInstanceGuardError)?.shouldActivateExistingInstance, false)
     }
 
     first.release()

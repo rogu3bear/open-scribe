@@ -23,6 +23,9 @@ else
 	candidate_paths
 fi
 source_checks() {
+	node --test extension/meet/meet.test.cjs tools/meet-audio-proof/audio/check-tones.test.mjs
+	bash "$script_dir/check_meet_relay.sh"
+	bash "$script_dir/check_local_install.sh"
 	"$script_dir/check_candidate_record.sh"
 	ruby "$script_dir/check_macos_build_configuration_test.rb"
 	bash "$script_dir/check_m1_operator_snapshot.sh"
@@ -32,12 +35,7 @@ source_checks() {
 	"$script_dir/generate_supply_chain_manifest.sh" --check
 	"$script_dir/check_native_contracts.sh"
 	"$script_dir/build_web.sh"
-	candidate_base="$(git merge-base HEAD main 2>/dev/null || true)"
-	if [[ -z "$candidate_base" || "$candidate_base" == "$candidate_sha" ]]; then
-		candidate_base="$(git rev-parse HEAD^)"
-	fi
-	git diff --check "$candidate_base" HEAD
-	git diff --check
+	candidate_check_diff "$candidate_sha"
 	printf '%s\n' 'CONTRIBUTOR_SOURCE_GREEN'
 }
 source_checks 2>&1 | tee "$candidate_root/source-checks.log"

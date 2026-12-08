@@ -1,5 +1,5 @@
 //! Production multi-track projections must not depend on track-ID order.
-use crate::transcription::tests::{BurstRecognizer, complete_fixture_chunks};
+use crate::transcription::test_support::{BurstRecognizer, complete_fixture_chunks};
 use crate::{SessionStore, TranscriptionFailure, transcribe_track};
 use open_scribe_asr::{DecodeOptions, Language};
 use open_scribe_types::{AttemptState, DocumentAvailability};
@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 #[test]
 fn retained_automatic_work_can_pass_a_newer_model_hold_without_asr() {
-    use crate::transcription::tests::{imported, write_burst_caf};
+    use crate::transcription::test_support::{imported, write_burst_caf};
     use open_scribe_types::{ModelReadiness, WorkHold, WorkObservations, WorkOutcome};
     for model in [ModelReadiness::Absent, ModelReadiness::Invalid] {
         let mut fixture = imported(5);
@@ -122,7 +122,7 @@ fn retained_automatic_work_can_pass_a_newer_model_hold_without_asr() {
             .unwrap();
         assert_eq!(rebuilt.transcript.document, DocumentAvailability::Final);
         assert_eq!(
-            store.transcription_run_record(&run).unwrap().state,
+            store.transcription_run_record(&run).unwrap().state.as_str(),
             "cancelled"
         );
         let remaining = store.transcription_queue(observations).unwrap();
@@ -137,7 +137,7 @@ fn retained_rebuild_keeps_missing_tracks_eligible_without_repeating_the_request(
     use open_scribe_types::{DocumentAvailability, ModelReadiness, WorkObservations, WorkOutcome};
     for retained_tracks in 0..=2 {
         let temp = TempDir::new().unwrap();
-        let (mut store, session, _) = crate::package_import_tests::captured(&temp);
+        let (mut store, session, _) = crate::transcription::test_support::captured(&temp);
         let tracks = store.transcription_tracks(&session).unwrap();
         for track in tracks.iter().take(retained_tracks) {
             complete_fixture_chunks(&mut store, &session, track);
@@ -226,7 +226,7 @@ fn completed_tracks_cannot_hide_a_cancelled_or_preempted_replacement() {
             ),
         ] {
             let temp = TempDir::new().unwrap();
-            let (mut store, session, _) = crate::package_import_tests::captured(&temp);
+            let (mut store, session, _) = crate::transcription::test_support::captured(&temp);
             let tracks = store.transcription_tracks(&session).unwrap();
             let options = DecodeOptions::final_pass(Language::English);
             for track in &tracks {
@@ -241,7 +241,10 @@ fn completed_tracks_cannot_hide_a_cancelled_or_preempted_replacement() {
                 )
                 .unwrap();
             }
-            let reviewed = store.transcript_document(&session).unwrap();
+            let reviewed = store
+                .conversation_document(&session, crate::DocumentScope::FinalOnly)
+                .map(|document| document.segments)
+                .unwrap();
             let original = store
                 .transcription_runs(&session)
                 .unwrap()
@@ -271,7 +274,13 @@ fn completed_tracks_cannot_hide_a_cancelled_or_preempted_replacement() {
                 .remove(0)
                 .transcript;
             assert_eq!(snapshot.document, DocumentAvailability::Final);
-            assert_eq!(reopened.transcript_document(&session).unwrap(), reviewed);
+            assert_eq!(
+                reopened
+                    .conversation_document(&session, crate::DocumentScope::FinalOnly)
+                    .map(|document| document.segments)
+                    .unwrap(),
+                reviewed
+            );
             assert_eq!(
                 snapshot.attempt, attempt,
                 "track {stopped_track}: {failure:?}"
@@ -316,7 +325,13 @@ fn completed_tracks_cannot_hide_a_cancelled_or_preempted_replacement() {
                 running.attempt_failure.is_none(),
                 "an active track must not carry a different track's past failure"
             );
-            assert_eq!(reopened.transcript_document(&session).unwrap(), reviewed);
+            assert_eq!(
+                reopened
+                    .conversation_document(&session, crate::DocumentScope::FinalOnly)
+                    .map(|document| document.segments)
+                    .unwrap(),
+                reviewed
+            );
         }
     }
 }

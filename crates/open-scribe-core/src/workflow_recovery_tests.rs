@@ -1,6 +1,6 @@
 //! A bounded comparison, not a benchmark or a second application. Kill an
 //! owned process after durable Retry admission, before retained finalization.
-use super::{plan_windows, tests::BurstRecognizer};
+use super::{plan_windows, test_support::BurstRecognizer};
 use crate::{SessionStore, TranscriptionFailure, execute_transcription_plan, transcribe_track};
 use open_scribe_asr::{DecodeOptions, Language, RECONCILIATION_VERSION};
 use open_scribe_store::TranscriptionRunIdentity;
@@ -51,7 +51,7 @@ fn identity(root: &Path) -> (SessionId, String, String, String) {
 }
 
 fn seed_production(temp: &tempfile::TempDir) {
-    let (mut store, session, _) = crate::package_import_tests::captured(temp);
+    let (mut store, session, _) = crate::transcription::test_support::captured(temp);
     let tracks = store.transcription_tracks(&session).unwrap();
     let options = DecodeOptions::final_pass(Language::English);
     let first = transcribe_track(
@@ -126,7 +126,8 @@ fn production_review(root: &Path) -> Reviewed {
         epoch: selected.epoch,
         corrections,
         effective_text: store
-            .transcript_document(&session)
+            .conversation_document(&session, crate::DocumentScope::FinalOnly)
+            .map(|document| document.segments)
             .unwrap()
             .into_iter()
             .filter(|s| s.track_id == track)
@@ -224,7 +225,8 @@ fn resume_production(root: &Path) -> Value {
     );
     assert!(
         store
-            .transcript_document(&session)
+            .conversation_document(&session, crate::DocumentScope::FinalOnly)
+            .map(|document| document.segments)
             .unwrap()
             .iter()
             .any(|s| s.track_id == second && s.effective_text == "Retained beta")
@@ -235,7 +237,10 @@ fn resume_production(root: &Path) -> Value {
         .into_iter()
         .find(|r| r.run_id == failure)
         .unwrap();
-    assert_eq!(old.failure_class.as_deref(), Some("storage_error"));
+    assert_eq!(
+        old.failure_class.map(|class| class.as_str()),
+        Some("storage_error")
+    );
     assert!(
         store
             .transcription_queue(observations())

@@ -6,25 +6,24 @@
 //! digest. Only then does the store restore it, rehashing each file as it is
 //! copied, under new local identities that keep the source session ID.
 
-use crate::export::TRANSCRIPT_V1_SCHEMA_JSON;
+use crate::export::{schema_id, transcript_schema_id};
 use crate::session_export::{
-    SESSION_MANIFEST_V1_SCHEMA_JSON, SessionExportError, normalized_relative, open_regular,
-    schema_id, verify_package,
+    SESSION_MANIFEST_V1_SCHEMA_JSON, SessionExportError, VerifiedPackage, normalized_relative,
+    open_regular, verify_package,
 };
 use open_scribe_store::{
     PackageRestoreRequest, RestoredMarker, RestoredSegment, RestoredTrack, RestoredTranscript,
     RestoredTranscriptSegment, SessionOrigin, SessionStore,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{
+    MEDIA_FORMAT_CAF_PCM_S16LE, MEDIA_FORMAT_M4A_ALAC_OR_AAC, SessionId, lowercase_hex,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
-/// Neither document may exceed this.
 const MAX_DOCUMENT_BYTES: u64 = 64 << 20;
-const PCM_MEDIA_FORMAT: &str = "caf-pcm-s16le";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageImportReceipt {
@@ -36,30 +35,16 @@ pub struct PackageImportReceipt {
     pub markers: u32,
 }
 
-/// One declared file: role, length, and digest.
-type Declared = BTreeMap<String, (String, u64, String)>;
-
 pub fn import_portable_package(
     store: &mut SessionStore,
     package: &Path,
 ) -> Result<PackageImportReceipt, SessionExportError> {
     let verified = verify_package(package)?;
-    let mut declared = Declared::new();
-    for file in verified.manifest["files"].as_array().into_iter().flatten() {
-        declared.insert(
-            text(file, "path")?.to_owned(),
-            (
-                text(file, "role")?.to_owned(),
-                unsigned(file, "byte_length")?,
-                text(file, "sha256")?.to_owned(),
-            ),
-        );
-    }
-    let session = read_document(package, &declared, "session.json", "session_manifest")?;
-    let transcript = read_document(package, &declared, "transcript.json", "transcript")?;
+    let session = read_document(package, &verified, "session.json", "session_manifest")?;
+    let transcript = read_document(package, &verified, "transcript.json", "transcript")?;
     if session["schema"] != schema_id(SESSION_MANIFEST_V1_SCHEMA_JSON).as_str()
         || session["schema_version"] != 1
-        || transcript["schema"] != schema_id(TRANSCRIPT_V1_SCHEMA_JSON).as_str()
+        || transcript["schema"] != transcript_schema_id()
         || transcript["schema_version"] != 1
     {
         return Err(invalid("unsupported session or transcript schema"));
@@ -80,21 +65,20 @@ pub fn import_portable_package(
         let track_id = text(track, "track_id")?;
         let mut segments = Vec::new();
         for segment in array(track, "segments")? {
-            if text(segment, "media_format")? != PCM_MEDIA_FORMAT {
-                return Err(SessionExportError::Unavailable(
-                    "a package holding a compressed import cannot be opened yet",
-                ));
+            let media_format = text(segment, "media_format")?;
+            if media_format != MEDIA_FORMAT_CAF_PCM_S16LE
+                && (origin != SessionOrigin::Import || media_format != MEDIA_FORMAT_M4A_ALAC_OR_AAC)
+            {
+                return Err(invalid("a media format is not restorable"));
             }
             let relative_path = format!("media/{}", text(segment, "relative_path")?);
             let byte_length = unsigned(segment, "byte_length")?;
             let digest_sha256 = text(segment, "sha256")?.to_owned();
-            if declared.get(&relative_path)
-                != Some(&(
-                    "source_media".to_owned(),
-                    byte_length,
-                    digest_sha256.clone(),
-                ))
-            {
+            if !verified.declared_file(&relative_path).is_some_and(|file| {
+                file.role == "source_media"
+                    && file.byte_length == byte_length
+                    && file.sha256 == digest_sha256
+            }) {
                 return Err(invalid("a media file is not declared as listed"));
             }
             segments.push(RestoredSegment {
@@ -104,6 +88,7 @@ pub fn import_portable_package(
                 sample_count: unsigned(segment, "sample_count")?,
                 channels: u16::try_from(unsigned(segment, "channels")?)
                     .map_err(|_| invalid("a channel count is invalid"))?,
+                media_format: media_format.to_owned(),
                 byte_length,
                 digest_sha256,
                 path: package.join(normalized_relative(&relative_path)?),
@@ -130,7 +115,7 @@ pub fn import_portable_package(
             label: text(marker, "label")?.to_owned(),
         });
     }
-    let title = text(&session["session"], "title")?.to_owned();
+    let title = open_scribe_store::imported_title(text(&session["session"], "title")?);
     let receipt = store.restore_portable_session(&PackageRestoreRequest {
         title: title.clone(),
         origin,
@@ -226,21 +211,23 @@ fn restored_transcript(
 /// Reads a declared document again and binds its bytes to the manifest.
 fn read_document(
     package: &Path,
-    declared: &Declared,
+    verified: &VerifiedPackage,
     path: &str,
     role: &str,
 ) -> Result<Value, SessionExportError> {
-    let Some((declared_role, length, digest)) = declared.get(path) else {
+    let Some(file) = verified.declared_file(path) else {
         return Err(invalid("a required document is missing"));
     };
-    if declared_role != role || *length > MAX_DOCUMENT_BYTES {
+    if file.role != role || file.byte_length > MAX_DOCUMENT_BYTES {
         return Err(invalid("a required document is not declared as expected"));
     }
     let mut bytes = Vec::new();
     open_regular(&package.join(path))?
         .take(MAX_DOCUMENT_BYTES)
         .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 != *length || hex(&Sha256::digest(&bytes)) != *digest {
+    if bytes.len() as u64 != file.byte_length
+        || lowercase_hex(&Sha256::digest(&bytes)) != file.sha256
+    {
         return Err(invalid("a document changed after verification"));
     }
     serde_json::from_slice(&bytes).map_err(|_| invalid("a document is not JSON"))
@@ -272,8 +259,4 @@ fn array<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>, SessionExpor
     value[key]
         .as_array()
         .ok_or(invalid("a document list is missing or malformed"))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

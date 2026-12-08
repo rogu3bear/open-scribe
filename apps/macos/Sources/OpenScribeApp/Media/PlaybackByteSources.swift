@@ -143,99 +143,64 @@ enum ImportedPlaybackError: Error, Equatable {
   case unsupportedAudioFormat(ImportedPlaybackFormatFailure)
 }
 
+private extension NativePlaybackDescriptor {
+  func validateIdentity() throws {
+    guard fileDescriptor >= 0, byteLength > 0, byteLength <= UInt64(Int64.max),
+      digestSha256.utf8.count == 64,
+      digestSha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+    else { throw ImportedPlaybackError.invalidDescriptorReceipt }
+  }
+}
+
 struct ImportedPlaybackDescriptorReceipt: Equatable, Sendable {
   let fileDescriptor: Int32
   let byteLength: UInt64
   let digestSha256: String
   let maximumByteLength: UInt64
 
-  init(serialized: String) throws {
-    let parts = serialized.split(separator: ";", omittingEmptySubsequences: false)
-    guard parts.first == "v1" else {
-      throw ImportedPlaybackError.invalidDescriptorReceipt
-    }
-    var fields: [String: String] = [:]
-    for part in parts.dropFirst() {
-      let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-      guard pair.count == 2, fields[String(pair[0])] == nil else {
-        throw ImportedPlaybackError.invalidDescriptorReceipt
-      }
-      fields[String(pair[0])] = String(pair[1])
-    }
-    guard
-      fields.count == 4,
-      let descriptorText = fields["fd"],
-      let descriptor = Int32(descriptorText),
-      descriptor >= 0,
-      let byteLengthText = fields["byte_length"],
-      let byteLength = UInt64(byteLengthText),
-      byteLength > 0,
-      let digest = fields["sha256"],
-      digest.count == 64,
-      digest.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
-      let maximumText = fields["max_byte_length"],
-      let maximum = UInt64(maximumText),
-      maximum > 0
-    else {
-      throw ImportedPlaybackError.invalidDescriptorReceipt
-    }
-    fileDescriptor = descriptor
-    self.byteLength = byteLength
-    digestSha256 = digest
-    maximumByteLength = maximum
+  init(_ descriptor: NativePlaybackDescriptor) throws {
+    try descriptor.validateIdentity()
+    guard descriptor.strategy == .snapshotCaf, descriptor.readLimitBytes > 0
+    else { throw ImportedPlaybackError.invalidDescriptorReceipt }
+    fileDescriptor = descriptor.fileDescriptor
+    byteLength = descriptor.byteLength
+    digestSha256 = descriptor.digestSha256
+    maximumByteLength = descriptor.readLimitBytes
   }
 }
 
 struct RecoveredPlaybackDescriptorReceipt: Equatable, Sendable {
-  static let chunkByteLength: UInt64 = 64 * 1024
+  static let chunkByteLength = nativeCapturePolicy().playbackChunkBytes
 
   let fileDescriptor: Int32
   let byteLength: UInt64
   let digestSha256: String
   let fileTypeHint: AudioFileTypeID
 
-  init(serialized: String) throws {
-    let parts = serialized.split(separator: ";", omittingEmptySubsequences: false)
-    guard parts.first == "v2" || parts.first == "v3" else {
+  init(_ descriptor: NativePlaybackDescriptor) throws {
+    try descriptor.validateIdentity()
+    guard descriptor.readLimitBytes == Self.chunkByteLength else {
       throw ImportedPlaybackError.invalidDescriptorReceipt
     }
-    var fields: [String: String] = [:]
-    for part in parts.dropFirst() {
-      let pair = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-      guard pair.count == 2, fields[String(pair[0])] == nil else {
-        throw ImportedPlaybackError.invalidDescriptorReceipt
+    switch descriptor.strategy {
+    case .chunkedCaf:
+      fileTypeHint = kAudioFileCAFType
+    case .chunkedM4a:
+      guard descriptor.byteLength <= nativeImportPolicy().maximumSourceBytes else {
+        throw ImportedPlaybackError.unsupportedByteLength
       }
-      fields[String(pair[0])] = String(pair[1])
-    }
-    guard
-      fields.count == (parts.first == "v3" ? 5 : 4),
-      let descriptorText = fields["fd"],
-      let descriptor = Int32(descriptorText),
-      descriptor >= 0,
-      let byteLengthText = fields["byte_length"],
-      let byteLength = UInt64(byteLengthText),
-      byteLength > 0,
-      byteLength <= UInt64(Int64.max),
-      let digest = fields["sha256"],
-      digest.count == 64,
-      digest.allSatisfy({ $0.isHexDigit && !$0.isUppercase }),
-      fields["chunk_byte_length"] == String(Self.chunkByteLength),
-      parts.first == "v3" ? fields["format"] == "m4a" : fields["format"] == nil
-    else {
+      fileTypeHint = kAudioFileM4AType
+    case .snapshotCaf:
       throw ImportedPlaybackError.invalidDescriptorReceipt
     }
-    fileDescriptor = descriptor
-    self.byteLength = byteLength
-    digestSha256 = digest
-    fileTypeHint = parts.first == "v3" ? kAudioFileM4AType : kAudioFileCAFType
-    if parts.first == "v3", byteLength > nativeImportPolicy().maximumSourceBytes {
-      throw ImportedPlaybackError.unsupportedByteLength
-    }
+    fileDescriptor = descriptor.fileDescriptor
+    byteLength = descriptor.byteLength
+    digestSha256 = descriptor.digestSha256
   }
 }
 
 enum ImportedPlaybackMemoryPolicy {
-  static let maximumSnapshotByteLength: UInt64 = 256 * 1024 * 1024
+  static let maximumSnapshotByteLength = nativeCapturePolicy().playbackSnapshotMaxBytes
 
   static func validate(_ receipt: ImportedPlaybackDescriptorReceipt) throws {
     guard
@@ -244,6 +209,29 @@ enum ImportedPlaybackMemoryPolicy {
       receipt.byteLength <= UInt64(Int.max)
     else {
       throw ImportedPlaybackError.unsupportedByteLength
+    }
+  }
+}
+
+/// Prepared for decoding off the main thread. The caller owns the underlying lease.
+struct ImportedPlaybackSource: Sendable {
+  let bytes: any CallbackAudioByteSource
+  let fileTypeHint: AudioFileTypeID
+
+  init(
+    descriptor: NativePlaybackDescriptor, isCancelled: @escaping @Sendable () -> Bool,
+    onRegionRelease: @escaping @Sendable () -> Void = {}
+  ) throws {
+    switch descriptor.strategy {
+    case .chunkedCaf, .chunkedM4a:
+      let receipt = try RecoveredPlaybackDescriptorReceipt(descriptor)
+      bytes = try VerifiedDescriptorPlaybackSource.prepare(receipt: receipt, isCancelled: isCancelled)
+      fileTypeHint = receipt.fileTypeHint
+    case .snapshotCaf:
+      let receipt = try ImportedPlaybackDescriptorReceipt(descriptor)
+      bytes = try AnonymousImportedPlaybackSnapshot.copy(
+        from: receipt, isCancelled: isCancelled, onRegionRelease: onRegionRelease).region
+      fileTypeHint = kAudioFileCAFType
     }
   }
 }
@@ -684,6 +672,7 @@ final class CallbackCAFDecoder: @unchecked Sendable {
   init(
     source: any CallbackAudioByteSource,
     fileTypeHint: AudioFileTypeID = kAudioFileCAFType,
+    outputSampleRate: Double? = nil,
     onClose: @escaping @Sendable () -> Void
   ) throws {
     let context = CallbackAudioFileContext(source: source)
@@ -731,7 +720,7 @@ final class CallbackCAFDecoder: @unchecked Sendable {
     }
     guard
       let processingFormat = AVAudioFormat(
-        standardFormatWithSampleRate: fileFormat.mSampleRate,
+        standardFormatWithSampleRate: outputSampleRate ?? fileFormat.mSampleRate,
         channels: fileFormat.mChannelsPerFrame
       )
     else {

@@ -20,7 +20,7 @@ final class RecoveredAudioPlaybackTests: RecoveredSessionTestCase {
       recovered: true
     )
     let receipt = try RecoveredPlaybackDescriptorReceipt(
-      serialized: try XCTUnwrap(lease?.playbackPath())
+      try XCTUnwrap(lease?.playbackDescriptor())
     )
 
     try FileManager.default.removeItem(at: mediaURL)
@@ -51,7 +51,7 @@ final class RecoveredAudioPlaybackTests: RecoveredSessionTestCase {
     let accepted = Data((0..<70_000).map { UInt8($0 % 251) })
     let digest = SHA256.hash(data: accepted).map { String(format: "%02x", $0) }.joined()
     let receipt = try RecoveredPlaybackDescriptorReceipt(
-      serialized: recoveredDescriptorReceipt(byteLength: UInt64(accepted.count), digest: digest)
+      recoveredDescriptorReceipt(byteLength: UInt64(accepted.count), digest: digest)
     )
     let backing = DescriptorBytesFake(bytes: accepted)
 
@@ -69,7 +69,7 @@ final class RecoveredAudioPlaybackTests: RecoveredSessionTestCase {
     }
 
     let mismatchedReceipt = try RecoveredPlaybackDescriptorReceipt(
-      serialized: recoveredDescriptorReceipt(
+      recoveredDescriptorReceipt(
         byteLength: UInt64(accepted.count),
         digest: String(repeating: "0", count: 64)
       )
@@ -89,7 +89,7 @@ final class RecoveredAudioPlaybackTests: RecoveredSessionTestCase {
     let accepted = Data((0..<70_000).map { UInt8($0 % 251) })
     let digest = SHA256.hash(data: accepted).map { String(format: "%02x", $0) }.joined()
     let receipt = try RecoveredPlaybackDescriptorReceipt(
-      serialized: recoveredDescriptorReceipt(byteLength: UInt64(accepted.count), digest: digest)
+      recoveredDescriptorReceipt(byteLength: UInt64(accepted.count), digest: digest)
     )
     let backing = DescriptorBytesFake(bytes: accepted)
     let source = try VerifiedDescriptorPlaybackSource.prepare(
@@ -128,7 +128,7 @@ final class RecoveredAudioPlaybackTests: RecoveredSessionTestCase {
   func testRecoveredDescriptorPlaybackHasNoImportedSnapshotCapOrWholeFileBuffer() throws {
     let byteLength: UInt64 = 268_435_457
     let receipt = try RecoveredPlaybackDescriptorReceipt(
-      serialized: recoveredDescriptorReceipt(byteLength: byteLength)
+      recoveredDescriptorReceipt(byteLength: byteLength)
     )
     let source = VerifiedDescriptorPlaybackSource(
       receipt: receipt,
@@ -178,16 +178,14 @@ final class RecoveredAudioPlaybackTests: RecoveredSessionTestCase {
     let secondGeneration = UUID()
 
     try await player.playRecovered(
-      receipt: try XCTUnwrap(firstLease?.playbackPath()),
-      retaining: try XCTUnwrap(firstLease),
+      lease: try XCTUnwrap(firstLease),
       generation: firstGeneration
     )
     firstLease = nil
     let receivedOldCompletion = await waitUntil { completionGate.isHoldingCompletion }
     XCTAssertTrue(receivedOldCompletion)
     try await player.playRecovered(
-      receipt: try XCTUnwrap(secondLease?.playbackPath()),
-      retaining: try XCTUnwrap(secondLease),
+      lease: try XCTUnwrap(secondLease),
       generation: secondGeneration
     )
     secondLease = nil
@@ -236,8 +234,7 @@ final class RecoveredAudioPlaybackTests: RecoveredSessionTestCase {
     let replacementGeneration = UUID()
 
     try await player.playRecovered(
-      receipt: try XCTUnwrap(firstLease?.playbackPath()),
-      retaining: try XCTUnwrap(firstLease),
+      lease: try XCTUnwrap(firstLease),
       generation: firstGeneration
     )
     firstLease = nil
@@ -261,8 +258,7 @@ final class RecoveredAudioPlaybackTests: RecoveredSessionTestCase {
 
     do {
       try await player.playRecovered(
-        receipt: try XCTUnwrap(replacementLease?.playbackPath()),
-        retaining: try XCTUnwrap(replacementLease),
+        lease: try XCTUnwrap(replacementLease),
         generation: replacementGeneration
       )
       XCTFail("mutated replacement unexpectedly opened")
@@ -307,8 +303,7 @@ final class RecoveredAudioPlaybackTests: RecoveredSessionTestCase {
     let generation = UUID()
 
     try await player.playRecovered(
-      receipt: try XCTUnwrap(lease?.playbackPath()),
-      retaining: try XCTUnwrap(lease),
+      lease: try XCTUnwrap(lease),
       generation: generation
     )
     lease = nil

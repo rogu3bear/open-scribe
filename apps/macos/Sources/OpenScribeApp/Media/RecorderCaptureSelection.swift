@@ -10,8 +10,16 @@ struct RecorderCaptureSelection: @unchecked Sendable {
   let name: String
   let filter: SCContentFilter?
   let processId: pid_t?
+  var meetConnection: MeetTabConnection? = nil
 
-  static let system = Self(kind: .systemAudio, identity: "authorized-system-audio", name: "Mac system audio", filter: nil, processId: nil)
+  static func meet(_ connection: MeetTabConnection) -> Self {
+    Self(kind: .applicationAudio, identity: "meet-tab:\(connection.id.uuidString)",
+      name: "Google Meet tab", filter: nil, processId: nil, meetConnection: connection)
+  }
+
+  static let system = Self(
+    kind: .systemAudio, identity: "authorized-system-audio",
+    name: NativeCapturePolicy.current.systemAudio.displayName, filter: nil, processId: nil)
   static let microphoneOnly = Self(kind: nil, identity: "microphone-only", name: "Microphone only", filter: nil, processId: nil)
 
   /// The audio this selection records, as a phrase. The microphone is always
@@ -31,16 +39,19 @@ struct RecorderSourceSelectionPresentation: Equatable {
   let systemAudioOptionTitle: String
 
   init(
-    selection: RecorderCaptureSelection, microphoneRetired: Bool,
+    selection: RecorderCaptureSelection, microphoneName: String? = nil, microphoneRetired: Bool,
     selectedAudioRetired: Bool = false
   ) {
     var names: [String] = []
-    if !microphoneRetired { names.append("Microphone") }
+    if !microphoneRetired { names.append(microphoneName ?? "Microphone") }
     if selection.kind != nil, !selectedAudioRetired { names.append(selection.name) }
-    summary =
-      names.isEmpty
-      ? "No available source for resume"
-      : names == ["Microphone"] ? "Microphone only" : names.joined(separator: " + ")
+    if names.isEmpty {
+      summary = "No available source for resume"
+    } else if names.count == 1, !microphoneRetired {
+      summary = "\(names[0]) only"
+    } else {
+      summary = names.joined(separator: " + ")
+    }
 
     var notices: [String] = []
     if microphoneRetired {
@@ -64,39 +75,55 @@ struct RecorderSourceSelectionPresentation: Equatable {
 final class RecorderApplicationPicker: NSObject, ObservableObject {
   @Published private(set) var applications: [SCRunningApplication] = []
   @Published private(set) var errorMessage: String?
+  private var applicationListRequest = UUID()
   var onSelection: ((RecorderCaptureSelection) -> Void)?
 
   func choose() async {
     errorMessage = nil
     if #available(macOS 14.0, *) {
-      let picker = SCContentSharingPicker.shared
-      var configuration = SCContentSharingPickerConfiguration()
-      configuration.allowedPickerModes = [.singleApplication]
-      configuration.allowsChangingSelectedContent = false
-      configuration.excludedBundleIDs = [Bundle.main.bundleIdentifier ?? "app.open-scribe"]
-      picker.defaultConfiguration = configuration
-      picker.add(self)
-      picker.isActive = true
-      picker.present()
+      let selectionHandler = onSelection
+      SystemApplicationPickerRequest.present { [weak self] outcome in
+        guard let self else { return }
+        switch outcome {
+        case .selected(let filter): self.accept(filter, using: selectionHandler)
+        case .cancelled: break
+        case .failed: self.errorMessage = "The macOS application picker could not open."
+        }
+      }
     } else {
+      let request = UUID()
+      applicationListRequest = request
+      applications = []
       do {
-        applications = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true).applications
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        guard applicationListRequest == request else { return }
+        applications = content.applications
           .filter { $0.processID != ProcessInfo.processInfo.processIdentifier }
           .sorted { $0.applicationName.localizedStandardCompare($1.applicationName) == .orderedAscending }
-      } catch { errorMessage = "Application access is unavailable. Check Screen Recording permission." }
+      } catch {
+        guard applicationListRequest == request else { return }
+        errorMessage = "Application access is unavailable. Check Screen Recording permission."
+      }
     }
   }
 
   func select(_ application: SCRunningApplication) async {
+    let request = applicationListRequest
+    guard applications.contains(where: { $0.processID == application.processID }) else { return }
     do {
       let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+      guard applicationListRequest == request else { return }
       guard let display = content.displays.first,
         let current = content.applications.first(where: { $0.processID == application.processID && $0.bundleIdentifier == application.bundleIdentifier })
       else { throw SystemAudioCaptureAdapterError.noDisplayAvailable }
       let filter = SCContentFilter(display: display, including: [current], exceptingWindows: [])
-      onSelection?(Self.selection(filter: filter, app: current))
+      applicationListRequest = UUID()
       applications = []
-    } catch { errorMessage = "That application is no longer available. Choose it again." }
+      onSelection?(Self.selection(filter: filter, app: current))
+    } catch {
+      guard applicationListRequest == request else { return }
+      errorMessage = "That application is no longer available. Choose it again."
+    }
   }
 
   private static func selection(filter: SCContentFilter, app: SCRunningApplication?) -> RecorderCaptureSelection {
@@ -104,40 +131,69 @@ final class RecorderApplicationPicker: NSObject, ObservableObject {
       identity: app.map { "\($0.bundleIdentifier):\($0.processID)" } ?? "system-picker:\(UUID().uuidString)",
       name: app?.applicationName ?? "Application selected in macOS", filter: filter, processId: app?.processID)
   }
+
+  @available(macOS 14.0, *)
+  private func accept(_ filter: SCContentFilter, using selectionHandler: ((RecorderCaptureSelection) -> Void)?) {
+    let application: SCRunningApplication?
+    if #available(macOS 15.2, *) {
+      let included = filter.includedApplications
+      guard included.count == 1, let selected = included.first,
+        selected.bundleIdentifier != AppTelemetry.bundleIdentifier,
+        selected.processID != ProcessInfo.processInfo.processIdentifier
+      else {
+        errorMessage = "Choose one other application to record its audio."
+        return
+      }
+      application = selected
+    } else { application = nil }
+    selectionHandler?(Self.selection(filter: filter, app: application))
+  }
 }
 
 @available(macOS 14.0, *)
-extension RecorderApplicationPicker: SCContentSharingPickerObserver {
-  nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {}
+@MainActor
+private final class SystemApplicationPickerRequest: NSObject, SCContentSharingPickerObserver {
+  enum Outcome { case selected(SCContentFilter), cancelled, failed }
+
+  private static var active: SystemApplicationPickerRequest?
+  private let completion: (Outcome) -> Void
+
+  private init(completion: @escaping (Outcome) -> Void) { self.completion = completion }
+
+  static func present(completion: @escaping (Outcome) -> Void) {
+    guard active == nil else { return }
+    let request = Self(completion: completion)
+    active = request
+    let picker = SCContentSharingPicker.shared
+    var configuration = SCContentSharingPickerConfiguration()
+    configuration.allowedPickerModes = [.singleApplication]
+    configuration.allowsChangingSelectedContent = false
+    configuration.excludedBundleIDs = [AppTelemetry.bundleIdentifier]
+    picker.defaultConfiguration = configuration
+    picker.add(request)
+    picker.isActive = true
+    picker.present()
+  }
+
+  private func finish(_ outcome: Outcome) {
+    guard Self.active === self else { return }
+    SCContentSharingPicker.shared.remove(self)
+    Self.active = nil
+    completion(outcome)
+  }
+
+  nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
+    guard stream == nil else { return }
+    Task { @MainActor [weak self] in self?.finish(.cancelled) }
+  }
 
   nonisolated func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
     guard stream == nil else { return }
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      let application: SCRunningApplication?
-      if #available(macOS 15.2, *) { application = filter.includedApplications.first } else { application = nil }
-      self.onSelection?(Self.selection(filter: filter, app: application))
-    }
+    Task { @MainActor [weak self] in self?.finish(.selected(filter)) }
   }
 
   nonisolated func contentSharingPickerStartDidFailWithError(_ error: Error) {
-    Task { @MainActor [weak self] in self?.errorMessage = "The macOS application picker could not open." }
-  }
-}
-
-enum RecorderStorage {
-  /// Space available for important usage, which includes purgeable APFS space
-  /// the system can reclaim. The plain free size omits it and trips the reserve
-  /// preflight while space is available. A volume that does not report the
-  /// capacity is unknown under the existing reserve policy: this surfaces an
-  /// error (handled conservatively by callers), never unlimited space.
-  static func availableBytes(at path: String) throws -> UInt64 {
-    let values = try URL(fileURLWithPath: path).resourceValues(
-      forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-    guard let importantUsage = values.volumeAvailableCapacityForImportantUsage else {
-      throw ManagedCAFWriterError.mediaAttributesUnavailable
-    }
-    return UInt64(max(0, importantUsage))
+    Task { @MainActor [weak self] in self?.finish(.failed) }
   }
 }
 

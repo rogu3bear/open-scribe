@@ -1,10 +1,20 @@
 #[cfg(any(feature = "hydrate", feature = "ssr"))]
 mod app;
-#[cfg(feature = "ssr")]
-mod asset_hashes;
 
 #[cfg(feature = "ssr")]
 pub use app::{render_ssr_snapshot, render_ssr_snapshot_at};
+
+/// Concrete paths served by the same router as the Worker. Parameter and
+/// wildcard patterns require request data and have no static snapshot.
+#[cfg(feature = "ssr")]
+pub fn snapshot_paths() -> Vec<String> {
+    let _ = any_spawner::Executor::init_futures_executor();
+    leptos_axum::generate_route_list(app::App)
+        .into_iter()
+        .filter(|route| !route.path().contains('{'))
+        .map(|route| route.path().to_owned())
+        .collect()
+}
 
 #[cfg(feature = "hydrate")]
 #[wasm_bindgen::prelude::wasm_bindgen]
@@ -13,31 +23,24 @@ pub fn hydrate() {
     leptos::mount::hydrate_body(app::App);
 }
 
-/// ADR 0015's exact Worker SSR policy. Hydration boots from a hashed
-/// same-origin module, so no inline script is admitted.
+/// ADR 0015's exact Worker SSR policy. Static pages need no script;
+/// retain the approved policy without introducing an inline exception.
 #[cfg(feature = "ssr")]
 const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'none'; media-src 'none'; manifest-src 'self'; upgrade-insecure-requests";
 
-/// An unhashed development build has no boot module and hydrates inline.
-#[cfg(feature = "ssr")]
-const DEVELOPMENT_CONTENT_SECURITY_POLICY: &str = "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self' data:; connect-src 'self'; style-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'";
-
-/// Denies camera, microphone, display capture, geolocation, and other unused
-/// device and sensor features (ADR 0015).
 #[cfg(feature = "ssr")]
 const PERMISSIONS_POLICY: &str = "accelerometer=(), bluetooth=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), microphone=(), midi=(), payment=(), serial=(), usb=()";
 
 #[cfg(feature = "ssr")]
-#[derive(Clone)]
-struct AppState {
-    leptos_options: leptos::prelude::LeptosOptions,
-}
+fn site_router(options: leptos::prelude::LeptosOptions) -> axum::Router {
+    use leptos_axum::{LeptosRoutes, generate_route_list};
 
-#[cfg(feature = "ssr")]
-impl axum::extract::FromRef<AppState> for leptos::prelude::LeptosOptions {
-    fn from_ref(state: &AppState) -> Self {
-        state.leptos_options.clone()
-    }
+    let shell_options = options.clone();
+    axum::Router::new()
+        .leptos_routes(&options, generate_route_list(app::App), move || {
+            app::shell(shell_options.clone())
+        })
+        .with_state(options)
 }
 
 #[cfg(feature = "ssr")]
@@ -47,18 +50,11 @@ async fn fetch(
     _env: worker::Env,
     _ctx: worker::Context,
 ) -> worker::Result<axum::http::Response<axum::body::Body>> {
-    use axum::Router;
     use leptos::prelude::*;
-    use leptos_axum::{LeptosRoutes, generate_route_list};
     use tower_service::Service;
 
     let conf =
         get_configuration(None).map_err(|error| worker::Error::RustError(error.to_string()))?;
-    let leptos_options = conf.leptos_options;
-    let state = AppState {
-        leptos_options: leptos_options.clone(),
-    };
-    let routes = generate_route_list(app::App);
     let host = req
         .headers()
         .get(axum::http::header::HOST)
@@ -66,45 +62,32 @@ async fn fetch(
         .map(str::to_owned)
         .or_else(|| req.uri().host().map(str::to_owned));
 
-    let mut router = Router::new()
-        .leptos_routes_with_context(&state, routes, || {}, {
-            let leptos_options = leptos_options.clone();
-            move || app::shell(leptos_options.clone())
-        })
-        .with_state(state);
-
-    let mut response = router.call(req).await?;
-    apply_response_headers(&mut response, content_security_policy(), host.as_deref());
+    let mut response = site_router(conf.leptos_options).call(req).await?;
+    apply_response_headers(&mut response, host.as_deref());
     Ok(response)
-}
-
-#[cfg(feature = "ssr")]
-fn content_security_policy() -> &'static str {
-    if asset_hashes::BOOT_HASH.is_empty() {
-        DEVELOPMENT_CONTENT_SECURITY_POLICY
-    } else {
-        CONTENT_SECURITY_POLICY
-    }
 }
 
 #[cfg(feature = "ssr")]
 fn apply_response_headers(
     response: &mut axum::http::Response<axum::body::Body>,
-    content_security_policy: &'static str,
     host: Option<&str>,
 ) {
-    use axum::http::header::{
-        CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, X_CONTENT_TYPE_OPTIONS,
-    };
+    use axum::http::header;
     use axum::http::{HeaderName, HeaderValue};
 
     let headers = response.headers_mut();
-    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin"));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(
-        CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(content_security_policy),
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
     );
     headers.insert(
         HeaderName::from_static("x-frame-options"),
@@ -138,15 +121,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn production_policy_is_adr_0015_exactly() {
-        assert_eq!(
-            CONTENT_SECURITY_POLICY,
-            "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; \
-             object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; \
-             img-src 'self' data:; connect-src 'self'; font-src 'none'; media-src 'none'; \
-             manifest-src 'self'; upgrade-insecure-requests"
-        );
-        assert!(!CONTENT_SECURITY_POLICY.contains("unsafe-inline"));
+    fn missing_routes_return_http_not_found_and_known_routes_return_ok() {
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode},
+        };
+        use tower_service::Service;
+
+        let _ = any_spawner::Executor::init_futures_executor();
+        let options = leptos::prelude::LeptosOptions::builder()
+            .output_name("open-scribe-web")
+            .build();
+        let mut router = site_router(options);
+        for (path, status) in [
+            ("/product", StatusCode::OK),
+            ("/not-a-page", StatusCode::NOT_FOUND),
+            ("/not/a/page", StatusCode::NOT_FOUND),
+        ] {
+            let request = Request::builder().uri(path).body(Body::empty()).unwrap();
+            let response = futures::executor::block_on(router.call(request)).unwrap();
+            assert_eq!(response.status(), status, "{path}");
+        }
     }
 
     #[test]
@@ -158,16 +153,19 @@ mod tests {
                 .map(|value| value.to_str().unwrap().to_owned())
         };
         let mut public = axum::http::Response::new(axum::body::Body::empty());
-        apply_response_headers(
-            &mut public,
-            CONTENT_SECURITY_POLICY,
-            Some("open-scribe.app"),
-        );
+        apply_response_headers(&mut public, Some("open-scribe.app"));
         for (name, expected) in [
             ("cache-control", "no-store"),
             ("x-content-type-options", "nosniff"),
             ("referrer-policy", "strict-origin"),
-            ("content-security-policy", CONTENT_SECURITY_POLICY),
+            ("x-frame-options", "DENY"),
+            (
+                "content-security-policy",
+                "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; \
+                 object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; \
+                 img-src 'self' data:; connect-src 'self'; font-src 'none'; media-src 'none'; \
+                 manifest-src 'self'; upgrade-insecure-requests",
+            ),
             ("cross-origin-opener-policy", "same-origin"),
             ("cross-origin-resource-policy", "same-origin"),
             ("permissions-policy", PERMISSIONS_POLICY),
@@ -187,7 +185,6 @@ mod tests {
         let mut preview = axum::http::Response::new(axum::body::Body::empty());
         apply_response_headers(
             &mut preview,
-            CONTENT_SECURITY_POLICY,
             Some("abc123-open-scribe-web.example.workers.dev:443"),
         );
         assert_eq!(header(&preview, "x-robots-tag").as_deref(), Some("noindex"));

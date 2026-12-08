@@ -13,6 +13,8 @@ fi
 
 cargo_target_dir="$1"
 export CARGO_TARGET_DIR="$cargo_target_dir"
+# The configuration audit reads Whisper's actual compiler commands from this target.
+export CARGO_BUILD_BUILD_DIR="$cargo_target_dir"
 export MACOSX_DEPLOYMENT_TARGET="$deployment_target"
 
 cd "$repo_root"

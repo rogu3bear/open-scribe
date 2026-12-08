@@ -13,7 +13,7 @@ use open_scribe_asr::{
 };
 use open_scribe_store::{
     PlannedTranscriptChunk, RevisionSegmentInput, SessionStore, StoreError, TranscriptChunkState,
-    TranscriptionFailure, TranscriptionInput, TranscriptionRunIdentity,
+    TranscriptionFailure, TranscriptionInput, TranscriptionRunIdentity, TranscriptionRunState,
 };
 use open_scribe_types::SessionId as StoreSessionId;
 use open_scribe_types::SessionId;
@@ -53,8 +53,18 @@ pub struct TranscriptionOutcome {
 pub enum TranscriptionError {
     /// Durable capture took priority before the next derived checkpoint.
     Preempted,
+    /// The caller stopped the run before its next track.
+    Cancelled,
+    /// A planned track needs recognition and no model was loaded for it.
+    RecognizerRequired,
     /// Input could not be read or storage refused; no run may exist.
     Store(StoreError),
+    /// Finalization and the subsequent failed-state write were both refused.
+    FinalizationWriteFailed {
+        run_id: String,
+        primary: StoreError,
+        failure_write: Box<StoreError>,
+    },
     /// The run ended without a revision; its committed chunks remain.
     RunEnded {
         run_id: String,
@@ -66,7 +76,11 @@ impl fmt::Display for TranscriptionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Preempted => write!(f, "transcription yielded to capture"),
-            Self::Store(error) => write!(f, "transcription storage failed: {error}"),
+            Self::Cancelled => write!(f, "transcription was cancelled"),
+            Self::RecognizerRequired => write!(f, "recognition required but no model loaded"),
+            Self::Store(error) | Self::FinalizationWriteFailed { primary: error, .. } => {
+                write!(f, "transcription storage failed: {error}")
+            }
             Self::RunEnded { failure, .. } => {
                 write!(f, "transcription run ended: {}", failure.class())
             }
@@ -293,8 +307,8 @@ pub fn transcribe_request(
 }
 
 /// Reconcile stored complete-chunk hypotheses and commit a revision.
-/// On failure the run is failed closed (`invalid_result`) so it never stays
-/// forever-running. No ASR; launch recovery uses this for Class A orphans.
+/// Persist a failed run when finalization fails. If storage refuses both
+/// writes, return both causes. Launch recovery can retry without running ASR.
 pub fn finalize_transcription_run(
     store: &mut SessionStore,
     run_id: &str,
@@ -303,10 +317,14 @@ pub fn finalize_transcription_run(
     match result {
         Ok(outcome) => Ok(outcome),
         Err(TranscriptionError::Store(error @ (StoreError::Sqlite(_) | StoreError::Io(_)))) => {
-            // Preserve both the failed attempt and its real storage cause. Media
-            // recovery has already returned independently of this operation.
-            let _ = store.fail_transcription_run(run_id, None, TranscriptionFailure::StorageError);
-            Err(TranscriptionError::Store(error))
+            match store.fail_transcription_run(run_id, None, TranscriptionFailure::StorageError) {
+                Ok(()) => Err(TranscriptionError::Store(error)),
+                Err(failure_write) => Err(TranscriptionError::FinalizationWriteFailed {
+                    run_id: run_id.to_owned(),
+                    primary: error,
+                    failure_write: Box::new(failure_write),
+                }),
+            }
         }
         Err(error @ (TranscriptionError::RunEnded { .. } | TranscriptionError::Preempted)) => {
             Err(error)
@@ -473,38 +491,39 @@ pub fn reconcile_retained_chunks_with_policy(
         )));
     }
     let current = stored.identity.reconciliation_version == RECONCILIATION_VERSION;
-    let (successor, reused_chunks) =
-        if current && stored.state == "running" && policy.operation_key.is_none() {
-            (run_id.to_owned(), 0)
-        } else {
-            let identity = TranscriptionRunIdentity {
-                reconciliation_version: RECONCILIATION_VERSION.to_owned(),
-                ..stored.identity.clone()
-            };
-            let handle =
-                store.begin_transcription_run_with_policy(&identity, &stored.plan, policy)?;
-            if handle.resumed {
-                // An interrupted current-version run already exists for this
-                // identity; its own chunks decide whether it can finalize.
-            } else if handle
-                .chunks
-                .iter()
-                .any(|chunk| chunk.state != TranscriptChunkState::Complete)
-            {
-                return Err(end_run(
-                    store,
-                    &handle.run_id,
-                    None,
-                    TranscriptionFailure::InvalidResult,
-                ));
-            }
-            let reused = handle
-                .chunks
-                .iter()
-                .filter(|chunk| chunk.reused_from_run.is_some())
-                .count() as u32;
-            (handle.run_id, reused)
+    let (successor, reused_chunks) = if current
+        && stored.state == TranscriptionRunState::Running
+        && policy.operation_key.is_none()
+    {
+        (run_id.to_owned(), 0)
+    } else {
+        let identity = TranscriptionRunIdentity {
+            reconciliation_version: RECONCILIATION_VERSION.to_owned(),
+            ..stored.identity.clone()
         };
+        let handle = store.begin_transcription_run_with_policy(&identity, &stored.plan, policy)?;
+        if handle.resumed {
+            // An interrupted current-version run already exists for this
+            // identity; its own chunks decide whether it can finalize.
+        } else if handle
+            .chunks
+            .iter()
+            .any(|chunk| chunk.state != TranscriptChunkState::Complete)
+        {
+            return Err(end_run(
+                store,
+                &handle.run_id,
+                None,
+                TranscriptionFailure::InvalidResult,
+            ));
+        }
+        let reused = handle
+            .chunks
+            .iter()
+            .filter(|chunk| chunk.reused_from_run.is_some())
+            .count() as u32;
+        (handle.run_id, reused)
+    };
     let (revision_id, segment_count, rejections) = finalize_transcription_run(store, &successor)?;
     Ok(RetainedTranscriptRecovery {
         session_id: stored.identity.session_id,
@@ -541,9 +560,19 @@ pub fn recover_retained_transcripts(
         match reconcile_retained_chunks(store, &run_id) {
             Ok(outcome) => recovered.push(outcome),
             Err(TranscriptionError::Preempted) => break,
-            Err(TranscriptionError::RunEnded { .. }) => {}
-            Err(TranscriptionError::Store(error @ StoreError::Sqlite(_))) => return Err(error),
-            Err(TranscriptionError::Store(_)) => {}
+            Err(
+                TranscriptionError::RunEnded { .. }
+                | TranscriptionError::Cancelled
+                | TranscriptionError::RecognizerRequired,
+            ) => {}
+            Err(
+                TranscriptionError::Store(error)
+                | TranscriptionError::FinalizationWriteFailed { primary: error, .. },
+            ) => {
+                if matches!(error, StoreError::Sqlite(_)) {
+                    return Err(error);
+                }
+            }
         }
     }
     Ok(recovered)
@@ -611,8 +640,12 @@ fn discontinuities(input: &TranscriptionInput) -> serde_json::Value {
 }
 
 #[cfg(test)]
+#[path = "transcription_test_support.rs"]
+pub(crate) mod test_support;
+
+#[cfg(test)]
 #[path = "transcription_tests.rs"]
-pub(crate) mod tests;
+mod tests;
 
 #[cfg(all(test, unix))]
 #[path = "workflow_recovery_tests.rs"]
