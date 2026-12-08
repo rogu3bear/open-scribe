@@ -59,6 +59,12 @@ pub enum TranscriptionError {
     RecognizerRequired,
     /// Input could not be read or storage refused; no run may exist.
     Store(StoreError),
+    /// Finalization and the subsequent failed-state write were both refused.
+    FinalizationWriteFailed {
+        run_id: String,
+        primary: StoreError,
+        failure_write: Box<StoreError>,
+    },
     /// The run ended without a revision; its committed chunks remain.
     RunEnded {
         run_id: String,
@@ -72,7 +78,9 @@ impl fmt::Display for TranscriptionError {
             Self::Preempted => write!(f, "transcription yielded to capture"),
             Self::Cancelled => write!(f, "transcription was cancelled"),
             Self::RecognizerRequired => write!(f, "recognition required but no model loaded"),
-            Self::Store(error) => write!(f, "transcription storage failed: {error}"),
+            Self::Store(error) | Self::FinalizationWriteFailed { primary: error, .. } => {
+                write!(f, "transcription storage failed: {error}")
+            }
             Self::RunEnded { failure, .. } => {
                 write!(f, "transcription run ended: {}", failure.class())
             }
@@ -299,8 +307,8 @@ pub fn transcribe_request(
 }
 
 /// Reconcile stored complete-chunk hypotheses and commit a revision.
-/// On failure the run is failed closed (`invalid_result`) so it never stays
-/// forever-running. No ASR; launch recovery uses this for Class A orphans.
+/// Persist a failed run when finalization fails. If storage refuses both
+/// writes, return both causes. Launch recovery can retry without running ASR.
 pub fn finalize_transcription_run(
     store: &mut SessionStore,
     run_id: &str,
@@ -309,10 +317,14 @@ pub fn finalize_transcription_run(
     match result {
         Ok(outcome) => Ok(outcome),
         Err(TranscriptionError::Store(error @ (StoreError::Sqlite(_) | StoreError::Io(_)))) => {
-            // Preserve both the failed attempt and its real storage cause. Media
-            // recovery has already returned independently of this operation.
-            let _ = store.fail_transcription_run(run_id, None, TranscriptionFailure::StorageError);
-            Err(TranscriptionError::Store(error))
+            match store.fail_transcription_run(run_id, None, TranscriptionFailure::StorageError) {
+                Ok(()) => Err(TranscriptionError::Store(error)),
+                Err(failure_write) => Err(TranscriptionError::FinalizationWriteFailed {
+                    run_id: run_id.to_owned(),
+                    primary: error,
+                    failure_write: Box::new(failure_write),
+                }),
+            }
         }
         Err(error @ (TranscriptionError::RunEnded { .. } | TranscriptionError::Preempted)) => {
             Err(error)
@@ -553,8 +565,14 @@ pub fn recover_retained_transcripts(
                 | TranscriptionError::Cancelled
                 | TranscriptionError::RecognizerRequired,
             ) => {}
-            Err(TranscriptionError::Store(error @ StoreError::Sqlite(_))) => return Err(error),
-            Err(TranscriptionError::Store(_)) => {}
+            Err(
+                TranscriptionError::Store(error)
+                | TranscriptionError::FinalizationWriteFailed { primary: error, .. },
+            ) => {
+                if matches!(error, StoreError::Sqlite(_)) {
+                    return Err(error);
+                }
+            }
         }
     }
     Ok(recovered)

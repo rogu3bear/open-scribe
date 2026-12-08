@@ -221,7 +221,10 @@ impl TranscriptionRunFailure {
                 reason: failure.class().as_str().to_owned(),
             },
             TranscriptionError::RecognizerRequired => Self::ModelNotInstalled,
-            TranscriptionError::Store(error) => Self::from_store(error),
+            TranscriptionError::Store(error)
+            | TranscriptionError::FinalizationWriteFailed { primary: error, .. } => {
+                Self::from_store(error)
+            }
         }
     }
 
