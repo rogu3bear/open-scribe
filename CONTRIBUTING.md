@@ -41,6 +41,8 @@ libraries, model installations and media on a verified APFS RAM disk. The
 build products and result bundles stay at their usual locations.
 Keep at least 1 GiB free on the test volume after installing the 190 MB speech
 model and creating media. The 2048 MiB default allows for both.
+The real disk-full cases mount their own bounded 96 MiB sparse image outside
+the RAM volume so each attachment can be cleaned up independently.
 
 For a contributor candidate, commit the coherent slice after its focused checks,
 then run the single source/build/test entry on that clean commit. Measure existing

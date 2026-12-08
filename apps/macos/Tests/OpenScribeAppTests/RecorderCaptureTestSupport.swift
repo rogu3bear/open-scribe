@@ -14,7 +14,9 @@ final class APFSExhaustionFixture {
   private var mounted = false
 
   init() throws {
-    host = testFixtureDirectory.resolvingSymlinksInPath()
+    // This image owns its own mount and cleanup. Keep it outside the suite's
+    // disposable RAM tree so interrupting XCTest cannot strand a nested mount.
+    host = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-exhaustion-\(UUID().uuidString)", isDirectory: true)
     proof = host.appendingPathComponent("proof", isDirectory: true)
     volume = proof.appendingPathComponent("volume", isDirectory: true)

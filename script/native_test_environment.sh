@@ -3,8 +3,8 @@
 # this explicit isolated root; the test scheme also marks its launch intent.
 native_test_environment() {
 	local isolated_root parent="${1:-${TMPDIR:-/tmp}}"
-	isolated_root="$(mktemp -d "$parent/open-scribe-test-host.XXXXXX")"
-	isolated_root="$(CDPATH='' cd -- "$isolated_root" && pwd -P)"
+	isolated_root="$(mktemp -d "$parent/open-scribe-test-host.XXXXXX")" || return 1
+	isolated_root="$(CDPATH='' cd -- "$isolated_root" && pwd -P)" || return 1
 	export TEST_RUNNER_OPEN_SCRIBE_TEST_HOST=1
 	export TEST_RUNNER_OPEN_SCRIBE_PROOF_ROOT="$isolated_root"
 	TEST_RUNNER_OPEN_SCRIBE_PROOF_PREFERENCES="OpenScribe.Proof.$(basename "$isolated_root")"
