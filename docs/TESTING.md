@@ -550,14 +550,15 @@ therefore returned `CANDIDATE_RED: supply an absolute path to a regular candidat
 The receipt is `artifacts/m1-automated/forced-recovery-before.log`; this is a
 fail-closed admission result, not recovery proof. No old app was substituted.
 
-The new entry point is
+The entry point is
 `./script/check.sh --m1-injected-failures --candidate /absolute/candidate.json`
 with optional `--case CASE`. It consumes the canonical qualified candidate and
 never compiles. Run the complete matrix under
-`disk-guard run --budget-gb 2 --volume "$PWD" -- ...` because its dedicated
-1.5 GiB sparse APFS image may actually fill. The filler rejects the host device
-before writing, stops at ENOSPC or its 2 GiB bound, and removes only its own
-filler after capture stops. The image and source-media evidence are retained;
+`disk-guard run --budget-gb 2 --volume "$PWD" -- ...`. The disk-full case
+uses a dedicated 96 MiB sparse APFS image. After checking the device and image,
+the filler preallocates most of the available space and attempts at most 2 MiB
+of payload writes to obtain a real ENOSPC. It removes its own filler after
+capture stops. The image and source-media evidence are retained;
 the owned mount and child app are cleaned up, including on failure.
 
 The intended cases and markers (all **runtime unqualified** at this source

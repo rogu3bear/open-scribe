@@ -36,45 +36,98 @@ pub(crate) fn preflight_bytes(sources: impl IntoIterator<Item = MediaSourceKind>
 
 impl SessionStore {
     pub(super) fn prepare_storage_reserve(&self) -> Result<(), StoreError> {
-        let mut file = self
-            .open_storage_reserve(true)?
-            .ok_or(StoreError::InvalidState(
-                "capture emergency reserve could not be created",
-            ))?;
-        if let Err(error) = provision(&mut file, EMERGENCY_RESERVE_BYTES) {
-            // No session has been created. Return a partial allocation too;
-            // truncation itself can need unavailable APFS metadata space.
-            drop(file);
-            self.release_storage_reserve()?;
+        self.ensure_storage_reserve(EMERGENCY_RESERVE_BYTES)
+    }
+
+    fn ensure_storage_reserve(&self, bytes: u64) -> Result<(), StoreError> {
+        let (mut file, _created) =
+            self.open_storage_reserve(true)?
+                .ok_or(StoreError::InvalidState(
+                    "capture emergency reserve could not be created",
+                ))?;
+        #[cfg(target_os = "macos")]
+        if let Some(complete) = has_private_reserve(&file, bytes)? {
+            use std::os::unix::fs::MetadataExt;
+            if complete {
+                let result = file.sync_all();
+                return self.finish_reserve(file, result);
+            }
+            // F_PEOFPOSMODE appends past existing physical extents. Rebuild
+            // an incomplete/shared reserve from a fresh owned header so a
+            // repeated repair cannot accumulate allocations beyond EOF.
+            if !_created {
+                self.unlink_storage_reserve(file)?;
+                let Some((fresh, true)) = self.open_storage_reserve(true)? else {
+                    return Err(StoreError::IntegrityMismatch(
+                        "reserve changed during repair",
+                    ));
+                };
+                file = fresh;
+            }
+            if open_scribe_darwin_fs::preallocate_persistent(&file, bytes).is_ok() {
+                if let Err(error) = file.sync_all() {
+                    return self.finish_reserve(file, Err(error));
+                }
+                let identity = file.metadata()?;
+                drop(file);
+                let Some((reopened, _)) = self.open_storage_reserve(false)? else {
+                    return Err(StoreError::IntegrityMismatch(
+                        "reserve disappeared after allocation",
+                    ));
+                };
+                let current = reopened.metadata()?;
+                if (current.dev(), current.ino()) != (identity.dev(), identity.ino()) {
+                    return Err(StoreError::IntegrityMismatch(
+                        "reserve changed after allocation",
+                    ));
+                }
+                if has_private_reserve(&reopened, bytes)? == Some(true) {
+                    return Ok(());
+                }
+                file = reopened;
+            }
+        }
+        let result = materialize(&mut file, bytes);
+        self.finish_reserve(file, result)
+    }
+
+    fn finish_reserve(&self, file: File, result: std::io::Result<()>) -> Result<(), StoreError> {
+        if let Err(error) = result {
+            // No session has been admitted. Return even a partial allocation.
+            self.unlink_storage_reserve(file)?;
             return Err(StoreError::Io(error));
         }
         Ok(())
     }
 
     pub(super) fn release_storage_reserve(&self) -> Result<(), StoreError> {
-        if let Some(file) = self.open_storage_reserve(false)? {
-            // On a fully exhausted APFS volume even truncate-to-zero can fail
-            // with ENOSPC. Unlink the validated owned allocation, close its last
-            // descriptor, then sync the directory before journaling. Missing
-            // reserves are allowed for released or pre-policy libraries.
-            let root = open_managed_directory(&self.managed_root)?;
-            let opened = fd_fs::fstat(&file).map_err(std::io::Error::from)?;
-            let named = fd_fs::statat(&root, NAME, fd_fs::AtFlags::SYMLINK_NOFOLLOW)
-                .map_err(std::io::Error::from)?;
-            if opened.st_dev != named.st_dev || opened.st_ino != named.st_ino || named.st_nlink != 1
-            {
-                return Err(StoreError::IntegrityMismatch(
-                    "emergency reserve changed before release",
-                ));
-            }
-            fd_fs::unlinkat(&root, NAME, fd_fs::AtFlags::empty()).map_err(std::io::Error::from)?;
-            drop(file);
-            fd_fs::fsync(&root).map_err(std::io::Error::from)?;
+        if let Some((file, _)) = self.open_storage_reserve(false)? {
+            self.unlink_storage_reserve(file)?;
         }
         Ok(())
     }
 
-    fn open_storage_reserve(&self, create: bool) -> Result<Option<File>, StoreError> {
+    fn unlink_storage_reserve(&self, file: File) -> Result<(), StoreError> {
+        // On a fully exhausted APFS volume even truncate-to-zero can fail
+        // with ENOSPC. Unlink the validated owned allocation, close its last
+        // descriptor, then sync the directory before journaling. Missing
+        // reserves are allowed for released or pre-policy libraries.
+        let root = open_managed_directory(&self.managed_root)?;
+        let opened = fd_fs::fstat(&file).map_err(std::io::Error::from)?;
+        let named = fd_fs::statat(&root, NAME, fd_fs::AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(std::io::Error::from)?;
+        if opened.st_dev != named.st_dev || opened.st_ino != named.st_ino || named.st_nlink != 1 {
+            return Err(StoreError::IntegrityMismatch(
+                "emergency reserve changed before release",
+            ));
+        }
+        fd_fs::unlinkat(&root, NAME, fd_fs::AtFlags::empty()).map_err(std::io::Error::from)?;
+        drop(file);
+        fd_fs::fsync(&root).map_err(std::io::Error::from)?;
+        Ok(())
+    }
+
+    fn open_storage_reserve(&self, create: bool) -> Result<Option<(File, bool)>, StoreError> {
         let root = open_managed_directory(&self.managed_root)?;
         let flags = fd_fs::OFlags::RDWR | fd_fs::OFlags::CLOEXEC | fd_fs::OFlags::NOFOLLOW;
         let mut created = false;
@@ -119,35 +172,24 @@ impl SessionStore {
                 ));
             }
         }
-        Ok(Some(file))
+        Ok(Some((file, created)))
     }
 }
 
-fn provision(file: &mut File, bytes: u64) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    if let Ok(Some(private_bytes)) = open_scribe_darwin_fs::private_size(file) {
-        use std::os::unix::fs::MetadataExt;
-        let meta = file.metadata()?;
-        if meta.len() == bytes && meta.blocks() * 512 >= bytes && private_bytes >= bytes {
-            return file.sync_all();
-        }
-        // F_PREALLOCATE allocates from the physical EOF. Start with just the
-        // ownership header, including when repairing a sparse or cloned file.
-        file.set_len(MAGIC.len() as u64)?;
-        file.rewind()?;
-        file.write_all(MAGIC)?;
-        if fd_fs::fallocate(&*file, fd_fs::FallocateFlags::empty(), 0, bytes).is_ok() {
-            file.sync_all()?;
-            let meta = file.metadata()?;
-            if meta.len() == bytes
-                && meta.blocks() * 512 >= bytes
-                && open_scribe_darwin_fs::private_size(file)
-                    .is_ok_and(|n| n.is_some_and(|n| n >= bytes))
-            {
-                return Ok(());
-            }
-        }
-    }
+#[cfg(target_os = "macos")]
+fn has_private_reserve(file: &File, bytes: u64) -> std::io::Result<Option<bool>> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata()?;
+    // Older v1 reserves extended logical EOF. A persistent allocation keeps
+    // only the ownership header readable. Both must free the full reserve.
+    let expected_length = meta.len() == MAGIC.len() as u64 || meta.len() == bytes;
+    Ok(open_scribe_darwin_fs::private_size(file)
+        .ok()
+        .flatten()
+        .map(|size| expected_length && size >= bytes && meta.blocks().saturating_mul(512) >= bytes))
+}
+
+fn materialize(file: &mut File, bytes: u64) -> std::io::Result<()> {
     // Other filesystems, unsupported preallocation or a short physical
     // allocation keep the existing real-write path. set_len alone is sparse.
     file.seek(std::io::SeekFrom::Start(MAGIC.len() as u64))?;
@@ -179,18 +221,27 @@ mod allocation_tests {
     #[test]
     fn repairs_a_sparse_reserve_and_reuses_its_private_allocation() {
         const BYTES: u64 = 128 * 1024;
-        let mut file = tempfile::tempfile().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let store = SessionStore::open(directory.path()).unwrap();
+        let path = directory.path().join(NAME);
+        let mut file = File::create(&path).unwrap();
         file.write_all(MAGIC).unwrap();
         file.set_len(BYTES).unwrap();
         assert!(file.metadata().unwrap().blocks() * 512 < BYTES);
-        provision(&mut file, BYTES).unwrap();
+        drop(file);
+        store.ensure_storage_reserve(BYTES).unwrap();
+        let file = File::open(&path).unwrap();
         assert!(file.metadata().unwrap().blocks() * 512 >= BYTES);
         if let Some(private) = open_scribe_darwin_fs::private_size(&file).unwrap() {
             assert!(private >= BYTES);
             let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
             file.set_modified(stamp).unwrap();
-            provision(&mut file, BYTES).unwrap();
-            assert_eq!(file.metadata().unwrap().modified().unwrap(), stamp);
+            let original = file.metadata().unwrap();
+            drop(file);
+            store.ensure_storage_reserve(BYTES).unwrap();
+            let reused = fs::metadata(&path).unwrap();
+            assert_eq!(reused.ino(), original.ino());
+            assert_eq!(reused.modified().unwrap(), stamp);
         }
     }
 
@@ -198,11 +249,12 @@ mod allocation_tests {
     fn shared_clone_blocks_cannot_be_reused_as_emergency_space() {
         const BYTES: u64 = 128 * 1024;
         let directory = tempfile::tempdir().unwrap();
+        let store = SessionStore::open(directory.path()).unwrap();
         let mut reserve = File::options()
             .read(true)
             .write(true)
             .create_new(true)
-            .open(directory.path().join("reserve"))
+            .open(directory.path().join(NAME))
             .unwrap();
         reserve.write_all(MAGIC).unwrap();
         reserve
@@ -225,7 +277,9 @@ mod allocation_tests {
                 .unwrap()
                 < BYTES
         );
-        provision(&mut reserve, BYTES).unwrap();
+        drop(reserve);
+        store.ensure_storage_reserve(BYTES).unwrap();
+        let reserve = File::open(directory.path().join(NAME)).unwrap();
         assert!(
             open_scribe_darwin_fs::private_size(&reserve)
                 .unwrap()
@@ -237,5 +291,59 @@ mod allocation_tests {
                 .iter()
                 .all(|b| *b == 0x53)
         );
+    }
+
+    #[test]
+    fn legacy_full_length_reserve_is_reused_without_replacing_it() {
+        const BYTES: u64 = 128 * 1024;
+        let directory = tempfile::tempdir().unwrap();
+        let store = SessionStore::open(directory.path()).unwrap();
+        let path = directory.path().join(NAME);
+        let mut file = File::create(&path).unwrap();
+        file.write_all(MAGIC).unwrap();
+        materialize(&mut file, BYTES).unwrap();
+        if has_private_reserve(&file, BYTES).unwrap().is_none() {
+            return;
+        }
+        let stamp = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        file.set_modified(stamp).unwrap();
+        let inode = file.metadata().unwrap().ino();
+        drop(file);
+        store.ensure_storage_reserve(BYTES).unwrap();
+        let metadata = fs::metadata(path).unwrap();
+        assert_eq!(metadata.ino(), inode);
+        assert_eq!(metadata.len(), BYTES);
+        assert_eq!(metadata.modified().unwrap(), stamp);
+    }
+
+    #[test]
+    fn a_short_persistent_allocation_is_replaced_before_repairing_it() {
+        const BYTES: u64 = 256 * 1024;
+        let directory = tempfile::tempdir().unwrap();
+        let store = SessionStore::open(directory.path()).unwrap();
+        let path = directory.path().join(NAME);
+        let mut file = File::create(&path).unwrap();
+        file.write_all(MAGIC).unwrap();
+        if open_scribe_darwin_fs::preallocate_persistent(&file, BYTES / 2).is_err() {
+            return;
+        }
+        file.sync_all().unwrap();
+        drop(file);
+        let partial = File::open(&path).unwrap();
+        let Some(private) = open_scribe_darwin_fs::private_size(&partial).unwrap() else {
+            return;
+        };
+        if private < BYTES / 2 {
+            return;
+        }
+        assert!(private < BYTES);
+        store.ensure_storage_reserve(BYTES).unwrap();
+        let repaired = File::open(&path).unwrap();
+        assert_ne!(
+            repaired.metadata().unwrap().ino(),
+            partial.metadata().unwrap().ino()
+        );
+        assert_eq!(repaired.metadata().unwrap().len(), MAGIC.len() as u64);
+        assert_eq!(has_private_reserve(&repaired, BYTES).unwrap(), Some(true));
     }
 }

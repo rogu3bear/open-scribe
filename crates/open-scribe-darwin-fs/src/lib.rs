@@ -3,6 +3,29 @@
 
 use std::{fs::File, io, os::fd::AsRawFd};
 
+/// Request private blocks beyond physical EOF, without extending logical
+/// EOF. The filesystem may ignore PERSIST, so the caller must sync, close,
+/// reopen and verify the allocation before relying on it.
+pub fn preallocate_persistent(file: &File, bytes: u64) -> io::Result<()> {
+    let size: i64 = bytes.try_into().map_err(|_| io::ErrorKind::InvalidInput)?;
+    let mut request = libc::fstore_t {
+        fst_flags: libc::F_ALLOCATEALL | libc::F_ALLOCATEPERSIST,
+        fst_posmode: libc::F_PEOFPOSMODE,
+        fst_offset: 0,
+        fst_length: size,
+        fst_bytesalloc: 0,
+    };
+    // SAFETY: F_PREALLOCATE takes a writable fstore_t for the duration of
+    // this synchronous call. The borrowed descriptor remains valid.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut request) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if request.fst_bytesalloc < size {
+        return Err(io::Error::other("short persistent reserve allocation"));
+    }
+    Ok(())
+}
+
 #[repr(C)]
 #[derive(Default)]
 struct PrivateSizeReply {
