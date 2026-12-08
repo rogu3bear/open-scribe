@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
 
 run_case() {
-	local scenario="$1" proof_root="$2" media_root="$2/media" app_pid='' mounted=0
+	local scenario="$1" proof_root="$2" media_root="$2/media" app_pid='' mounted=0 pressure_filled=0
 	local app_binary="$3" script_dir phase session journal status
 	script_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+	release_pressure() {
+		[[ "$pressure_filled" == 1 ]] || return 0
+		local directory="$proof_root/volume/owned-pressure-fill"
+		[[ -d "$directory" && ! -L "$directory" && -O "$directory" ]] || return 1
+		rm -f -- "$directory/reserve" "$directory/tail" || return 1
+		rmdir -- "$directory" || return 1
+		pressure_filled=0
+	}
 	# shellcheck disable=SC2329 # Invoked by the EXIT trap in this case's subshell.
 	cleanup_case() {
+		local cleanup_status=0
 		if [[ -n "$app_pid" ]] && kill -0 "$app_pid" 2>/dev/null; then
 			kill -KILL "$app_pid" 2>/dev/null || true
 			wait "$app_pid" 2>/dev/null || true
 		fi
 		if [[ "$mounted" == 1 ]]; then
+			release_pressure || cleanup_status=1
 			# The image and its media are retained. Only our mount is detached.
 			hdiutil detach "$proof_root/volume" >>"$proof_root/volume.log" 2>&1 || return 1
 		fi
+		return "$cleanup_status"
 	}
 	trap cleanup_case EXIT
 	fail_case() {
@@ -94,6 +105,7 @@ run_case() {
 	elif [[ "$scenario" == storage-exhaustion ]]; then
 		wait_file injection-ready.json
 		ruby "$script_dir/m1_fill_volume.rb" "$proof_root/volume" "$proof_root" >"$proof_root/volume-fill.log"
+		pressure_filled=1
 		touch "$proof_root/injection-go"
 		wait_file outcome.json
 		wait_exit
@@ -102,7 +114,7 @@ run_case() {
 		# Reclaim only this run's filler after capture stops. This lets readonly
 		# SQLite open SHM if necessary; recovery has not run, and the original
 		# journal bytes above prove the failure was logged while the volume was full.
-		rm -- "$proof_root/volume/owned-pressure-fill"
+		release_pressure
 		sqlite3 -readonly -json "$media_root/Library.sqlite3" \
 			'SELECT id, event_kind, payload_json FROM session_events ORDER BY sequence;' \
 			>"$proof_root/events-before-recovery.json"

@@ -556,8 +556,9 @@ with optional `--case CASE`. It consumes the canonical qualified candidate and
 never compiles. Run the complete matrix under
 `disk-guard run --budget-gb 2 --volume "$PWD" -- ...`. The disk-full case
 uses a dedicated 96 MiB sparse APFS image. After checking the device and image,
-the filler preallocates most of the available space and attempts at most 2 MiB
-of payload writes to obtain a real ENOSPC. It removes its own filler after
+the filler reserves most of the available space without extending that file
+and writes a separate tail up to 2 MiB to obtain a real ENOSPC. It confirms a
+4 KiB write is still refused after close. The harness removes both files after
 capture stops. The image and source-media evidence are retained;
 the owned mount and child app are cleaned up, including on failure.
 
