@@ -94,7 +94,8 @@ vocabulary!(
     SystemWakeObserved,
     MicrophoneRestoreRequested,
     MicrophoneRestoreCancelled,
-    MicrophoneRetiredUnstarted
+    MicrophoneRetiredUnstarted,
+    StopRequested
 );
 vocabulary!(
     NativeTitleSource,

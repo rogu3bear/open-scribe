@@ -41,6 +41,11 @@ pub enum RecorderAction {
     /// The microphone stopped before it saved any audio. Another source keeps
     /// recording. This does not restore the microphone.
     RetireUnstartedMicrophone,
+    /// Records the first request to end the capture, before the final seals.
+    RequestStop {
+        host_time: u64,
+        origin: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -362,8 +367,49 @@ impl SessionStore {
                     json!({"host_time": host_time, "session_nanoseconds": position.max(0)}),
                 )
             }
+            RecorderAction::RequestStop { host_time, origin } => {
+                if !matches!(
+                    phase,
+                    SessionLifecycle::Preparing
+                        | SessionLifecycle::Recording
+                        | SessionLifecycle::Paused
+                ) {
+                    return Err(StoreError::InvalidState(
+                        "a stop is requested only for an open session",
+                    ));
+                }
+                if !matches!(
+                    origin.as_str(),
+                    "user"
+                        | "app_terminate"
+                        | "storage"
+                        | "source_stopped"
+                        | "system_sleep"
+                        | "proof"
+                ) {
+                    return Err(StoreError::InvalidRequest("unsupported stop origin"));
+                }
+                let kind = RecorderEventKind::StopRequested;
+                if state.events.iter().any(|event| event.kind == kind) {
+                    return Ok(state);
+                }
+                let position = if phase == SessionLifecycle::Recording {
+                    self.map_capture_time(&session.0, host_time)
+                        .unwrap_or(state.captured_nanoseconds)
+                } else {
+                    state.captured_nanoseconds
+                };
+                (
+                    kind,
+                    json!({"origin": origin, "host_time": host_time, "session_nanoseconds": position.max(0)}),
+                )
+            }
         };
-        let record = self.append_session_journal(&session.0, kind.as_str(), None, payload)?;
+        let record = if kind == RecorderEventKind::StopRequested {
+            self.append_session_journal_once(&session.0, kind.as_str(), payload)?
+        } else {
+            self.append_session_journal(&session.0, kind.as_str(), None, payload)?
+        };
         self.project_recorder_event(&session.0, &record, true)?;
         self.recorder_detail(&session)
     }
@@ -439,6 +485,7 @@ impl SessionStore {
                 let label = payload
                     .get("label")
                     .or_else(|| payload.get("level"))
+                    .or_else(|| payload.get("origin"))
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_owned();

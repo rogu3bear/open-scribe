@@ -12005,6 +12005,9 @@ public enum NativeRecorderAction: Equatable, Hashable {
   case restoreMicrophone
   case cancelMicrophoneRestore
   case retireUnstartedMicrophone
+  case requestStop(
+    hostTime: UInt64, origin: String
+  )
 
 }
 
@@ -12070,6 +12073,12 @@ public struct FfiConverterTypeNativeRecorderAction: FfiConverterRustBuffer {
 
     case 12: return .retireUnstartedMicrophone
 
+    case 13:
+      return .requestStop(
+        hostTime: try FfiConverterUInt64.read(from: &buf),
+        origin: try FfiConverterString.read(from: &buf)
+      )
+
     default: throw UniffiInternalError.unexpectedEnumCase
     }
   }
@@ -12123,6 +12132,11 @@ public struct FfiConverterTypeNativeRecorderAction: FfiConverterRustBuffer {
     case .retireUnstartedMicrophone:
       writeInt(&buf, Int32(12))
 
+    case .requestStop(let hostTime, let origin):
+      writeInt(&buf, Int32(13))
+      FfiConverterUInt64.write(hostTime, into: &buf)
+      FfiConverterString.write(origin, into: &buf)
+
     }
   }
 }
@@ -12160,6 +12174,7 @@ public enum NativeRecorderEventKind: Equatable, Hashable, CustomStringConvertibl
   case microphoneRestoreRequested
   case microphoneRestoreCancelled
   case microphoneRetiredUnstarted
+  case stopRequested
 
   // The local Rust `Display` implementation.
   public var description: String {
@@ -12218,6 +12233,8 @@ public struct FfiConverterTypeNativeRecorderEventKind: FfiConverterRustBuffer {
 
     case 14: return .microphoneRetiredUnstarted
 
+    case 15: return .stopRequested
+
     default: throw UniffiInternalError.unexpectedEnumCase
     }
   }
@@ -12266,6 +12283,9 @@ public struct FfiConverterTypeNativeRecorderEventKind: FfiConverterRustBuffer {
 
     case .microphoneRetiredUnstarted:
       writeInt(&buf, Int32(14))
+
+    case .stopRequested:
+      writeInt(&buf, Int32(15))
 
     }
   }

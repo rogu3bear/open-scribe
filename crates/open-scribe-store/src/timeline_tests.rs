@@ -13,6 +13,9 @@ mod library_recovery_tests;
 #[path = "source_restoration_tests.rs"]
 mod source_restoration_tests;
 
+#[path = "stop_request_tests.rs"]
+mod stop_request_tests;
+
 #[path = "recovery_resilience_tests.rs"]
 mod recovery_resilience_tests;
 

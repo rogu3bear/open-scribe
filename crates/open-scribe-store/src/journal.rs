@@ -429,6 +429,36 @@ impl SessionStore {
         payload: Value,
         failure: Option<JournalReplacementFailurePoint>,
     ) -> Result<JournalRecord, StoreError> {
+        self.append_or_reuse_journal_record(
+            session_id,
+            event_kind,
+            relative_path,
+            payload,
+            failure,
+            false,
+        )
+    }
+
+    /// Commits at most one event of this kind per session. Recovery or a
+    /// retry can reuse the record when its SQLite projection did not finish.
+    pub(super) fn append_session_journal_once(
+        &self,
+        session_id: &str,
+        event_kind: &str,
+        payload: Value,
+    ) -> Result<JournalRecord, StoreError> {
+        self.append_or_reuse_journal_record(session_id, event_kind, None, payload, None, true)
+    }
+
+    fn append_or_reuse_journal_record(
+        &self,
+        session_id: &str,
+        event_kind: &str,
+        relative_path: Option<&str>,
+        payload: Value,
+        failure: Option<JournalReplacementFailurePoint>,
+        once: bool,
+    ) -> Result<JournalRecord, StoreError> {
         let _writer = self.write_guard()?;
         let begun = std::time::Instant::now();
         let session_directory = self.session_directory(session_id)?;
@@ -442,12 +472,25 @@ impl SessionStore {
                 ));
             }
         };
+        let mut cost = self.journal_cost.borrow_mut();
+        cost.bytes_validated += prior_bytes;
+        if once
+            && let Some(record) = records
+                .iter()
+                .find(|record| record.body.event_kind == event_kind)
+        {
+            // A failed replacement may have published these bytes with rename
+            // before it could sync the directory. Confirm durability first.
+            cost.sync_calls += 1;
+            let result = sync_directory(&session_directory);
+            cost.elapsed_nanoseconds += begun.elapsed().as_nanos();
+            result?;
+            return Ok(record.clone());
+        }
         let previous = records.last().expect("validated non-empty journal");
         let record = previous.successor(event_kind, relative_path.map(str::to_owned), payload)?;
         // Never extend the canonical inode: a short write or crash must leave
         // a complete old/new journal, and errors after rename must not replay.
-        let mut cost = self.journal_cost.borrow_mut();
-        cost.bytes_validated += prior_bytes;
         let result = atomic_replace_journal_with_record(
             &journal_path,
             &session_directory,

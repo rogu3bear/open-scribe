@@ -126,7 +126,9 @@ final class MeetRecordingCoordinator {
       await recorder.handleCaptureFailure(.detail(problem), code: .systemAudioUnavailable,
         source: .applicationAudio, interruptionReason: .captureFailed)
     }
-    if recorder.captureSelection.meetConnection === peer, recorder.canStop { await recorder.stop() }
+    if recorder.captureSelection.meetConnection === peer, recorder.canStop {
+      await recorder.stop(origin: problem == nil ? .user : .sourceStopped)
+    }
     while recorder.captureSelection.meetConnection === peer && recorder.phase == .stopping {
       try? await Task.sleep(for: .milliseconds(25))
     }

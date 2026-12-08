@@ -104,7 +104,7 @@ extension EnvironmentValues {
       }
       AppTelemetry.captureProof(stage: .capturing, detail: "first-sample-durable")
       try? await Task.sleep(nanoseconds: 2_000_000_000)
-      await controller.stop()
+      await controller.stop(origin: .proof)
       let result: CaptureProofStage = controller.phase == .saved ? .saved : .failed
       AppTelemetry.captureProof(stage: result, detail: controller.phase.rawValue)
       try? await Task.sleep(nanoseconds: 500_000_000)

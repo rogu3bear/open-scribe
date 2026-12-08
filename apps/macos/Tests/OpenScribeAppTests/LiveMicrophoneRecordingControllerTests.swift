@@ -1742,6 +1742,33 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
     XCTAssertEqual(preparation.interruptionReasons, [.stopWithoutDurableSample])
   }
 
+  func testQuitRefusesWhenRustCannotConfirmTheActiveSessionInterruption() async throws {
+    let preparation = RecordingPreparationFake()
+    preparation.interruptionError = CaptureFakeError.interruptionFailed
+    let capture = MicrophoneCaptureFake()
+    capture.lastHostTime = nil
+    let controller = makeController(preparation: preparation, capture: capture)
+    await controller.start()
+    let sessionId = try XCTUnwrap(controller.activeSessionId)
+
+    let didReply = expectation(description: "Quit refused")
+    XCTAssertEqual(controller.requestTermination { allowed in
+      XCTAssertFalse(allowed)
+      didReply.fulfill()
+    }, .terminateLater)
+    await fulfillment(of: [didReply], timeout: 4)
+    XCTAssertEqual(controller.phase, .failed)
+    XCTAssertEqual(controller.activeSessionId, sessionId)
+    XCTAssertFalse(controller.canStart)
+    XCTAssertFalse(preparation.sealed)
+    XCTAssertEqual(controller.requestTermination { _ in XCTFail("Synchronous cancellation") }, .terminateCancel)
+    XCTAssertEqual(controller.requestTermination(confirmRecoveryQuit: { true }) { _ in
+      XCTFail("A confirmed recovery quit is synchronous")
+    }, .terminateNow)
+    XCTAssertEqual(controller.activeSessionId, sessionId)
+    XCTAssertEqual(capture.stopCount, 1)
+  }
+
   func testRejectedFirstSampleRecordsInterruptedState() async throws {
     let preparation = RecordingPreparationFake()
     preparation.firstSampleDurable = false

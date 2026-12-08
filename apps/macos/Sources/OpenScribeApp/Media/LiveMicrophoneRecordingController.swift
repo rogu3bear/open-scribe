@@ -3,6 +3,15 @@ import AppKit
 import Darwin
 import Foundation
 
+enum CaptureStopOrigin: String, Sendable {
+  case user
+  case appTerminate = "app_terminate"
+  case storage
+  case sourceStopped = "source_stopped"
+  case systemSleep = "system_sleep"
+  case proof
+}
+
 /// The recorder's state machine: start, pause, resume and stop a capture span,
 /// accept first samples and source failures, and publish what views show.
 /// Rust owns every durable step. `RecordingSpan` checks its media evidence,
@@ -63,6 +72,9 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   var restore: MicrophoneRestoreState
   /// Shown only while a missing capture permission is about to be requested.
   private var permissionPreflight: String?
+  private var cancelPermissionForQuit: (() -> Void)?
+  private var quitPending = false
+  private var quitPhaseWaiter: CheckedContinuation<Void, Never>?
 
   init(environment: CaptureEnvironment, microphoneInputs: RecordingMicrophoneInputs? = nil) {
     self.environment = environment
@@ -203,7 +215,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   }
 
   func start(resuming: Bool = false) async {
-    guard resuming ? canResume : canStart else { return }
+    guard !quitPending, resuming ? canResume : canStart else { return }
     guard captureSelection.meetConnection?.claimStart() != false else { return }
     // Resolve a new recording's input at the click. A permission sheet or
     // another app changing the system default must not retarget this span.
@@ -250,7 +262,21 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       } else {
         phase = .preparing
       }
+      // No writer has opened for this span. A quit may abandon a pending
+      // permission sheet, including a resume of an already-sealed span.
+      cancelPermissionForQuit = { [weak self] in
+        guard let self else { return }
+        self.activeAttempt = nil
+        self.permissionPreflight = nil
+        self.writers = previousWriters
+        self.rememberSession(previousSession)
+        self.savedPaths = previousSavedPaths
+        self.savedPath = previousSavedPaths.first
+        self.phase = resuming ? .paused : .idle
+      }
       let permissionState = await permission.request()
+      guard activeAttempt == attempt else { return }
+      cancelPermissionForQuit = nil
       permissionPreflight = nil
       if captureSelection.meetConnection?.acceptsStart == false {
         await fail(.detail("The Meet tab closed before recording started."), code: .captureStartOrSetup)
@@ -414,7 +440,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       }
       permissionPreflight = nil
       phase = .starting
-      guard await checkMicrophonePermission() else { return }
+      guard await checkMicrophonePermission(), !quitPending else { return }
       beginPermissionWatch()
       watchers.watchStartup { [weak self] in
         await self?.startupDeadlineReached(attempt: attempt)
@@ -438,7 +464,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
               guard self?.activeSessionId == sessionId else { return }
               guard self?.activeAttempt == attempt else { return }
               if error == .userStopped {
-                await self?.stop()
+                await self?.stop(origin: .sourceStopped)
                 return
               }
               await self?.handleCaptureFailure(
@@ -467,6 +493,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
             approvedPausedRestore, sessionId: sessionId, attempt: attempt)
         else { return }
       }
+      guard !quitPending else { return }
       let microphoneIdentity = microphoneCaptureIdentity
       do {
         try microphoneCapture?.bindInput(to: approvedPausedRestore ?? selectedMicrophoneDevice)
@@ -526,9 +553,48 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     }
   }
 
+  /// AppKit supplies one reply for a deferred quit. Once Rust owns a session,
+  /// finish its in-flight transition and seal it before answering.
+  func requestTermination(
+    confirmRecoveryQuit: @MainActor () -> Bool = { false },
+    reply: @escaping @MainActor (Bool) -> Void
+  ) -> NSApplication.TerminateReply {
+    if quitPending { return .terminateLater }
+    let cancelPermission = cancelPermissionForQuit
+    cancelPermissionForQuit = nil
+    cancelPermission?()
+    switch phase {
+    case .idle, .saved: return .terminateNow
+    case .failed: return activeSessionId == nil || confirmRecoveryQuit() ? .terminateNow : .terminateCancel
+    default: break
+    }
+    quitPending = true
+    Task { @MainActor in
+      let allowed = await finishForTermination()
+      quitPending = false
+      reply(allowed)
+    }
+    return .terminateLater
+  }
+
+  private func finishForTermination() async -> Bool {
+    while true {
+      switch phase {
+      case .idle, .saved: return true
+      case .failed: return activeSessionId == nil
+      case .requestingPermission, .preparing, .pausing, .stopping:
+        await withCheckedContinuation { quitPhaseWaiter = $0 }
+      case .starting, .capturing, .paused:
+        let finishingPaused = phase == .paused
+        await stop(origin: .appTerminate)
+        if finishingPaused && phase == .paused { return false }
+      }
+    }
+  }
+
   /// Ends the span, sealing every source that is still recording. With
   /// `pausing`, Rust keeps the session open for a later resume.
-  func stop(pausing: Bool = false) async {
+  func stop(pausing: Bool = false, origin: CaptureStopOrigin = .user) async {
     // Browser capture authority ends with its document. Sleep seals this session.
     let pausing = pausing && captureSelection.meetConnection == nil
     let sessionToStop = activeSessionId
@@ -540,6 +606,16 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     guard activeSessionId == sessionToStop else { return }
     guard canStop, let preparation else { return }
     watchers.stopStorage()
+    if !pausing, let activeSessionId {
+      // An unavailable journal must not prevent us from draining the adapters.
+      let detail = try? preparation.recorderAction(
+        sessionId: activeSessionId,
+        action: .requestStop(hostTime: environment.hostTime(), origin: origin.rawValue))
+      if let detail, environment.segmentedCapture { recorderDetail = detail }
+      AppTelemetry.captureProof(
+        stage: .stopRequested,
+        detail: "origin=\(origin.rawValue) phase=\(phase.rawValue) journal_durable=\(detail != nil)")
+    }
     if phase == .paused, let activeSessionId {
       do {
         recorderDetail = try preparation.recorderAction(
@@ -859,7 +935,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
           sessionId: activeSessionId,
           action: .observeStorage(availableBytes: environment.availableBytes(path)))
         if recorderDetail?.storageLevel == .critical {
-          await stop()
+          await stop(origin: .storage)
           // The reserve is the cause even when sealing on a full volume fails.
           notice = .stoppedForReserveAfterFailure
           return
@@ -1041,6 +1117,8 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
 
   private func notePhaseChange(from previous: LiveMicrophoneRecordingPhase) {
     guard phase != previous else { return }
+    quitPhaseWaiter?.resume()
+    quitPhaseWaiter = nil
     if phase != .starting { watchers.stopStartup() }
     if phase != .starting && phase != .capturing {
       watchers.stopPermission()
@@ -1154,7 +1232,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       recorderDetail = detail
     }
     if captureSelection.meetConnection != nil, canStop {
-      await stop()
+      await stop(origin: .systemSleep)
       return
     }
     guard canPause else { return }
@@ -1232,11 +1310,11 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         sessionId: sessionId,
         action: .observeStorage(availableBytes: environment.availableBytes(path)))
       if recorderDetail?.storageLevel == .critical {
-        await stop()
+        await stop(origin: .storage)
         notice = .stoppedAtReserve
       }
     } catch {
-      await stop()
+      await stop(origin: .storage)
       notice = .storageUnchecked
     }
   }

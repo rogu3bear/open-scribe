@@ -129,6 +129,98 @@ private final class DedicatedExhaustionVolume {
 /// sources supply PCM instead of requesting TCC or opening audio devices.
 @MainActor
 final class RecorderPauseResumeTests: XCTestCase {
+  func testQuitDuringDurablePreparationWaitsForSourceSetupAndRecordsInterruption() async throws {
+    let harness = try PauseHarness()
+    defer { harness.removeFiles() }
+    let recorder = harness.controller
+    let gate = PauseStartGate(description: "Durable writers opened, source factory pending")
+    harness.captures.systemFactoryGate = gate
+    let starting = Task { await recorder.start() }
+    await fulfillment(of: [gate.entered], timeout: 4)
+    XCTAssertEqual(recorder.phase, .preparing)
+    let id = try XCTUnwrap(recorder.activeSessionId)
+    let didReply = expectation(description: "Quit replied after journaled interruption")
+    var replied = false
+    XCTAssertEqual(recorder.requestTermination { allowed in
+      replied = true
+      XCTAssertTrue(allowed)
+      XCTAssertEqual(recorder.phase, .failed)
+      didReply.fulfill()
+    }, .terminateLater)
+    await Task.yield()
+    XCTAssertFalse(replied)
+    await gate.release()
+    await starting.value
+    await fulfillment(of: [didReply], timeout: 4)
+    let reopened = try NativeRecordingPreparation.open(managedRoot: harness.root.path)
+    XCTAssertEqual(try reopened.recorderDetail(sessionId: id).lifecycle, .interrupted)
+  }
+
+  func testQuitJoinsAnInFlightPauseOrStopBeforeReplyingOnce() async throws {
+    for pausing in [false, true] {
+      let harness = try PauseHarness()
+      defer { harness.removeFiles() }
+      let recorder = harness.controller
+      await recorder.start()
+      try await harness.capture()
+      let id = try XCTUnwrap(recorder.activeSessionId)
+      let system = try XCTUnwrap(harness.captures.systems.last)
+      let gate = PauseStartGate(description: "Existing source drain")
+      system.stopGate = gate
+      let stopping = Task { await recorder.stop(pausing: pausing) }
+      await fulfillment(of: [gate.entered], timeout: 4)
+      XCTAssertEqual(recorder.phase, pausing ? .pausing : .stopping)
+      let didReply = expectation(description: "One AppKit reply")
+      var replies = 0
+      XCTAssertEqual(recorder.requestTermination { allowed in
+        replies += 1
+        XCTAssertTrue(allowed)
+        XCTAssertEqual(recorder.phase, .saved)
+        didReply.fulfill()
+      }, .terminateLater)
+      XCTAssertEqual(recorder.requestTermination { _ in XCTFail("Duplicate quit reply") }, .terminateLater)
+      await Task.yield()
+      XCTAssertEqual(replies, 0)
+      await gate.release()
+      await stopping.value
+      await fulfillment(of: [didReply], timeout: 4)
+      XCTAssertEqual(replies, 1)
+      XCTAssertEqual(system.stopCount, 1)
+      let reopened = try NativeRecordingPreparation.open(managedRoot: harness.root.path)
+      XCTAssertEqual(try reopened.recorderDetail(sessionId: id).lifecycle, .readyForReview)
+      await harness.waitForMixdown()
+    }
+  }
+
+  func testQuitDuringResumePermissionSealsPausedAudioAndIgnoresLatePermission() async throws {
+    let harness = try PauseHarness()
+    defer { harness.removeFiles() }
+    let recorder = harness.controller
+    try await harness.captureAndPause()
+    let id = try XCTUnwrap(recorder.activeSessionId)
+    let gate = PauseStartGate(description: "Permission request pending")
+    harness.permission.requestGate = gate
+    harness.permission.currentState = .notDetermined
+    let resuming = Task { await recorder.start(resuming: true) }
+    await fulfillment(of: [gate.entered], timeout: 4)
+    XCTAssertEqual(recorder.phase, .requestingPermission)
+    let didReply = expectation(description: "Paused session finished")
+    XCTAssertEqual(recorder.requestTermination { allowed in
+      XCTAssertTrue(allowed)
+      XCTAssertEqual(recorder.phase, .saved)
+      didReply.fulfill()
+    }, .terminateLater)
+    await fulfillment(of: [didReply], timeout: 4)
+    harness.permission.currentState = .authorized
+    await gate.release()
+    await resuming.value
+    XCTAssertEqual(recorder.phase, .saved)
+    XCTAssertEqual(harness.captures.systems.count, 1)
+    let reopened = try NativeRecordingPreparation.open(managedRoot: harness.root.path)
+    XCTAssertEqual(try reopened.playbackTimeline(sessionId: id).reduce(0) { $0 + $1.sampleCount }, 96_000)
+    await harness.waitForMixdown()
+  }
+
   private static func byteCount(_ path: String) throws -> UInt64 {
     let size = try FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber
     return try XCTUnwrap(size).uint64Value

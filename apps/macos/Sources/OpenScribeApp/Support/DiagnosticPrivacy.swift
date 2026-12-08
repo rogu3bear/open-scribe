@@ -15,7 +15,7 @@ enum DiagnosticPrivacy {
     "sequence", "event", "callbacks", "written_frames", "last_progress_uptime_ns", "rust_state",
     "visible_state", "single_instance_failure", "microphone", "screen_capture", "operation",
     "milliseconds", "from", "to", "session", "code", "current", "saved", "count", "ready",
-    "model", "result", "tracks", "segments", "phase", "redacted",
+    "model", "result", "tracks", "segments", "phase", "origin", "redacted",
     "expected_channels", "actual_channels", "expected_frames", "actual_frames",
   ]
   // This is a log vocabulary, not a substring blacklist. Free text and unknown
@@ -121,6 +121,8 @@ enum DiagnosticPrivacy {
       safeValue = unsigned(value) ? value : "redacted"
     case "journal_durable", "media_files_open":
       safeValue = value == "true" || value == "false" ? value : "redacted"
+    case "origin":
+      safeValue = CaptureStopOrigin(rawValue: value) == nil ? "redacted" : value
     case "rust_core_version":
       safeValue = metadata(value, pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$")
     case "single_instance_failure":
@@ -169,6 +171,7 @@ enum DiagnosticPrivacy {
 /// `requested`, `capturing`, `saved` and `failed`.
 enum CaptureProofStage: String, CaseIterable, Sendable {
   case requested, capturing, saved, failed, phase, mixdown
+  case stopRequested = "stop-requested"
 }
 
 /// `stage=` values of the RecoveryProof category. Proof scripts read the

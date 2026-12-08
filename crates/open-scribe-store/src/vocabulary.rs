@@ -222,6 +222,7 @@ stored_vocabulary! {
         MicrophoneRestoreRequested = "microphone_restore_requested",
         MicrophoneRestoreCancelled = "microphone_restore_cancelled",
         MicrophoneRetiredUnstarted = "microphone_retired_unstarted",
+        StopRequested = "stop_requested",
     }
 }
 
@@ -239,6 +240,7 @@ impl RecorderEventKind {
         Self::MicrophoneRestoreRequested,
         Self::MicrophoneRestoreCancelled,
         Self::MicrophoneRetiredUnstarted,
+        Self::StopRequested,
     ];
 
     /// The three outcomes of an explicit microphone restore.
@@ -272,7 +274,7 @@ macro_rules! recorder_detail_kinds_sql {
         "('marker_added', 'capture_paused', 'capture_resumed', 'source_scope_selected', \
          'storage_observed', 'source_failed', 'system_sleep_observed', 'system_wake_observed', \
          'microphone_restore_requested', 'microphone_restore_cancelled', \
-         'microphone_retired_unstarted')"
+         'microphone_retired_unstarted', 'stop_requested')"
     };
 }
 

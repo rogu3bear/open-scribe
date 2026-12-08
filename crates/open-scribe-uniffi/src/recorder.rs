@@ -30,6 +30,10 @@ pub enum NativeRecorderAction {
     RestoreMicrophone,
     CancelMicrophoneRestore,
     RetireUnstartedMicrophone,
+    RequestStop {
+        host_time: u64,
+        origin: String,
+    },
 }
 
 #[derive(uniffi::Record)]
@@ -111,6 +115,9 @@ impl From<NativeRecorderAction> for open_scribe_core::RecorderAction {
             NativeRecorderAction::RestoreMicrophone => Self::RestoreMicrophone,
             NativeRecorderAction::CancelMicrophoneRestore => Self::CancelMicrophoneRestore,
             NativeRecorderAction::RetireUnstartedMicrophone => Self::RetireUnstartedMicrophone,
+            NativeRecorderAction::RequestStop { host_time, origin } => {
+                Self::RequestStop { host_time, origin }
+            }
         }
     }
 }

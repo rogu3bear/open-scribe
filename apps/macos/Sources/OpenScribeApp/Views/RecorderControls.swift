@@ -196,6 +196,14 @@ struct RecorderEventList: View {
     switch event.kind {
     case .markerAdded: event.label.isEmpty ? "Marker" : event.label
     case .pauseRequested: "Pausing"
+    case .stopRequested:
+      switch CaptureStopOrigin(rawValue: event.label) {
+      case .appTerminate: "Quit requested"
+      case .storage: "Storage stopped the recording"
+      case .sourceStopped: "Audio source stopped"
+      case .systemSleep: "Stop requested for sleep"
+      default: "Stop requested"
+      }
     case .capturePaused: "Paused"
     case .resumeRequested: "Resuming"
     case .captureResumed: "Resumed"

@@ -14,6 +14,10 @@ final class MeetTabRecordingTests: XCTestCase {
     try await recordTwoTracks(ending: "interrupted")
   }
 
+  func testOrdinaryQuitSealsMeetAndMicrophoneBeforeReplying() async throws {
+    try await recordTwoTracks(ending: "quit")
+  }
+
   private func recordTwoTracks(ending: String) async throws {
     let harness = try PauseHarness()
     defer { harness.removeFiles() }
@@ -45,9 +49,20 @@ final class MeetTabRecordingTests: XCTestCase {
     try send(["type": "audio", "sequence": 0, "pcm": pcm.base64EncodedString()], to: wire)
     try await wait { recorder.phase == .capturing }
     XCTAssertFalse(recorder.canPause)
-    try send(["type": ending], to: wire)
+    if ending == "quit" {
+      let didReply = expectation(description: "Quit replied after both tracks sealed")
+      XCTAssertEqual(recorder.requestTermination { allowed in
+        XCTAssertTrue(allowed)
+        XCTAssertEqual(recorder.phase, .saved)
+        didReply.fulfill()
+      }, .terminateLater)
+      await fulfillment(of: [didReply], timeout: 4)
+    } else {
+      try send(["type": ending], to: wire)
+    }
     try await wait { recorder.phase == .saved && recorder.captureSelection.kind == nil }
-    let tracks = try harness.preparation.playbackTimeline(sessionId: XCTUnwrap(presented))
+    let reopened = try NativeRecordingPreparation.open(managedRoot: harness.root.path)
+    let tracks = try reopened.playbackTimeline(sessionId: XCTUnwrap(presented))
     XCTAssertEqual(Set(tracks.map(\.trackId)).count, 2)
     XCTAssertEqual(tracks.reduce(0) { $0 + $1.sampleCount }, 4_800)
     try await wait { recorder.mixdownStatus != nil }

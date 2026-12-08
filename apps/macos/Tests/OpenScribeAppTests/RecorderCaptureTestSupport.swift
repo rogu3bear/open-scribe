@@ -172,7 +172,11 @@ final class PauseSource: MicrophoneCapturing, SystemAudioCapturing, @unchecked S
   func repeatFirstCallback() { if let first { firstHandler?(first) } }
   func deliverFirstNotification(_ receipt: NativeFirstSampleReceipt) { firstHandler?(receipt) }
   func stop() -> UInt64? { try? drain() }
-  func stop() async throws -> UInt64? { try drain() }
+  var stopGate: PauseStartGate?
+  func stop() async throws -> UInt64? {
+    if let stopGate { await stopGate.wait() }
+    return try drain()
+  }
   private func drain() throws -> UInt64? {
     stopCount += 1
     if let (host, value) = pendingDrain {

@@ -91,6 +91,19 @@ private struct WindowChromeReader: NSViewRepresentable {
 }
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+  static weak var liveRecording: LiveMicrophoneRecordingController?
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    Self.liveRecording?.requestTermination(confirmRecoveryQuit: {
+      let alert = NSAlert()
+      alert.messageText = "Quit and recover this recording on next launch?"
+      alert.informativeText = "Capture has stopped. Open Scribe could not confirm the recording was saved. The next launch will check the files for recoverable audio."
+      alert.addButton(withTitle: "Keep Open")
+      alert.addButton(withTitle: "Quit for Recovery")
+      return alert.runModal() == .alertSecondButtonReturn
+    }) { sender.reply(toApplicationShouldTerminate: $0) } ?? .terminateNow
+  }
+
   /// Set once by `adoptStatePolicy` before any window exists.
   private(set) static var restoresState = true
   private var launchAdmitted = false
@@ -222,6 +235,7 @@ struct OpenScribeApp: App {
     let navigation = MainWorkspaceNavigation()
     _navigation = StateObject(wrappedValue: navigation)
     if configuration.mode == .normal {
+      AppDelegate.liveRecording = controller
       let meet = MeetRecordingCoordinator(recorder: controller, busy: { importAuthority.isBusy },
         showTranscript: { session in
           navigation.followRecording(session, visibleSessionId: runtime.library.now?.sessionId)
