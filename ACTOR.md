@@ -92,7 +92,7 @@
 
 ## Local verification
 
-- `./script/build_and_run.sh --verify`: `NATIVE_FIXTURE_XCODE_GREEN`; `./script/build_web.sh`: `WEB_BUILD_GREEN`; then `./script/check.sh --m4-local-only`: `M4_LOCAL_ONLY_GREEN`.
+- `./script/build_web.sh` produces `WEB_BUILD_GREEN`. For offline verification, use the [candidate-bound workflow](docs/TESTING.md#candidate-bound-offline-workflow).
 - `./script/stage_proof_inputs.sh /absolute/dir`: `PROOF_INPUTS_READY`; its `env.sh` feeds `cargo test -p open-scribe-asr -p open-scribe-core`, native verify, and local-only. Unset: skip/hold.
 
 ## Admission rule
