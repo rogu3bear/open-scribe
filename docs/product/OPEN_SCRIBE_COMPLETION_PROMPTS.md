@@ -32,7 +32,7 @@ remaining owner actions.
 Paste this preamble with each numbered prompt, including when opening a fresh chat.
 
 ```text
-Work in /Users/star/dev/open-scribe. Read AGENTS.md and ANCHOR.md, then bind the
+Work in the canonical Open Scribe checkout. Read AGENTS.md and ANCHOR.md, then bind the
 exact checkout, source SHA/tree, artifact record, and relevant receipts. Preserve
 the original and e6cd548 Meet launchers, their separate libraries, and other
 owners' work. Keep one writer per checkout. Use an isolated test library and
