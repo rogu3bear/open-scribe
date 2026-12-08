@@ -270,6 +270,10 @@ private actor SystemAudioStopGate {
 }
 
 private final class SegmentWriterFake: ManagedSegmentWriting, @unchecked Sendable {
+  private(set) var pendingAudioFlushes = 0
+
+  func synchronizePendingAudio() throws { pendingAudioFlushes += 1 }
+
   let authorization: NativeMediaOpenAuthorization
 
   init(authorization: NativeMediaOpenAuthorization) {
@@ -1193,6 +1197,8 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
 
     XCTAssertEqual(controller.phase, .failed)
     XCTAssertEqual(controller.failureCode, "system-audio-stop")
+    XCTAssertEqual(microphoneWriter.pendingAudioFlushes, 1)
+    XCTAssertEqual(systemWriter.pendingAudioFlushes, 0)
     XCTAssertEqual(preparation.sealedSegmentCount, 0)
     XCTAssertEqual(preparation.interruptionReasons, [.captureFailed])
     XCTAssertEqual(microphone.stopCount, 1)
@@ -1515,7 +1521,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "OpenScribe.Proof.Dispatch.\(UUID())")!
         let configuration = LaunchConfiguration(
           mode: .synthetic, action: action,
-          libraryRoot: FileManager.default.temporaryDirectory, proofRoot: nil,
+          libraryRoot: testFixtureDirectory, proofRoot: nil,
           mediaRoot: nil, preferences: defaults)
         var dispatched = false
         XCTAssertFalse(controller.canStart)
@@ -1552,7 +1558,7 @@ final class LiveMicrophoneRecordingControllerTests: XCTestCase {
         startsPolling: false)
       let configuration = LaunchConfiguration(
         mode: .synthetic, action: .injected(.storageWarning),
-        libraryRoot: FileManager.default.temporaryDirectory, proofRoot: nil,
+        libraryRoot: testFixtureDirectory, proofRoot: nil,
         mediaRoot: nil, preferences: UserDefaults(suiteName: "OpenScribe.Proof.Dispatch.\(UUID())")!
       )
       var dispatched = false

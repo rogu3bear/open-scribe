@@ -305,7 +305,7 @@ final class DiagnosticsReportTests: XCTestCase {
       DiagnosticJournal.shared.resetForTest()
       CrashReportContent.resetForTest()
     }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-diagnostics-export-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }

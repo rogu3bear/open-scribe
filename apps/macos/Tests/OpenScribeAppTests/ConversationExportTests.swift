@@ -6,7 +6,7 @@ import XCTest
 @MainActor
 final class ConversationExportTests: XCTestCase {
   func testHistoricalNormalizedImportKeepsPlaybackAndRefusesFalseOriginalExport() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let source = root.appendingPathComponent("normalized.caf")
@@ -47,7 +47,7 @@ final class ConversationExportTests: XCTestCase {
   /// 31 seconds each, rotated into 30-second segments) exports every audio
   /// form, a session manifest, and a portable package that verifies.
   func testACapturedConversationExportsAudioManifestAndAVerifiedPackage() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     let output = root.appendingPathComponent("Exports", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let capture = try TimelineRuntimeProof.capture(root: root)
@@ -106,7 +106,7 @@ final class ConversationExportTests: XCTestCase {
   }
 
   func testAnImportedConversationExportsItsOriginalAndRefusesAMix() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = root.appendingPathComponent("Memo.m4a")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -141,7 +141,7 @@ final class ConversationExportTests: XCTestCase {
       ConversationExportOptions.packageRefusal(hasTurnSpeakerNames: false))
     XCTAssertNotNil(
       ConversationExportOptions.packageRefusal(hasTurnSpeakerNames: true))
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     let source = root.appendingPathComponent("Memo.m4a")

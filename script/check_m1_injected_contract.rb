@@ -78,6 +78,24 @@ Dir.mktmpdir('open-scribe-m1-verifier.') do |root|
   _, error, status = Open3.capture3('ruby', File.join(__dir__, 'm1_fill_volume.rb'), volume, root)
   demand(!status.success? && error.include?('not isolated from the host'), 'fill helper admitted host volume')
   demand(!File.exist?(File.join(volume, 'owned-pressure-fill')), 'fill helper wrote before volume admission')
+  # DiskImages can report aliases such as /var/folders even when the app
+  # supplies /private/var/folders.
+  require_relative 'm1_fill_volume'
+  path_alias = File.join(root, 'fixture-alias')
+  File.symlink(root, path_alias)
+  image = File.join(root, 'pressure.sparseimage')
+  File.write(image, '')
+  attachment = {
+    'owner-uid' => Process.euid, 'image-path' => File.join(path_alias, File.basename(image)),
+    'system-entities' => [{'mount-point' => File.join(path_alias, File.basename(volume))}]
+  }
+  demand(fixture_attachment?([attachment], image, volume), 'rejected equivalent DiskImages aliases')
+  demand(!fixture_attachment?([attachment.merge('owner-uid' => Process.euid + 1)], image, volume),
+         'admitted foreign DiskImages owner')
+  demand(!fixture_attachment?([attachment.merge('image-path' => File.basename(image))], image, volume),
+         'admitted relative disk image path')
+  demand(!fixture_attachment?([attachment.merge('system-entities' => [{'mount-point' => root}])], image, volume),
+         'admitted unrelated mount')
   # The inert child observes the real launch arguments and directory at startup.
   launch_root = File.join(root, 'launch-root')
   Dir.mkdir(launch_root)
@@ -108,7 +126,51 @@ Dir.mktmpdir('open-scribe-m1-verifier.') do |root|
   demand(status.exitstatus == 1 && error.include?('M1_INJECTED_RED:') &&
          File.file?(observed) && File.read(observed).strip == 'owned-media-root-at-launch',
          "proof launch root setup failed: #{error}")
-  puts "M1_HARNESS_CONTRACT_GREEN cases=#{cases.length + 4}"
-  puts 'proof=verifier_control_and_rejection_fixtures,owned_launch_media_root,host_volume_refused_before_write'
+  # Exercise the real EXIT trap and pressure-file removal after a failure.
+  # The app and mount commands below have no host effects.
+  cleanup_probe = <<~'BASH'
+    set -euo pipefail
+    source "$1/m1_injected_case.sh"
+    probe_root="$2"
+    candidate_assert() { :; }
+    fixture_app() { :; }
+    hdiutil() {
+      case "$1" in
+        create|attach) return 0 ;;
+        detach)
+          [[ "$2" == "$probe_root/volume" && ! -e "$2/owned-pressure-fill" ]] || return 1
+          echo detached >>"$probe_root/cleanup.log" ;;
+        *) return 1 ;;
+      esac
+    }
+    ruby() {
+      [[ "$1" == */m1_fill_volume.rb && "$2" == "$probe_root/volume" && "$3" == "$probe_root" ]] || return 1
+      mkdir "$2/owned-pressure-fill"
+      : >"$2/owned-pressure-fill/reserve"
+      : >"$2/owned-pressure-fill/tail"
+    }
+    touch() {
+      [[ "$1" == "$probe_root/injection-go" ]] || return 1
+      echo "$app_pid" >"$probe_root/expected-pid"
+      return 37
+    }
+    kill() {
+      [[ "$2" == "$(cat "$probe_root/expected-pid")" ]] || return 1
+      if [[ "$1" == -KILL ]]; then echo stopped >>"$probe_root/cleanup.log"; fi
+    }
+    wait() { [[ "$1" == "$(cat "$probe_root/expected-pid")" ]]; }
+    (run_case storage-exhaustion "$probe_root" fixture_app) 2>&1 | cat
+  BASH
+  ['/bin/bash', 'bash'].each_with_index do |bash, index|
+    probe_root = File.join(root, "pressure-cleanup-#{index}")
+    Dir.mkdir(probe_root)
+    File.write(File.join(probe_root, 'injection-ready.json'), '{}')
+    output, error, status = Open3.capture3(bash, '-c', cleanup_probe, 'pressure-cleanup', __dir__, probe_root)
+    log = File.join(probe_root, 'cleanup.log')
+    demand(status.exitstatus == 37 && File.file?(log) && File.readlines(log, chomp: true) == %w[stopped detached],
+           "#{bash} lost the failure status or skipped pressure cleanup: #{output}#{error}")
+  end
+  puts "M1_HARNESS_CONTRACT_GREEN cases=#{cases.length + 9}"
+  puts 'proof=verifier_control_and_rejection_fixtures,owned_launch_media_root,host_volume_refused_before_write,owned_disk_image_aliases,failed_pressure_case_cleanup'
   puts 'excludes=app_build,app_runtime,injected_failure_acceptance,m1_completion'
 end

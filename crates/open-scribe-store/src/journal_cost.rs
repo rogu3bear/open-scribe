@@ -6,6 +6,7 @@ pub struct JournalCost {
     pub appends: u64,
     pub bytes_validated: u64,
     pub bytes_copied: u64,
+    pub bytes_cloned: u64,
     pub bytes_written: u64,
     pub write_calls: u64,
     pub sync_calls: u64,

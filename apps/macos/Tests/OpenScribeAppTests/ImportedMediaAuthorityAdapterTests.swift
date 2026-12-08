@@ -144,7 +144,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   }
 
   func testOversizedM4AIsRejectedBeforeDecodeOrLibraryMutation() throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-import-bounds-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -169,7 +169,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   }
 
   func testUnsupportedTruncatedAndCorruptImportsAddNoConversation() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent(
         "open-scribe-import-reject-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -217,7 +217,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   }
 
   func testSymlinkedImportAddsNoConversationAndLeavesTheTarget() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent(
         "open-scribe-import-symlink-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -271,7 +271,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   }
 
   func testMonoM4ARetainsOriginalAcrossReopenExportAndTranscriptionDecode() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-import-m4a-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -434,7 +434,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   }
 
   func testStereoLosslessM4AKeepsCompressedBytesAndDecodesAfterReopeningLibrary() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-stereo-import-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -472,7 +472,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// warning. The test does not call `importManagedAudio` or
   /// `confirmPendingAudioImport`.
   func testHostedRepeatedFinderDropKeepsBothConversations() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-finder-repeat-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -600,7 +600,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   }
 
   func testRepeatedImportKeepsASeparateConversationAndLeavesTheFirstUnchanged() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent(
         "open-scribe-repeated-import-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
@@ -658,7 +658,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// Imported audio seeks inside the compressed media: a position in the
   /// second half decodes the second half's samples.
   func testImportedCompressedAudioSeeksToAPositionInTheMedia() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-imported-seek-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -687,7 +687,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
         "Set OPEN_SCRIBE_LARGE_IMPORT_SAMPLE to qualify an operator-selected local file.")
     }
     let baselineMemory = peakResidentBytes()
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-large-import-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let source = URL(fileURLWithPath: path)
@@ -738,7 +738,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// An imported file stays unchanged and follows the same untranscribed review
   /// posture as a saved microphone recording. No speech model is installed.
   func testAnImportedFileKeepsTheOriginalAndMatchesAnUntranscribedRecording() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-import-journey-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1191,7 +1191,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// The library drop copies a supported file only after confirmation.
   /// No speech model is installed, so the new item is untranscribed.
   func testADroppedAudioFileImportsOnlyAfterConfirmationAndLeavesTheOriginal() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-drop-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1246,7 +1246,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// After confirmation, the dropped file follows the untranscribed playback,
   /// speaker, search, correction, and export journey. No speech model is installed.
   func testAConfirmedDropPlaysRenamesAndExportsWithoutChangingTheOriginal() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-drop-journey-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1366,7 +1366,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// recording uses. No speech model is installed, so that entry prepares the
   /// compressed audio and stops without writing a transcript.
   func testAConfirmedDropStopsTranscriptionWithoutASpeechModel() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-drop-transcribe-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1447,7 +1447,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// a saved recording uses. No speech model is installed, so that queue waits
   /// and does not start a run.
   func testAConfirmedDropWaitsOnTheAutomaticTranscriptionQueueWithoutASpeechModel() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-drop-queue-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1548,7 +1548,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       throw XCTSkip(
         "Set OPEN_SCRIBE_WHISPER_MODEL and OPEN_SCRIBE_WHISPER_SPEECH_M4A for the queued import.")
     }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-drop-queue-words-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1613,6 +1613,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     let installed = await speech.install(record, from: URL(fileURLWithPath: modelPath))
     XCTAssertTrue(installed, speech.message ?? "")
     XCTAssertEqual(speech.installedModel?.modelId, "whisper-small.en-q5_1")
+    if installed { try InstalledSpeechFixture.remember(record, in: importRoot) }
     let finished = await waitUntil(timeoutNanoseconds: 180_000_000_000) {
       if case .finished = scheduler.state(for: sessionId) { return true }
       return false
@@ -1653,7 +1654,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       throw XCTSkip(
         "Set OPEN_SCRIBE_WHISPER_MODEL and OPEN_SCRIBE_WHISPER_SPEECH_M4A for the queued import.")
     }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-drop-review-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1817,7 +1818,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// The library banner's Import button is the shipped confirmation control.
   /// The test presses that control and does not call `confirmPendingAudioImport`.
   func testTheConfirmControlImportsADroppedFileAndLeavesTheOriginal() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-confirm-control-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1897,7 +1898,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// Dropping a supported audio file on the hosted library asks before copying.
   /// The original stays in place, and no conversation is saved yet.
   func testASupportedAudioDropOntoTheHostedLibraryStagesConfirmation() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-drop-destination-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1995,7 +1996,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// put and no conversation is saved. The test does not call `stageDroppedAudio`
   /// or `cancelPendingAudioImport`.
   func testAHostedDropCancelledFromTheBannerAddsNothing() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-drop-cancel-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2104,7 +2105,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// package through the shipped opener. The test supplies the package URL in
   /// place of the open panel and does not call `chooseAndOpenPackage`.
   func testHostedEmptyLibraryOpensACompressedPortablePackage() async throws {
-    let exchange = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let exchange = testFixtureDirectory.appendingPathComponent(
       "open-scribe-package-open-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: exchange, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: exchange) }
@@ -2218,7 +2219,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// default chooser is the open panel. This test supplies one file, presses
   /// the button, and does not call `chooseAndImport` or open the panel.
   func testAHostedAudioFileControlImportsAndLeavesTheOriginal() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-open-panel-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2326,7 +2327,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// provider. The test does not call `stageDroppedAudio`,
   /// `confirmPendingAudioImport`, or `play`.
   func testHostedFinderFileDropConfirmsImportAndLeavesTheOriginal() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-finder-drop-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2482,7 +2483,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
   /// opens that conversation. The original bytes stay put. The test does not
   /// call `stageDroppedAudio`, `confirmPendingAudioImport`, or `play`.
   func testHostedFinderFormatCafDropConfirmsPlaysAndLeavesTheOriginal() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-finder-caf-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2638,7 +2639,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       throw XCTSkip(
         "Set OPEN_SCRIBE_WHISPER_MODEL and OPEN_SCRIBE_WHISPER_SPEECH_M4A for the hosted drop.")
     }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-finder-search-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2861,7 +2862,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
     // TEST_RUNNER_OPEN_SCRIBE_IN_PROCESS_IP_DENIAL=1. check_m4_local_only.sh
     // proves the denial profile separately.
     let deniesInternetProtocol = environment["OPEN_SCRIBE_IN_PROCESS_IP_DENIAL"] == "1"
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-search-two-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2904,7 +2905,8 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       title: "Afternoon meeting", sourceURL: afternoonSource)
     XCTAssertNotEqual(morning.sessionId, afternoon.sessionId)
     let record = try XCTUnwrap(speech.models.first { $0.modelId == "whisper-small.en-q5_1" })
-    let installed = await speech.install(record, from: modelURL)
+    let installed = try await InstalledSpeechFixture.prepare(
+      record, in: managedRoot, speech: speech, source: modelURL)
     XCTAssertTrue(installed, speech.message ?? "")
     let sessionIds = [morning.sessionId, afternoon.sessionId]
     let transcribed = await waitUntil(timeoutNanoseconds: 180_000_000_000) {
@@ -3041,7 +3043,7 @@ final class ImportedMediaAuthorityAdapterTests: XCTestCase {
       throw XCTSkip(
         "Set OPEN_SCRIBE_WHISPER_MODEL and OPEN_SCRIBE_WHISPER_SPEECH_M4A for the hosted drop.")
     }
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-finder-review-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }

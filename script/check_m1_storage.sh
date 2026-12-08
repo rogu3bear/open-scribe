@@ -4,9 +4,11 @@ set -euo pipefail
 script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd)"
 cd "$repo_root"
+# shellcheck source=script/cargo_store_ram.sh
+source "$script_dir/cargo_store_ram.sh"
 
 cargo clippy --locked -p open-scribe-store --all-targets -- -D warnings
-cargo test --locked -p open-scribe-store
+cargo_test_with_store_ram cargo --locked -p open-scribe-store
 cargo check --locked \
 	--target wasm32-unknown-unknown \
 	-p open-scribe-types \

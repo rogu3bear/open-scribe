@@ -4,6 +4,8 @@ set -euo pipefail
 script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
 repo_root="$(CDPATH='' cd -- "$script_dir/.." && pwd)"
 cd "$repo_root"
+# shellcheck source=script/cargo_store_ram.sh
+source "$script_dir/cargo_store_ram.sh"
 
 fail() {
 	printf 'SCAFFOLD_RED: %s\n' "$1" >&2
@@ -101,6 +103,7 @@ expected_packages=(
 	open-scribe-types
 	open-scribe-domain
 	open-scribe-evidence
+	open-scribe-darwin-fs
 	open-scribe-store
 	open-scribe-asr
 	open-scribe-diarize
@@ -152,7 +155,7 @@ fi
 
 cargo fmt --all -- --check
 scaffold_cargo check --workspace --all-targets --locked
-scaffold_cargo test --workspace --locked
+cargo_test_with_store_ram scaffold_cargo --workspace --locked
 scaffold_cargo check --target wasm32-unknown-unknown \
 	--locked \
 	-p open-scribe-types \

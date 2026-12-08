@@ -58,6 +58,9 @@ final class MeetTabCaptureAdapter: SystemAudioCapturing, @unchecked Sendable {
         throw SystemAudioCaptureAdapterError.streamStopped
       }
       let result = try core.write(buffer, hostTime: host)
+      // Chrome releases its credit when this method returns. Keep each
+      // acknowledged browser packet durable, including the tail of a segment.
+      try core.writer.synchronizePendingAudio()
       frames += UInt64(count)
       return result.firstSample.map { (firstSample, $0) }
     }

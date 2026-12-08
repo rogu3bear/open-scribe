@@ -14,7 +14,7 @@ private struct RecordingFixture {
   let writer: SegmentedCAFWriter
 
   init() throws {
-    root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     preparation = try NativeRecordingPreparation.open(managedRoot: root.path)
     let session = try preparation.prepareSessionWithRequiredSources(
       title: "Context fixture", requiredSources: [.microphone])

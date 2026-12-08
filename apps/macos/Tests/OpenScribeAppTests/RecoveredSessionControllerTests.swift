@@ -556,7 +556,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// segments. The menu bar's "Play Recovered Audio" and every segment row go
   /// through the same lease, which must admit each listed row.
   func testKilledAfterSuccessorReservationPlaysEveryRecoveredRow() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-recovered-controller-tests", isDirectory: true)
       .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -679,7 +679,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// A stored final and a stored correction are imported from the portable
   /// package, then the player opens at each passage's audio interval.
   func testAStoredFinalOpensThePlayerAtItsAudioIntervalAndSaysFinalOrCorrected() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-stored-final-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -795,7 +795,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// user correction. Search opens the final and the correction. The timestamp
   /// control seeks the provisional interval. A hosted transcript row is not clicked.
   func testOneConversationSeeksProvisionalFinalAndCorrectedIntervals() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-mixed-transcript-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -935,7 +935,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// corrected passage, and a draft. The test does not call `play` or
   /// `playTranscriptSearchHit`.
   func testHostedTranscriptTimestampsSeekFinalCorrectedAndDraftPassages() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-hosted-transcript-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1077,7 +1077,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     preferences.set(TranscriptTextScale.standard.rawValue, forKey: TranscriptTextScale.storageKey)
     defer { preferences.removePersistentDomain(forName: suite) }
 
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-text-size-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1207,7 +1207,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { preferences.removePersistentDomain(forName: suite) }
 
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-find-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1357,7 +1357,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { preferences.removePersistentDomain(forName: suite) }
 
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-person-filter-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1526,7 +1526,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { preferences.removePersistentDomain(forName: suite) }
 
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-find-clear-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1648,7 +1648,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// A corrected passage can show its stored machine reading and hide it again.
   /// The correction and the audio stay unchanged.
   func testHostedMachineReadingShowsTheStoredWords() async throws {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-machine-reading-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1764,7 +1764,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { preferences.removePersistentDomain(forName: suite) }
 
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-review-strip-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1927,7 +1927,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
     defer { preferences.removePersistentDomain(forName: suite) }
 
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-review-query-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2076,7 +2076,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// The library search the sidebar uses returns both, and each match opens
   /// at that passage's audio time.
   func testLibrarySearchOpensCorrectedRangesInTwoStoredConversations() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-library-search-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2203,7 +2203,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// search field and pressing each match opens that conversation at the
   /// passage. The test does not call search or play on the model.
   func testHostedSearchResultOpensTheCorrectedPassage() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-hosted-search-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2357,7 +2357,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// host. Save replaces the reading, Cancel leaves it, and Restore returns the
   /// machine text. The test does not call correct.
   func testHostedTranscriptCorrectionSavesCancelsAndRestores() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-hosted-correction-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2532,7 +2532,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// Confirm, correct, and reject write a review. Leaving the claim unresolved
   /// does not.
   func testClaimEvidenceOnAStoredFinalSeeksHighlightsAndReturnsFocus() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-claim-evidence-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2719,7 +2719,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// `adjudicateClaim`.
   func testHostedClaimButtonsSeekHighlightReturnAndAdjudicate() async throws {
     let preferences = try detailsShownPreferences()
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-claim-buttons-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -2893,7 +2893,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// `openClaimEvidence` after the later delta.
   func testHostedClaimEvidenceReloadsTheHumanClaimAfterALaterModelDelta() async throws {
     let preferences = try detailsShownPreferences()
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-claim-reload-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -3099,7 +3099,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// reads those fields. It cites a selected final. It does not call `load`
   /// or the provenance formatters.
   func testHostedReviewReadsSpeakerAssignmentAndDerivedItemProvenance() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-speaker-derived-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -3217,7 +3217,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// A stored decision appears under Decisions. Intelligence stays off and
   /// writes nothing, so no Loose End is invented.
   func testHostedStructuredMemoryShowsTheStoredDecisionWhileIntelligenceIsOff() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-structured-memory-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -3495,7 +3495,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// people. Merge, split, rename, and restoring the source name keep the
   /// earlier assignments and leave the audio and transcript text unchanged.
   func testNamedSpeakersMergeAndSplitOnAStoredFinalAndKeepTheCorrection() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-speaker-merge-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -3690,7 +3690,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// into the first, renames, splits one passage, and restores the source
   /// label. The clicks are the shipped controls. The correction and audio stay.
   func testHostedSpeakerReviewAssignsMergesRenamesSplitsAndRestores() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-hosted-speaker-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -4003,7 +4003,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// person, the machine words, and the audio bytes unchanged.
   func testHostedAudioSourceLabelRenamesUnassignedPassagesOnly() async throws {
     let preferences = try detailsShownPreferences()
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-source-label-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -4205,7 +4205,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// export states that scope before anything is removed. Cancel leaves it.
   /// Confirm moves the directory and drops the claim.
   func testDeletionStatesTheDerivedItemBeforeTrash() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-deletion-derived-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -4298,7 +4298,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// conversation. The test does not call `requestDeletion`, `cancelDeletion`,
   /// or `confirmDeletion`.
   func testHostedDeletionCancelLeavesTheConversation() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-hosted-delete-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -4450,7 +4450,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// The test does not call `requestDeletion` or `confirmDeletion`. Trash is a
   /// directory in the test root, not the operator's Trash.
   func testHostedDeletionConfirmMovesTheConversation() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-hosted-delete-confirm-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -4738,7 +4738,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
   /// The hosted title editor cancels without writing, then stores a new name.
   /// The test does not call `beginRename`, `cancelRename`, or `rename`.
   func testHostedRenameCancelLeavesTheTitleThenConfirmKeepsTheRecording() async throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let root = testFixtureDirectory.appendingPathComponent(
       "open-scribe-hosted-rename-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }

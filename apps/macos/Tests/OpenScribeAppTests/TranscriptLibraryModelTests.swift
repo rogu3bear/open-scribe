@@ -272,7 +272,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
   }
 
   func testImportedReviewRecordsUnresolvedSpeakersWithoutACalibratedModel() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("diarize-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -431,10 +431,10 @@ final class TranscriptLibraryModelTests: XCTestCase {
     XCTAssertNil(limited.message)
   }
 
-  private func capturedSession() throws -> (
+  private func capturedSession(in directory: URL = testFixtureDirectory) throws -> (
     root: URL, sessionId: String, capture: TimelineRuntimeProof.Capture
   ) {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = directory.appendingPathComponent(UUID().uuidString)
     let capture = try TimelineRuntimeProof.capture(root: root)
     _ = try TimelineRuntimeProof.verify(root: root, sessionId: capture.sessionId)
     return (root, capture.sessionId, capture)
@@ -718,7 +718,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
   /// what removes the conversation. That recovery stores no Trash URL. The
   /// URL returned by `systemTrash` is the only item removed.
   func testLaunchRecoverySettlesASystemTrashMoveThatStoppedBeforeCompletion() async throws {
-    let (root, sessionId, capture) = try capturedSession()
+    let (root, sessionId, capture) = try capturedSession(in: FileManager.default.temporaryDirectory)
     var trashedSession: URL?
     defer {
       if let trashedSession, self.removableSystemTrashChild(trashedSession, sessionId: sessionId) {
@@ -1098,7 +1098,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
     })
     let model = TranscriptLibraryModel(library: library)
     await model.load(sessionId: "old")
-    let destination = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let destination = testFixtureDirectory.appendingPathComponent(
       UUID().uuidString)
     let exporting = Task {
       await model.export(format: .plainText, to: destination, conversationTitle: "Original conversation")
@@ -1134,7 +1134,7 @@ final class TranscriptLibraryModelTests: XCTestCase {
     let library = TranscriptTimingLibraryFake()
     let model = TranscriptLibraryModel(library: library)
     await model.load(sessionId: "new")
-    let destination = FileManager.default.temporaryDirectory.appendingPathComponent(
+    let destination = testFixtureDirectory.appendingPathComponent(
       UUID().uuidString)
     let exported = await model.export(format: .plainText, to: destination, from: "old")
     XCTAssertFalse(exported)

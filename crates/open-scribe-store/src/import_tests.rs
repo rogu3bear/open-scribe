@@ -258,27 +258,9 @@ fn write_recoverable_caf(path: &Path, sample_count: u64) {
     file.write_all(b"data").unwrap();
     file.write_all(&(-1_i64).to_be_bytes()).unwrap();
     file.write_all(&0_u32.to_be_bytes()).unwrap();
-    file.write_all(&vec![0_u8; sample_count as usize * 2])
+    crate::test_pcm::SilentPcm::Sparse
+        .append(&mut file, sample_count, 1)
         .unwrap();
-    file.sync_all().unwrap();
-}
-
-fn write_sparse_recoverable_caf(path: &Path, sample_count: u64) {
-    let mut file = File::create(path).unwrap();
-    file.write_all(CAF_HEADER).unwrap();
-    file.write_all(b"desc").unwrap();
-    file.write_all(&32_i64.to_be_bytes()).unwrap();
-    file.write_all(&48_000_f64.to_bits().to_be_bytes()).unwrap();
-    file.write_all(b"lpcm").unwrap();
-    file.write_all(&2_u32.to_be_bytes()).unwrap();
-    file.write_all(&2_u32.to_be_bytes()).unwrap();
-    file.write_all(&1_u32.to_be_bytes()).unwrap();
-    file.write_all(&1_u32.to_be_bytes()).unwrap();
-    file.write_all(&16_u32.to_be_bytes()).unwrap();
-    file.write_all(b"data").unwrap();
-    file.write_all(&(-1_i64).to_be_bytes()).unwrap();
-    file.write_all(&0_u32.to_be_bytes()).unwrap();
-    file.set_len(68 + sample_count * 2).unwrap();
     file.sync_all().unwrap();
 }
 
@@ -1054,7 +1036,7 @@ fn import_rejects_symlinks_and_malformed_media_without_library_rows() {
         .set_len(MAX_IMPORT_BYTES + 1)
         .unwrap();
     let overlong_path = temp.path().join("overlong.caf");
-    write_sparse_recoverable_caf(&overlong_path, MAX_IMPORT_SAMPLES + 1);
+    write_recoverable_caf(&overlong_path, MAX_IMPORT_SAMPLES + 1);
     let mut store = SessionStore::open(temp.path().join("Open Scribe")).unwrap();
 
     for path in [source_path, symlink_path, oversized_path, overlong_path] {

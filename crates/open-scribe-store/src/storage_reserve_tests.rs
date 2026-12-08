@@ -17,7 +17,7 @@ fn m1_real_full_volume_can_release_reserve_and_journal_critical_storage() {
     );
     let root = tempfile::tempdir_in(volume).unwrap();
     let mut store = SessionStore::open(root.path()).unwrap();
-    let (session, sources) = recording_pair(&mut store);
+    let (session, sources) = recording_pair_with_pcm(&mut store, SilentPcm::Written);
     let filler_path = root.path().join("owned-filler");
     let mut filler = OpenOptions::new()
         .write(true)

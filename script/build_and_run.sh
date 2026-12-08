@@ -181,7 +181,6 @@ run)
 	# Resolve test-host storage before Xcode can initialize the production app.
 	# shellcheck source=script/native_test_environment.sh
 	source "$script_dir/native_test_environment.sh"
-	native_test_environment
 	test_filters=()
 	if [[ "$mode" == "--verify-recording" ]]; then
 		# These suites use injected capture backends and file buffers, with no
@@ -197,13 +196,13 @@ run)
 	fi
 	if [[ -n "$candidate_record" ]]; then
 		candidate_assert
-		xcodebuild test-without-building -xctestrun "$xctestrun" \
+		native_xcode_test test-without-building -xctestrun "$xctestrun" \
 			-destination 'platform=macOS,arch=arm64' \
 			-parallel-testing-enabled NO \
 			${test_filters[@]+"${test_filters[@]}"}
 		candidate_receipt
 	else
-		xcodebuild \
+		native_xcode_test \
 			-project "$xcode_project" \
 			-scheme OpenScribeApp \
 			-configuration Debug \

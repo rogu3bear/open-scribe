@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { switchContinuity } from './switch-continuity.mjs';
@@ -83,6 +84,7 @@ const tracks = saved.tracks.map(track => {
   const chunks = track.segments.map(segment => {
     const path = realpathSync(segment.path);
     assert(path.startsWith(root + sep), 'Expected sealed generated audio in the proof directory');
+    assert.equal(createHash('sha256').update(readFileSync(path)).digest('hex'), segment.sha256);
     return command('ffmpeg', ['-nostdin', '-v', 'error', '-i', path, '-ac', '1',
       '-ar', '16000', '-f', 's16le', '-']);
   });

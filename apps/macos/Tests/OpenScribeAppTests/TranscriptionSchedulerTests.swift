@@ -47,7 +47,7 @@ final class TranscriptionSchedulerTests: XCTestCase {
       defaults: defaults)
 
     init() throws {
-      root = FileManager.default.temporaryDirectory.appendingPathComponent("scheduler-\(UUID())")
+      root = testFixtureDirectory.appendingPathComponent("scheduler-\(UUID())")
         .resolvingSymlinksInPath()
       try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
       defaults = UserDefaults(suiteName: "OpenScribe.Proof.Scheduler.\(UUID())")!
@@ -464,7 +464,7 @@ final class TranscriptionSchedulerTests: XCTestCase {
     XCTAssertNotNil(SystemPressureMonitor.residentMemoryBytes())
     XCTAssertGreaterThan(SystemPressureMonitor.processCPUTime(), 0)
     XCTAssertNotNil(
-      SystemPressureMonitor.availableDiskBytes(at: FileManager.default.temporaryDirectory))
+      SystemPressureMonitor.availableDiskBytes(at: testFixtureDirectory))
   }
 
   func testTranscriptPresentationReadsTheSnapshot() {

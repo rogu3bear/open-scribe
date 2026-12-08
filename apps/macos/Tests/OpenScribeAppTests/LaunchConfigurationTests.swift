@@ -7,8 +7,94 @@ import XCTest
 @testable import OpenScribeApp
 
 final class LaunchConfigurationTests: XCTestCase {
+  func testInteractiveDebugRoutesAwayFromInstalledAndReleaseLibraries() throws {
+    let root = try developmentFixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let normal = root.appendingPathComponent("Open Scribe")
+    let development = root.appendingPathComponent("Open Scribe Development")
+    let debugBundle = root.appendingPathComponent("Debug.app")
+    let installed = URL(fileURLWithPath: "/Applications/Open Scribe.app")
+
+    for (bundle, debug, expected) in [
+      (debugBundle, true, development), (installed, true, normal), (debugBundle, false, normal),
+    ] {
+      let configuration = try LaunchConfiguration.resolve(
+        arguments: ["app"], environment: [:], normalRoot: normal, permitsProofs: debug,
+        verificationBuild: false, bundleURL: bundle)
+      XCTAssertEqual(configuration.mode, .normal)
+      XCTAssertEqual(configuration.libraryRoot.path, expected.path)
+      XCTAssertFalse(configuration.suspendsAutomation)
+    }
+    XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+  }
+
+  func testMeetRelayCanAssertDevelopmentRootButCannotSelectAnotherLibrary() throws {
+    let root = try developmentFixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let normal = root.appendingPathComponent("Open Scribe")
+    let development = root.appendingPathComponent("Open Scribe Development")
+    let debugBundle = root.appendingPathComponent("Debug.app")
+    let launch = "--open-scribe-meet-launch"
+    let assertion = "--open-scribe-meet-managed-root"
+    func configuration(_ flags: [String], verification: Bool = false) throws -> LaunchConfiguration {
+      try LaunchConfiguration.resolve(
+        arguments: ["app"] + flags, environment: [:], normalRoot: normal, permitsProofs: true,
+        verificationBuild: verification, bundleURL: debugBundle)
+    }
+
+    XCTAssertEqual(
+      try configuration([launch, assertion, development.path]).libraryRoot.path, development.path)
+    XCTAssertThrowsError(try configuration([launch, assertion, normal.path]))
+    XCTAssertThrowsError(try configuration([assertion, development.path]))
+    XCTAssertThrowsError(try configuration([launch, assertion, development.path], verification: true))
+    XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+  }
+
+  func testInteractiveDebugRefusesLinkedLibraryAndDatabase() throws {
+    let root = try developmentFixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let files = FileManager.default
+    let normal = root.appendingPathComponent("Open Scribe")
+    try files.createDirectory(at: normal, withIntermediateDirectories: false)
+    let installedDatabase = normal.appendingPathComponent("Library.sqlite3")
+    let bytes = Data("installed storage must remain untouched".utf8)
+    try bytes.write(to: installedDatabase)
+    let development = root.appendingPathComponent("Open Scribe Development")
+    let debugBundle = root.appendingPathComponent("Debug.app")
+    func resolve() throws -> LaunchConfiguration {
+      try LaunchConfiguration.resolve(
+        arguments: ["app"], environment: [:], normalRoot: normal, permitsProofs: true,
+        verificationBuild: false, bundleURL: debugBundle)
+    }
+
+    try files.createSymbolicLink(at: development, withDestinationURL: normal)
+    XCTAssertThrowsError(try resolve())
+    try files.removeItem(at: development)
+    try files.createDirectory(at: development, withIntermediateDirectories: false)
+    XCTAssertThrowsError(
+      try LaunchConfiguration.resolve(
+        arguments: ["app", "--m0-proof-settings", "--verification-root", development.path],
+        environment: [:], normalRoot: normal, permitsProofs: true, verificationBuild: true,
+        bundleURL: debugBundle))
+    let debugDatabase = development.appendingPathComponent("Library.sqlite3")
+    try files.createSymbolicLink(at: debugDatabase, withDestinationURL: installedDatabase)
+    XCTAssertThrowsError(try resolve())
+    try files.removeItem(at: debugDatabase)
+    try files.linkItem(at: installedDatabase, to: debugDatabase)
+    XCTAssertThrowsError(try resolve())
+    XCTAssertEqual(try Data(contentsOf: installedDatabase), bytes)
+    XCTAssertEqual(try files.contentsOfDirectory(atPath: normal.path), ["Library.sqlite3"])
+  }
+
+  private func developmentFixture() throws -> URL {
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
+      .appendingPathComponent("open-scribe-development-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    return root
+  }
+
   func testVerificationBundleCannotFallBackAndOrdinaryBundleCannotRunProofs() throws {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
     let normal = root.appendingPathComponent("unused-production")
     XCTAssertThrowsError(
       try LaunchConfiguration.resolve(
@@ -33,7 +119,7 @@ final class LaunchConfigurationTests: XCTestCase {
     UserDefaults.standard.removeObject(forKey: "OpenScribeVerificationPreferenceProbe")
   }
   func testUnknownInjectedCaseIsRejectedBeforeAnyHandleCanOpen() throws {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-injected-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -49,7 +135,7 @@ final class LaunchConfigurationTests: XCTestCase {
     XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: proof.path).isEmpty)
   }
   func testEveryProofModeRefusesMissingMalformedProductionAndConflictingRoots() throws {
-    let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let directory = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-launch-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -91,7 +177,7 @@ final class LaunchConfigurationTests: XCTestCase {
   }
 
   func testLocalOnlyProofKeepsSyntheticAndExplicitLiveModesDistinct() throws {
-    let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let directory = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-local-proof-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -118,7 +204,7 @@ final class LaunchConfigurationTests: XCTestCase {
   }
 
   func testSceneAndTestHostUseExplicitRootAndIsolatedPreferencesWithoutRecoveryFallback() throws {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-proof-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -142,7 +228,7 @@ final class LaunchConfigurationTests: XCTestCase {
   }
 
   func testProofFlagsAreRejectedInReleaseAndRedirectedRootsAreRefused() throws {
-    let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let root = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-launch-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: root) }
@@ -205,7 +291,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// is killed by this test. Relaunch recovers an interrupted session and does
   /// not invent audio or a second journal.
   func testKillPreparationStopsBeforeMediaAndRecoversInterrupted() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-kill-preparation-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -317,7 +403,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// Recovery keeps both source files and makes the session reviewable. A second
   /// launch does not append the journal.
   func testKillRecordingKeepsBothSourcesAfterForcedTermination() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-kill-recording-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -442,7 +528,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// that process. Recovery keeps both source files and the marker and makes
   /// the session reviewable. A second launch does not append the journal.
   func testKillStopKeepsTheMarkerAndBothSourcesAfterForcedTermination() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-kill-stop-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -570,7 +656,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// source files and the marker, records each source as playable media, and
   /// makes the session reviewable. A second launch does not append the journal.
   func testKillSealRecoversReviewableMediaAfterForcedTermination() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-kill-seal-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -701,7 +787,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// Recovery keeps both source files, the marker, and the sealed segments, and
   /// the session stays reviewable. A second launch does not append the journal.
   func testKillProcessingKeepsSealedSourcesAfterForcedTermination() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-kill-processing-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -836,7 +922,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// second from each source. This launch does not open platform capture
   /// devices. The real-device live-pause-resume case stays a live launch.
   func testSyntheticPauseResumeKeepsBothSourcesAcrossTheBoundary() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-pause-resume-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -948,7 +1034,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// storage warning, and keeps capturing. Stop then validates the stereo mix.
   /// This launch does not open platform capture devices.
   func testStorageWarningLaunchContinuesCaptureThenValidatesTheStereoMix() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-storage-warning-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -1078,7 +1164,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// visible, and both source tracks remain reviewable. This launch does not
   /// open platform capture devices.
   func testStorageCriticalLaunchStopsAtTheReserveAndKeepsBothSources() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-storage-critical-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -1186,7 +1272,7 @@ final class LaunchConfigurationTests: XCTestCase {
   /// next CAF write fails, critical storage is journaled while the image is
   /// still full, and a later launch keeps both source tracks.
   func testStorageExhaustionLaunchJournalsTheFullVolumeAndRecoversBothSources() async throws {
-    let volume = try ExhaustionProofVolume()
+    let volume = try APFSExhaustionFixture()
     defer { volume.close() }
     let proof = volume.proof
     let media = volume.mediaRoot
@@ -1227,8 +1313,7 @@ final class LaunchConfigurationTests: XCTestCase {
       XCTFail(Self.launchFailure("storage-exhaustion did not become ready to fill", proof: proof, process: capture))
       return
     }
-    let written = try volume.fillUntilNoSpaceRemains()
-    let fillLog = "ENOSPC_OBSERVED bytes_written=\(written) smallest_refused_bytes=4096\n"
+    let fillLog = try volume.fillUntilNoSpaceRemains()
     try fillLog.write(
       to: proof.appendingPathComponent("volume-fill.log"), atomically: true, encoding: .utf8)
     let available = try RecorderStorage.availableBytes(at: media.path)
@@ -1385,7 +1470,7 @@ final class LaunchConfigurationTests: XCTestCase {
   }
 
   func testSleepWakeLaunchPausesAndWakeStaysPaused() async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-sleep-wake-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -1496,7 +1581,7 @@ final class LaunchConfigurationTests: XCTestCase {
     _ scenario: String, expectedCase: LaunchConfiguration.InjectedCase,
     failedSource: String, survivor: String, failedLabel: String, notice: String
   ) async throws {
-    let base = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+    let base = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-\(scenario)-\(UUID().uuidString)", isDirectory: true)
     let proof = base.appendingPathComponent("proof", isDirectory: true)
     let media = proof.appendingPathComponent("media", isDirectory: true)
@@ -1714,131 +1799,5 @@ final class LaunchConfigurationTests: XCTestCase {
     let appError = (try? String(contentsOf: proof.appendingPathComponent("app-err.log"), encoding: .utf8)) ?? ""
     let recoveryError = (try? String(contentsOf: proof.appendingPathComponent("recovery-err.log"), encoding: .utf8)) ?? ""
     return "\(reason) \(exitDescription(process)) proof_error=\(proofError) app_err=\(appError) recovery_err=\(recoveryError)"
-  }
-}
-
-/// A 1.5 GiB APFS image. Filling it cannot write the host volume because the
-/// mount is a different device, and the filler stops when that image is full.
-private final class ExhaustionProofVolume {
-  let host: URL
-  let proof: URL
-  let volume: URL
-  let mediaRoot: URL
-  let filler: URL
-  private let image: URL
-  private var mounted = false
-
-  init() throws {
-    host = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-      .appendingPathComponent("open-scribe-storage-exhaustion-\(UUID().uuidString)", isDirectory: true)
-    proof = host.appendingPathComponent("proof", isDirectory: true)
-    volume = proof.appendingPathComponent("volume", isDirectory: true)
-    mediaRoot = volume.appendingPathComponent("media", isDirectory: true)
-    filler = volume.appendingPathComponent("owned-pressure-fill")
-    image = proof.appendingPathComponent("pressure.sparseimage")
-    try FileManager.default.createDirectory(at: volume, withIntermediateDirectories: true)
-    try Self.run(
-      "/usr/bin/hdiutil",
-      [
-        "create", "-size", "1536m", "-fs", "APFS", "-type", "SPARSE", "-volname",
-        "OpenScribeM1Proof",
-        proof.appendingPathComponent("pressure").path,
-      ])
-    try Self.run(
-      "/usr/bin/hdiutil",
-      ["attach", "-nobrowse", "-mountpoint", volume.path, image.path])
-    mounted = true
-    try FileManager.default.createDirectory(at: mediaRoot, withIntermediateDirectories: true)
-    try requireDifferentDevice()
-  }
-
-  func close() {
-    if mounted {
-      _ = try? Self.run("/usr/bin/hdiutil", ["detach", "-force", volume.path])
-      mounted = false
-    }
-    try? FileManager.default.removeItem(at: host)
-  }
-
-  func fillUntilNoSpaceRemains() throws -> Int {
-    try requireDifferentDevice()
-    FileManager.default.createFile(atPath: filler.path, contents: nil)
-    let handle = try FileHandle(forWritingTo: filler)
-    defer { try? handle.close() }
-    var written = 0
-    let limit = 2 * 1024 * 1024 * 1024
-    var sawNoSpace = false
-    for size in [1024 * 1024, 64 * 1024, 4096] {
-      let chunk = Data(repeating: 0xA5, count: size)
-      while written < limit {
-        do {
-          try handle.write(contentsOf: chunk)
-          written += size
-        } catch let error as NSError {
-          guard Self.isNoSpace(error) else { throw error }
-          sawNoSpace = true
-          break
-        }
-      }
-    }
-    guard sawNoSpace, written < limit else {
-      throw CocoaError(.fileWriteUnknown)
-    }
-    return written
-  }
-
-  private func requireDifferentDevice() throws {
-    let volumeDevice = try Self.deviceIdentifier(volume.path)
-    let hostDevice = try Self.deviceIdentifier(host.path)
-    guard volumeDevice != hostDevice else {
-      throw CocoaError(.fileWriteOutOfSpace)
-    }
-  }
-
-  private static func isNoSpace(_ error: NSError) -> Bool {
-    if error.domain == NSPOSIXErrorDomain && error.code == Int(ENOSPC) { return true }
-    if error.code == NSFileWriteOutOfSpaceError { return true }
-    if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
-      return isNoSpace(underlying)
-    }
-    return false
-  }
-
-  private static func deviceIdentifier(_ path: String) throws -> Int32 {
-    let descriptor = Darwin.open(path, O_RDONLY)
-    guard descriptor >= 0 else {
-      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .ENOENT)
-    }
-    defer { Darwin.close(descriptor) }
-    let info = UnsafeMutablePointer<Darwin.stat>.allocate(capacity: 1)
-    defer { info.deallocate() }
-    memset(info, 0, MemoryLayout<Darwin.stat>.size)
-    guard fstat(descriptor, info) == 0 else {
-      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-    }
-    return info.pointee.st_dev
-  }
-
-  @discardableResult
-  private static func run(_ launchPath: String, _ arguments: [String]) throws -> String {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: launchPath)
-    process.arguments = arguments
-    let output = Pipe()
-    let errors = Pipe()
-    process.standardOutput = output
-    process.standardError = errors
-    try process.run()
-    process.waitUntilExit()
-    let text =
-      String(data: output.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    let errorText =
-      String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    guard process.terminationStatus == 0 else {
-      throw CocoaError(
-        .fileWriteUnknown,
-        userInfo: [NSLocalizedDescriptionKey: errorText.isEmpty ? text : errorText])
-    }
-    return text
   }
 }

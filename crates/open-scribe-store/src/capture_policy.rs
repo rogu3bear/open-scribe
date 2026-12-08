@@ -78,8 +78,8 @@ mod tests {
         assert_eq!(policy.sample_rate_hz, 48_000);
         assert_eq!(policy.segment_frame_count, 1_440_000);
         assert_eq!(policy.live_draft_window_max_nanoseconds, 12_000_000_000);
-        // check_m1_injected.sh fills a 1536 MiB image; the reserve must fit below it.
-        assert!(policy.storage_reserve_bytes < 1536 * 1024 * 1024);
+        // The admission floor is distinct from the preallocated emergency file.
+        assert_eq!(policy.storage_reserve_bytes, 512 * 1024 * 1024);
         assert!(policy.storage_reserve_bytes < policy.storage_warning_bytes);
         assert_eq!(policy.playback_chunk_bytes, 65_536);
     }

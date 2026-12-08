@@ -43,6 +43,11 @@ enum MeetNativeRelay {
       let options = NSWorkspace.OpenConfiguration()
       options.activates = false
       options.arguments = ["--open-scribe-meet-launch"]
+      if Bundle(url: configuration.bundle)?.object(forInfoDictionaryKey: "OpenScribeDebugStorageRouting")
+        as? String == "YES"
+      {
+        options.arguments += ["--open-scribe-meet-managed-root", configuration.libraryRoot]
+      }
       let application = try await NSWorkspace.shared.openApplication(at: configuration.bundle, configuration: options)
       guard matches(application) else { throw RelayError.launch }
     }

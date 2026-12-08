@@ -26,9 +26,33 @@ git diff --check
 git status --short --branch
 ```
 
+On macOS, the scaffold, recorder, and M1 storage checks give the Rust store's
+native test processes a disposable APFS RAM disk for temporary files. Cargo
+keeps its normal build cache and runs the remaining tests as usual. Existing
+Cargo runner settings take precedence. Set `OPEN_SCRIBE_STORE_RAM=0` to use the
+ordinary temporary directory, or `OPEN_SCRIBE_STORE_RAM_MIB` to change the
+default 2048 MiB per store test process. Direct `cargo test` keeps its normal
+configuration.
+
+The full native XCTest and recording component checks also place their disposable
+libraries, model installations and media on a verified APFS RAM disk. The
+`OPEN_SCRIBE_STORE_RAM_MIB` size applies to these runs too. Use
+`OPEN_SCRIBE_XCTEST_RAM=0` to run them in macOS temporary storage. Xcode's
+build products and result bundles stay at their usual locations.
+Keep at least 1 GiB free on the test volume after installing the 190 MB speech
+model and creating media. The 2048 MiB default allows for both.
+The real disk-full cases mount their own bounded 96 MiB sparse image outside
+the RAM volume so each attachment can be cleaned up independently.
+The two system Trash tests use the startup volume. The model-install and queue
+wakeup cases install the pinned file normally. Four downstream speech workflows
+can reuse independently verified APFS clones of that installation.
+
 For a contributor candidate, commit the coherent slice after its focused checks,
 then run the single source/build/test entry on that clean commit. Measure existing
 targets and free space first; choose the Disk Guard budget from that measurement.
+The hosted transcription test needs the pinned model and synthetic speech.
+Use `script/stage_proof_inputs.sh /absolute/proof-inputs` to prepare them once,
+then source that directory's `env.sh` in the shell running the gate.
 
 ```bash
 candidate="$PWD/apps/macos/.build/candidates/$(git rev-parse HEAD)/candidate.json"
@@ -45,9 +69,9 @@ foundational workflow, and injected failures. Scene launch remains
 `./script/check.sh --m0-native`. The matrix
 checks source loss, sleep/wake, storage pressure and forced termination through
 production controller/storage entry points with synthetic capture adapters.
-Its ENOSPC case fills a dedicated 1.5 GiB sparse APFS image; include that growth
-in the measured allowance. Only the owned mount and child app are cleaned up;
-the image, source media and receipts remain as evidence. It never selects the
+Its ENOSPC case reserves space on a dedicated 96 MiB sparse APFS image and
+confirms a separate 4 KiB write fails. The harness releases the filler, detaches
+the image and retains the image, source media and receipts. It never selects the
 separate real-device `live-pause-resume` case. This is not the attended M1
 permission, hardware, perceptual playback or two-hour synchronization matrix.
 Its candidate record binds SHA, tree, executable, debug dylib, Info.plist, Rust

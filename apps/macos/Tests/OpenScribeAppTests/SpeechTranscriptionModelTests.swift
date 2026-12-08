@@ -20,7 +20,7 @@ final class SpeechTranscriptionModelTests: XCTestCase {
   }
 
   private func temporaryRoot() -> URL {
-    FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    testFixtureDirectory.appendingPathComponent(UUID().uuidString)
   }
 
   private struct PlayableImport: Equatable {
@@ -533,8 +533,9 @@ final class SpeechTranscriptionModelTests: XCTestCase {
 
     let speech = SpeechTranscriptionModel(managedRoot: managedRoot)
     await speech.refreshAndWait()
-    let installed = await speech.install(
-      try XCTUnwrap(speech.models.first), from: URL(fileURLWithPath: modelPath))
+    let installed = try await InstalledSpeechFixture.prepare(
+      try XCTUnwrap(speech.models.first), in: managedRoot, speech: speech,
+      source: URL(fileURLWithPath: modelPath))
     XCTAssertTrue(installed, speech.message ?? "")
     let transcribed = await speech.transcribe(sessionId: evidence.sessionId)
     XCTAssertTrue(transcribed, speech.message ?? "")
@@ -570,7 +571,8 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     let speech = SpeechTranscriptionModel(managedRoot: managedRoot)
     await speech.refreshAndWait()
     let record = try XCTUnwrap(speech.models.first { $0.modelId == "whisper-small.en-q5_1" })
-    let installed = await speech.install(record, from: modelURL)
+    let installed = try await InstalledSpeechFixture.prepare(
+      record, in: managedRoot, speech: speech, source: modelURL)
     XCTAssertTrue(installed, speech.message ?? "")
     let installedModel = try XCTUnwrap(speech.installedModel)
     let transcribed = await speech.transcribe(sessionId: evidence.sessionId)
@@ -695,7 +697,8 @@ final class SpeechTranscriptionModelTests: XCTestCase {
     let evidence = try store.importManagedAudio(title: "Spoken", sourceURL: source)
     let sessionId = evidence.sessionId
     let record = try XCTUnwrap(speech.models.first { $0.modelId == "whisper-small.en-q5_1" })
-    let installed = await speech.install(record, from: URL(fileURLWithPath: modelPath))
+    let installed = try await InstalledSpeechFixture.prepare(
+      record, in: managedRoot, speech: speech, source: URL(fileURLWithPath: modelPath))
     XCTAssertTrue(installed, speech.message ?? "")
     let transcribed = await waitUntil(timeoutNanoseconds: 180_000_000_000, intervalNanoseconds: 50_000_000) {
       store.refresh()

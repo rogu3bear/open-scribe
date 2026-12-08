@@ -647,9 +647,10 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       }
     } catch {
       await fail(
-        .systemAudioNotStopped,
+        error is AudioCheckpointFailure ? .recoveryUnconfirmed(.systemAudioNotStopped) : .systemAudioNotStopped,
         code: .systemAudioStop,
         stopCapture: false,
+        drainedSources: Set(finalSampleTimes.keys),
         interruptionReason: .captureFailed
       )
       return
@@ -660,6 +661,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
         missingSources == [.microphone] ? .noMicrophoneSample : .noSourceSample,
         code: .noDurableSample,
         stopCapture: false,
+        drainedSources: Set(finalSampleTimes.keys),
         interruptionReason: .stopWithoutDurableSample
       )
       return
@@ -1066,12 +1068,22 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     _ cause: RecorderNotice,
     code: RecorderFailureCode,
     stopCapture: Bool = true,
+    drainedSources: Set<NativeMediaSourceKind> = [],
     interruptionReason: NativeSessionInterruptionReason? = nil
   ) async {
     phase = .stopping
+    var drained = drainedSources
+    var mediaFlushFailed = false
     if stopCapture {
-      _ = microphoneCapture?.stop()
-      _ = try? await systemCapture?.stop()
+      if microphoneCapture?.stop() != nil { drained.insert(.microphone) }
+      do {
+        if let source = requiredSources.first(where: { $0 != .microphone }),
+          try await systemCapture?.stop() != nil { drained.insert(source) }
+      } catch { mediaFlushFailed = error is AudioCheckpointFailure }
+    }
+    for source in drained {
+      do { try writers[source]?.synchronizePendingAudio() }
+      catch { mediaFlushFailed = true }
     }
     var recoveryUnconfirmed = false
     var interruptionConfirmed = interruptionReason == nil || activeSessionId == nil
@@ -1091,7 +1103,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
     if interruptionConfirmed {
       resetActiveSession()
     }
-    notice = recoveryUnconfirmed ? .recoveryUnconfirmed(cause) : cause
+    notice = recoveryUnconfirmed || mediaFlushFailed ? .recoveryUnconfirmed(cause) : cause
     failure = code
     phase = .failed
   }

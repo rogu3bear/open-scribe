@@ -28,5 +28,7 @@
     <string>NSApplication</string>
     <key>OpenScribeMeetProtocol</key>
     <integer>1</integer>
+    <key>OpenScribeDebugStorageRouting</key>
+    <string>$(OPEN_SCRIBE_DEBUG_STORAGE_ROUTING)</string>
 </dict>
 </plist>

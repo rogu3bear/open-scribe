@@ -87,6 +87,7 @@ private final class InputBindingHardware: @unchecked Sendable {
 }
 
 private final class AdmissionCountingWriter: CapturedAudioWriting, @unchecked Sendable {
+  func synchronizePendingAudio() throws {}
   private let lock = NSLock()
   private var writes = 0
   var count: Int { lock.withLock { writes } }
@@ -100,6 +101,7 @@ private final class AdmissionCountingWriter: CapturedAudioWriting, @unchecked Se
 }
 
 private final class ProgressCapturedWriter: CapturedAudioWriting, @unchecked Sendable {
+  func synchronizePendingAudio() throws {}
   func writeCapturedBuffer(_ input: AVAudioPCMBuffer) throws -> AVAudioFrameCount {
     input.frameLength
   }
@@ -122,6 +124,7 @@ private final class ProgressCapturedWriter: CapturedAudioWriting, @unchecked Sen
 }
 
 private final class FailingCapturedWriter: CapturedAudioWriting, @unchecked Sendable {
+  func synchronizePendingAudio() throws {}
   func writeCapturedBuffer(_: AVAudioPCMBuffer) throws -> AVAudioFrameCount {
     throw MicrophoneCaptureAdapterError.writerFailed
   }
@@ -134,6 +137,7 @@ private final class FailingCapturedWriter: CapturedAudioWriting, @unchecked Send
 }
 
 private final class BlockingCapturedWriter: CapturedAudioWriting, @unchecked Sendable {
+  func synchronizePendingAudio() throws {}
   let writeEntered = DispatchSemaphore(value: 0)
   let allowWrite = DispatchSemaphore(value: 0)
   private let lock = NSLock()
@@ -271,7 +275,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
   }
 
   func testCapturedBufferProducesOneDurableCoarseReceiptWithoutRecording() throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-microphone-tests", isDirectory: true)
       .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
     managedRoots.append(root)
@@ -341,7 +345,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
   }
 
   func testSegmentedMicrophoneRecordsBothStereoInputChannels() throws {
-    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let root = testFixtureDirectory.appendingPathComponent(UUID().uuidString)
     managedRoots.append(root)
     let library = try NativeRecordingPreparation.open(managedRoot: root.path)
     let session = try library.prepareSessionWithRequiredSources(
@@ -385,7 +389,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
   }
 
   func testNinetySixKilohertzMonoBufferProducesDurableFrames() throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-microphone-tests", isDirectory: true)
       .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
     managedRoots.append(root)
@@ -430,7 +434,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
   }
 
   func testCaptureAdapterCannotRestartAfterStop() throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-microphone-tests", isDirectory: true)
       .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
     managedRoots.append(root)
@@ -1576,7 +1580,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
   /// Transcription stays on the utility queue. A live recording keeps accepting
   /// audio, then the transcription yields without changing either recording.
   func testCaptureKeepsAcceptingAudioWhileTranscriptionIsSlow() async throws {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent(
         "open-scribe-capture-priority-\(UUID().uuidString)", isDirectory: true)
     managedRoots.append(root)
@@ -2426,7 +2430,7 @@ final class MicrophoneCaptureAdapterTests: XCTestCase {
   }
 
   private func openedMicrophone(title: String) throws -> OpenedMicrophone {
-    let root = FileManager.default.temporaryDirectory
+    let root = testFixtureDirectory
       .appendingPathComponent("open-scribe-microphone-tests", isDirectory: true)
       .appendingPathComponent(UUID().uuidString.lowercased(), isDirectory: true)
     managedRoots.append(root)

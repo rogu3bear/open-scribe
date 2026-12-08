@@ -1,5 +1,5 @@
 {
-  "cargo_lock_sha256": "25eff05f4acc2a37c3551b28997567c05ecee83a7732ed384c81a7d0f7b3a347",
+  "cargo_lock_sha256": "c06a64e52ba97c9c8e7c8701fe20a0162aa2dbc7f5842201c52553b91af7aa40",
   "components": [
     {
       "binary_path": null,
@@ -1628,6 +1628,17 @@
       "review_state": "Admitted",
       "sha256": null,
       "source": "workspace:open-scribe-core"
+    },
+    {
+      "binary_path": null,
+      "id": "cargo:open-scribe-darwin-fs@0.0.0|workspace:open-scribe-darwin-fs",
+      "included_targets": [],
+      "kind": "workspace-rust",
+      "license": "MIT",
+      "obligation": "MIT repository license",
+      "review_state": "Admitted",
+      "sha256": null,
+      "source": "workspace:open-scribe-darwin-fs"
     },
     {
       "binary_path": null,

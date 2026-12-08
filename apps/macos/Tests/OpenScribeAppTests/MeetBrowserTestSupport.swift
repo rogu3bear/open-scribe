@@ -82,6 +82,7 @@ struct BrowserMeetTestBridge {
 
   func save(_ segment: NativeTimelineSegment, source: String) throws -> [String: Any] {
     let lease = try segment.media.lease()
+    defer { withExtendedLifetime(lease) {} }
     let descriptor = lease.playbackDescriptor()
     guard descriptor.byteLength > 0, descriptor.byteLength <= 16_777_216 else {
       throw BrowserMeetTestFailure("Test segment does not fit the fixture’s bounded export.")
@@ -97,11 +98,16 @@ struct BrowserMeetTestBridge {
       }
       return true
     }
-    withExtendedLifetime(lease) {}
     let digest = SHA256.hash(data: pcm).map { String(format: "%02x", $0) }.joined()
     guard exact, digest == descriptor.digestSha256 else { throw BrowserMeetTestFailure("Saved CAF bytes did not match their Rust lease.") }
     let output = root.appendingPathComponent("\(source)-\(segment.sequence).caf")
-    try pcm.write(to: output, options: [.withoutOverwriting])
+    if fclonefileat(descriptor.fileDescriptor, AT_FDCWD, output.path, 0) != 0 {
+      let cloneError = errno
+      guard cloneError == ENOTSUP || cloneError == EXDEV || cloneError == ENOSYS else {
+        throw POSIXError(POSIXErrorCode(rawValue: cloneError) ?? .EIO)
+      }
+      try pcm.write(to: output, options: [.withoutOverwriting])
+    }
     return ["path": output.path, "sampleCount": segment.sampleCount, "channels": segment.channels,
       "sequence": segment.sequence, "startNanoseconds": segment.startNanoseconds, "sha256": digest]
   }
