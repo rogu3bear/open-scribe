@@ -16,7 +16,7 @@ git init -q
 printf '/candidate/\n/log\n/script/\n' >.gitignore
 mkdir script
 cp "$script_dir/candidate.sh" "$script_dir/check_m1_complete.sh" "$script_dir/check_m2_complete.sh" \
-	"$script_dir/check_m3_complete.sh" "$script_dir/check_m4_complete.sh" script/
+	"$script_dir/check_m3_complete.sh" "$script_dir/check_m4_complete.sh" "$script_dir/m1_scenarios.sh" script/
 printf 'committed input\n' >source.txt
 git add .gitignore source.txt
 git -c user.name='Candidate fixture' -c user.email='fixture@example.invalid' \
@@ -56,35 +56,6 @@ jq -n --arg repo "$repo_root" --arg sha "$candidate_sha" --arg tree "$candidate_
 	--argjson artifacts "$artifacts" \
 	'{schema: 1, repository: $repo, sha: $sha, tree: $tree, artifacts: $artifacts}' >"$candidate_record"
 candidate_load "$candidate_record"
-decoy="$fixture/candidate/OpenScribeApp"
-clang -x c -o "$decoy" - <<'EOF'
-#include <unistd.h>
-int main(void) {
-  for (;;) pause();
-}
-EOF
-"$decoy" &
-decoy_pid=$!
-seen=0
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-	if candidate_executable_running "$decoy"; then
-		seen=1
-		break
-	fi
-	sleep 0.05
-done
-[[ "$seen" == 1 ]] || {
-	printf 'CANDIDATE_TEST_RED: exact executable was not observed\n' >&2
-	exit 1
-}
-if candidate_executable_running "$app_binary"; then
-	printf 'CANDIDATE_TEST_RED: a different OpenScribeApp counted as the candidate\n' >&2
-	exit 1
-fi
-kill "$decoy_pid"
-wait "$decoy_pid" 2>/dev/null || true
-decoy_pid=""
-printf '%s\n' 'rejected=installed-app-name-is-not-candidate-identity'
 record_contents="$(cat "$candidate_record")"
 expect_rejection() {
 	local label="$1"
@@ -490,4 +461,69 @@ expect_rejection different-commit candidate_load "$candidate_record"
 printf '{invalid\n' >"$candidate_record"
 expect_rejection malformed-record candidate_load "$candidate_record"
 printf '%s\n' "$record_contents" >"$candidate_record"
+printf '%s\n' 'CANDIDATE_RECEIPT_ADMISSION_TEST_GREEN'
+
+(
+	list_status=1
+	path_status=1
+	process_path=''
+	pgrep() {
+		[[ "$list_status" == 0 ]] || return "$list_status"
+		printf '42\n'
+	}
+	ps() {
+		[[ "$path_status" == 0 ]] || return "$path_status"
+		printf '%s\n' "$process_path"
+	}
+	if candidate_app_running --any || candidate_app_running "$app_binary"; then
+		candidate_fail 'fixture with no processes reported a running app'
+	fi
+	list_status=3
+	expect_rejection unavailable-process-list candidate_app_running --any
+	expect_rejection unavailable-candidate-process-list candidate_app_running "$app_binary"
+	list_status=0
+	candidate_app_running --any
+	expect_rejection unavailable-candidate-process-identity candidate_app_running "$app_binary"
+	path_status=0
+	expect_rejection unknown-candidate-executable-path candidate_app_running "$app_binary"
+	process_path='/Another App/OpenScribeApp'
+	if candidate_app_running "$app_binary"; then
+		candidate_fail 'fixture with a different executable matched the candidate'
+	fi
+	process_path="$app_binary"
+	candidate_app_running "$app_binary"
+)
+printf '%s\n' 'CANDIDATE_PROCESS_INSPECTION_TEST_GREEN'
+
+# Keep the real same-name process and its negative control mandatory.
+candidate_app_pids --any >/dev/null
+decoy="$fixture/candidate/OpenScribeApp"
+clang -x c -o "$decoy" - <<'EOF'
+#include <unistd.h>
+int main(void) {
+  for (;;) pause();
+}
+EOF
+"$decoy" &
+decoy_pid=$!
+seen=0
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+	if candidate_app_running "$decoy"; then
+		seen=1
+		break
+	fi
+	sleep 0.05
+done
+[[ "$seen" == 1 ]] || {
+	printf 'CANDIDATE_TEST_RED: exact executable was not observed\n' >&2
+	exit 1
+}
+if candidate_app_running "$app_binary"; then
+	printf 'CANDIDATE_TEST_RED: a different OpenScribeApp counted as the candidate\n' >&2
+	exit 1
+fi
+kill "$decoy_pid"
+wait "$decoy_pid" 2>/dev/null || true
+decoy_pid=""
+printf '%s\n' 'rejected=installed-app-name-is-not-candidate-identity'
 printf '%s\n' 'CANDIDATE_RECORD_TEST_GREEN'

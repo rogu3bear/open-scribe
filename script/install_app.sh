@@ -50,19 +50,11 @@ quit_app() {
 
 quit_app
 
-while IFS= read -r path; do
-	[[ -n "$path" ]] || continue
-	"$lsregister" -u "$path" || true
-done < <(registered_copies)
-
 rm -rf "$destination"
 ditto "$source_app" "$destination"
 "$script_dir/sign_local_app.sh" "$destination"
-# The packaging directory is not a second install.
-rm -rf "$repo_root/dist/Open Scribe.app"
-"$lsregister" -f "$destination"
+register_installed_copy "$destination"
 
 printf 'INSTALLED %s\n' "$destination"
-printf 'REGISTERED\n'
-registered_copies
+printf 'REGISTERED\n%s\n' "$destination"
 open "$destination"

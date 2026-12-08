@@ -7,7 +7,6 @@ cd "$repo_root"
 
 "$script_dir/check_m1_media_open.sh"
 
-project="apps/macos/OpenScribe.xcodeproj"
 "$script_dir/check_native_contracts.sh" --entitlements
 
 proof_root="$(mktemp -d "$repo_root/apps/macos/.build/m1-microphone-check.XXXXXX")"
@@ -17,20 +16,7 @@ xcode_log="$proof_root/xcodebuild.log"
 # shellcheck source=script/native_test_environment.sh
 source "$script_dir/native_test_environment.sh"
 native_test_environment
-if ! xcodebuild \
-	-project "$project" \
-	-scheme OpenScribeApp \
-	-configuration Debug \
-	-derivedDataPath "$proof_root/xcode" \
-	ARCHS=arm64 \
-	ONLY_ACTIVE_ARCH=YES \
-	LIBRARY_SEARCH_PATHS="$(dirname "$rust_library")" \
-	MACOSX_DEPLOYMENT_TARGET=13.0 \
-	CODE_SIGNING_ALLOWED=NO \
-	OPEN_SCRIBE_VERIFICATION_SUFFIX=.verification \
-	-parallel-testing-enabled NO \
-	test \
-	-only-testing:OpenScribeAppTests/MicrophoneCaptureAdapterTests 2>&1 | tee "$xcode_log"; then
+if ! run_native_test_suite "$proof_root/xcode" "$rust_library" MicrophoneCaptureAdapterTests 2>&1 | tee "$xcode_log"; then
 	printf '%s\n' 'M1_MICROPHONE_FOUNDATION_RED: deterministic microphone adapter tests failed' >&2
 	exit 1
 fi

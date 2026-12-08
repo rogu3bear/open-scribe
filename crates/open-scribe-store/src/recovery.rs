@@ -662,20 +662,13 @@ impl SessionStore {
 
         let transaction = self.connection.transaction()?;
         if !event_exists {
-            let (sequence, prior_digest): (i64, Option<String>) = transaction.query_row(
-                "SELECT COALESCE(MAX(sequence), 0) + 1,
-                        (SELECT digest FROM session_events
-                         WHERE session_id = ?1 ORDER BY sequence DESC LIMIT 1)
-                 FROM session_events WHERE session_id = ?1",
-                [session_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
+            let (sequence, prior_digest) = next_database_event(&transaction, session_id)?;
             let payload = json!({
                 "recovered_from_journal_digest": journal_record.record_digest,
             });
             let digest = event_digest(
                 session_id,
-                sequence as u64,
+                sequence,
                 "session_directory_ready",
                 &payload,
                 prior_digest.as_deref(),
@@ -683,7 +676,7 @@ impl SessionStore {
             insert_event(
                 &transaction,
                 session_id,
-                sequence as u64,
+                sequence,
                 "session_directory_ready",
                 now,
                 &payload,

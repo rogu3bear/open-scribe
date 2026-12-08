@@ -3,13 +3,12 @@
 //! and digest, the validated mix, and markers. Media is handed out only after
 //! its full bytes are rehashed against the sealed digest. Read-only.
 
-use super::import::COMPRESSED_IMPORT_MEDIA_FORMAT;
 use super::transcript_input::verify_full_digest;
 use super::{
     MEDIA_FORMAT_CAF_PCM_S16LE, RecorderEventKind, SessionLifecycle, SessionStore, StoreError,
     missing_row,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{MEDIA_FORMAT_M4A_ALAC_OR_AAC, SessionId};
 use std::fs::File;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -94,7 +93,7 @@ impl SessionStore {
                 rusqlite::params![
                     &session.0,
                     MEDIA_FORMAT_CAF_PCM_S16LE,
-                    COMPRESSED_IMPORT_MEDIA_FORMAT
+                    MEDIA_FORMAT_M4A_ALAC_OR_AAC
                 ],
                 |row| {
                     Ok((
@@ -128,7 +127,7 @@ impl SessionStore {
             } else {
                 0
             };
-            let channels = if media_format == COMPRESSED_IMPORT_MEDIA_FORMAT {
+            let channels = if media_format == MEDIA_FORMAT_M4A_ALAC_OR_AAC {
                 self.compressed_import_channels(session, &segment_id)?
             } else {
                 u16::try_from(channels)

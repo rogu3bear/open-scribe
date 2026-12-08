@@ -220,10 +220,6 @@ final class TranscriptionScheduler: ObservableObject {
   func canPrioritize(sessionId: String) -> Bool {
     queue.contains { $0.sessionId == sessionId && !$0.requestedByUser }
   }
-  func dismissOutcome(sessionId: String) {
-    failureDetails[sessionId] = nil
-    outcomes[sessionId] = nil
-  }
   private var currentObservations: NativeWorkObservations {
     let value = observations()
     return NativeWorkObservations(

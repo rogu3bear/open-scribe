@@ -110,6 +110,10 @@ const MIGRATIONS: &[Migration] = &[
         versions: &[21],
         apply: conversation_titles::apply_schema,
     },
+    Migration {
+        versions: &[transcript_speakers::ASSIGNMENT_NAME_MIGRATION],
+        apply: transcript_speakers::apply_assignment_name_schema,
+    },
 ];
 
 /// Every table holding a session's rows, in the order confirmed deletion
@@ -317,8 +321,23 @@ fn apply_base_schema(tx: &Transaction<'_>) -> Result<(), StoreError> {
 }
 
 #[cfg(test)]
+const EXPECTED_MIGRATIONS: std::ops::RangeInclusive<i64> = 1..=22;
+
+#[cfg(test)]
+pub(super) fn assert_current_migrations(connection: &Connection) {
+    let versions: Vec<i64> = connection
+        .prepare("SELECT version FROM schema_migrations ORDER BY version")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(versions, EXPECTED_MIGRATIONS.collect::<Vec<_>>());
+}
+
+#[cfg(test)]
 mod tests {
-    use super::MIGRATIONS;
+    use super::{EXPECTED_MIGRATIONS, MIGRATIONS};
 
     #[test]
     fn migration_versions_are_each_recorded_once() {
@@ -327,6 +346,6 @@ mod tests {
             .flat_map(|migration| migration.versions.iter().copied())
             .collect();
         versions.sort_unstable();
-        assert_eq!(versions, (1..=21).collect::<Vec<_>>());
+        assert_eq!(versions, EXPECTED_MIGRATIONS.collect::<Vec<_>>());
     }
 }

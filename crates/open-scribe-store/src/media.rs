@@ -46,8 +46,6 @@ pub(crate) fn saturating_frames_to_nanoseconds(frames: u64) -> u64 {
     frames.saturating_mul(1_000_000_000) / u64::from(MEDIA_SAMPLE_RATE_HZ)
 }
 
-pub(crate) const MEDIA_FORMAT_CAF_PCM_S16LE: &str = "caf-pcm-s16le";
-
 pub(crate) const CAF_HEADER: &[u8; 8] = b"caff\0\x01\0\0";
 
 pub(crate) struct ValidatedMediaFile {

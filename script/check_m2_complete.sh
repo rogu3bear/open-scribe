@@ -19,21 +19,7 @@ if [[ "$#" != 0 ]]; then
 fi
 
 has_behavior() {
-	[[ "$qualified_candidate" == 1 ]] || return 1
-	local name="$1" receipt="$candidate_root/m2-$1.json" root log marker
-	[[ -f "$receipt" && ! -L "$receipt" ]] || return 1
-	jq -e --arg candidate "$candidate_record_digest" --arg name "$name" '
-      .schema == 1 and .candidate_sha256 == $candidate and .behavior == $name
-      and .result == "M2_BEHAVIOR_GREEN" and .release_admission == false
-      and (.proof_root | type == "string")
-      and (.log_sha256 | test("^[a-f0-9]{64}$"))' "$receipt" >/dev/null || return 1
-	root="$(jq -r '.proof_root' "$receipt")"
-	[[ "$root" == "$candidate_root/m2-$name."* && -d "$root" && ! -L "$root" &&
-		"$(CDPATH='' cd -- "$root" && pwd -P)" == "$root" ]] || return 1
-	log="$root/harness.log"
-	[[ -f "$log" && ! -L "$log" && "$(candidate_sha256 "$log")" == "$(jq -r '.log_sha256' "$receipt")" ]] || return 1
-	marker="M2_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_GREEN"
-	rg -Fxq "$marker" "$log" && rg -Fxq "candidate_record_sha256=$candidate_record_digest" "$log"
+	[[ "$qualified_candidate" == 1 ]] && candidate_has_behavior 2 "$1"
 }
 
 behaviors=(

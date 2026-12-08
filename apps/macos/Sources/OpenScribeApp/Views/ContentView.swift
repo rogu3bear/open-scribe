@@ -54,11 +54,10 @@ struct ContentView: View {
   private var workspaceSplit: some View {
     NavigationSplitView {
       LibrarySidebar(
-        store: store, importedMediaAuthority: importedMediaAuthority,
-        liveRecording: liveRecording, transcripts: transcripts, speech: speech,
+        store: store, transcripts: transcripts, speech: speech,
         scheduler: scheduler, pressure: pressure, navigation: navigation,
-        search: librarySearch, actions: actions,
-        onOpenSearchHit: openSearchHit
+        search: librarySearch, actions: actions, canImportAudio: canImport,
+        onImportAudio: { importedMediaAuthority.chooseAndImport() }, onOpenSearchHit: openSearchHit
       )
     } detail: {
       detail
@@ -298,8 +297,7 @@ struct ContentView: View {
   }
 
   private var canImport: Bool {
-    liveRecording.canStart && !importedMediaAuthority.isBusy
-      && !importedMediaAuthority.hasPendingAudioImports
+    canRecord && !importedMediaAuthority.hasPendingAudioImports
   }
 
   // MARK: Notices

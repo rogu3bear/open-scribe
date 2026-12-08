@@ -82,51 +82,6 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       wake: { [weak self] in self?.systemDidWake() })
   }
 
-  convenience init(
-    permission: MicrophonePermissionProviding,
-    preparationFactory: @escaping CaptureEnvironment.PreparationFactory,
-    writerFactory: @escaping CaptureEnvironment.WriterFactory,
-    captureFactory: @escaping CaptureEnvironment.CaptureFactory,
-    requiredSources: [NativeMediaSourceKind] = [.microphone],
-    systemCaptureFactory: (
-      @Sendable (ManagedSegmentWriting) async throws -> SystemAudioCapturing
-    )? = nil,
-    segmentedCapture: Bool = false,
-    hostTime: @escaping @Sendable () -> UInt64 = { mach_absolute_time() },
-    availableBytes: @escaping @Sendable (String) throws -> UInt64 = {
-      try RecorderStorage.availableBytes(at: $0)
-    },
-    segmentedSuccessorWriterFactory:
-      @escaping CaptureEnvironment.SuccessorWriterFactory = {
-        try ManagedCAFWriter(authorization: $0)
-      },
-    observer: RecordingObserver? = nil,
-    captureHealthTelemetry: @escaping CaptureEnvironment.CaptureHealthTelemetry = {
-      AppTelemetry.captureSourceHealth($0)
-    },
-    microphoneDeviceProbe: @escaping @MainActor () -> MicrophoneDeviceIdentity? = { nil },
-    restoreTimeoutWait: @escaping MicrophoneRestoreMonitor.Wait = {
-      try await MicrophoneRestoreMonitor.waitForTimeout($0)
-    },
-    screenCaptureAuthorized: @escaping @MainActor () -> Bool = { CGPreflightScreenCaptureAccess() }
-  ) {
-    var selectionFactory: CaptureEnvironment.SystemCaptureFactory?
-    if let systemCaptureFactory {
-      selectionFactory = { writer, _ in try await systemCaptureFactory(writer) }
-    }
-    self.init(
-      environment: CaptureEnvironment(
-        permission: permission, preparationFactory: preparationFactory,
-        writerFactory: writerFactory, captureFactory: captureFactory,
-        requiredSources: requiredSources,
-        systemCaptureFactory: selectionFactory,
-        segmentedCapture: segmentedCapture, hostTime: hostTime, availableBytes: availableBytes,
-        successorWriterFactory: segmentedSuccessorWriterFactory, observer: observer,
-        captureHealthTelemetry: captureHealthTelemetry,
-        microphoneDeviceProbe: microphoneDeviceProbe, restoreTimeoutWait: restoreTimeoutWait,
-        screenCaptureAuthorized: screenCaptureAuthorized))
-  }
-
   convenience init(managedRoot: URL?) {
     self.init(environment: .production(managedRoot: managedRoot))
   }
@@ -1236,10 +1191,12 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   /// audio hot path while this attempt is starting or recording. Cancellation
   /// and identity checks prevent an old observer from reaching a later span.
   func beginPermissionWatch() {
-    watchers.stopPermission()
     guard let sessionId = activeSessionId, let attempt = activeAttempt,
       !failedSources.contains(.microphone)
-    else { return }
+    else {
+      watchers.stopPermission()
+      return
+    }
     watchers.watchPermission { [weak self] in
       guard let self, self.activeSessionId == sessionId,
         self.activeAttempt == attempt, !self.failedSources.contains(.microphone)

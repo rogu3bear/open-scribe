@@ -64,10 +64,10 @@ snapshot_regular_file() {
 	open_device="$((open_device))"
 	[[ "$before_identity" == "$after_identity" && ! -L "$source" && -f "$source" &&
 		"$after_identity" == "$open_device:$open_inode:Regular File" && "$open_type" == "REG" ]] || {
-		exec 3<&-
-		printf 'RELEASE_EVIDENCE_INVALID: input identity changed while opening: %s\n' "$source" >&2
-		exit 2
-	}
+			exec 3<&-
+			printf 'RELEASE_EVIDENCE_INVALID: input identity changed while opening: %s\n' "$source" >&2
+			exit 2
+		}
 	cat <&3 >"$destination"
 	exec 3<&-
 	chmod 600 "$destination"
@@ -104,9 +104,9 @@ jq -e --arg safe_id "$safe_id" --arg sha256 "$sha256_pattern" '
   ))
   and (([.authorities[].id] | length) == ([.authorities[].id] | unique | length))' \
 	"$policy" >/dev/null || {
-	printf '%s\n' 'RELEASE_EVIDENCE_HOLD: policy is invalid or admission-incomplete' >&2
-	exit 1
-}
+		printf '%s\n' 'RELEASE_EVIDENCE_HOLD: policy is invalid or admission-incomplete' >&2
+		exit 1
+	}
 
 jq -e \
 	--arg kind "$expected_kind" \
@@ -144,9 +144,9 @@ jq -e \
   and .proof_plane == $proof_plane
   and (.observed_at_epoch | type == "number" and floor == . and . >= 0 and . <= 4102444800)' \
 	"$receipt" >/dev/null || {
-	printf '%s\n' 'RELEASE_EVIDENCE_INVALID: receipt binding is invalid' >&2
-	exit 2
-}
+		printf '%s\n' 'RELEASE_EVIDENCE_INVALID: receipt binding is invalid' >&2
+		exit 2
+	}
 
 authority_id="$(jq -r '.authority.id' "$receipt")"
 producer_id="$(jq -r '.producer.id' "$receipt")"

@@ -1,6 +1,6 @@
 use super::*;
 use crate::export_test_support::{transcribed, validate};
-use crate::transcription::tests::{BurstRecognizer, Imported, SECOND, imported, run};
+use crate::transcription::test_support::{BurstRecognizer, Imported, SECOND, imported, run};
 use open_scribe_asr::RecognizerError;
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;

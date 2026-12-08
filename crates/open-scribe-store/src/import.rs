@@ -4,7 +4,7 @@ use std::io::{Read, Seek};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
 
-use open_scribe_types::SessionId;
+use open_scribe_types::{MEDIA_FORMAT_CAF_PCM_S16LE, MEDIA_FORMAT_M4A_ALAC_OR_AAC, SessionId};
 use rusqlite::{OptionalExtension, params};
 use rustix::fs as fd_fs;
 use serde_json::{Value, json};
@@ -34,11 +34,89 @@ const MAX_IMPORT_DURATION_NANOSECONDS: u64 = MAX_IMPORT_SECONDS * 1_000_000_000;
 pub(super) const IMPORT_SOURCE_KIND: &str = super::TrackSourceKind::ImportedAudio.as_str();
 /// The source name of an import whose file name is unreadable.
 pub(super) const IMPORTED_AUDIO_DISPLAY_NAME: &str = "Imported audio";
-const IMPORT_MEDIA_FORMAT: &str = "caf-pcm-s16le";
-pub(super) const COMPRESSED_IMPORT_MEDIA_FORMAT: &str = "m4a-alac-or-aac";
 const PLAYBACK_SNAPSHOT_PREFIX: &str = ".playback-";
 const PLAYBACK_SNAPSHOT_SUFFIX: &str = ".caf";
 const PLAYBACK_QUARANTINE_PREFIX: &str = ".playback-recovery-";
+
+pub(super) struct ManagedPlaybackMedia {
+    pub(super) source_display_name: String,
+    pub(super) relative_path: String,
+    pub(super) sample_count: i64,
+    pub(super) byte_length: i64,
+    pub(super) segment_digest: String,
+    pub(super) source_digest: String,
+    pub(super) device: i64,
+    pub(super) inode: i64,
+    pub(super) media_format: String,
+}
+
+impl ManagedPlaybackMedia {
+    pub(super) fn select(
+        connection: &rusqlite::Connection,
+        session: &str,
+    ) -> rusqlite::Result<Option<Self>> {
+        let mut statement = connection.prepare_cached(
+            "SELECT sources.display_name, segments.relative_path, segments.sample_count,
+                    segments.byte_length, segments.digest,
+                    CASE WHEN sessions.origin = 'import' THEN imports.source_digest
+                         ELSE segments.digest END,
+                    segments.file_device, segments.file_inode, segments.media_format,
+                    sessions.origin = 'import', segments.seal_state = 'sealed'
+             FROM sessions
+             JOIN segments ON segments.session_id = sessions.id
+             JOIN tracks ON tracks.id = segments.track_id AND tracks.session_id = segments.session_id
+             JOIN sources ON sources.id = tracks.source_id AND sources.session_id = tracks.session_id
+             LEFT JOIN imports ON imports.session_id = sessions.id
+             WHERE sessions.id = ?1 AND sessions.lifecycle = 'ready_for_review'
+               AND segments.lifecycle = 'sealed'
+               AND ((sessions.origin = 'import'
+                     AND segments.relative_path = imports.relative_path
+                     AND segments.media_format IN (?2, ?3))
+                    OR (sessions.origin = 'capture'
+                        AND segments.seal_state = 'sealed'
+                        AND sessions.health IN ('healthy', 'degraded')
+                        AND segments.recovery_state = 'not_required'
+                        AND segments.media_format = ?2
+                        AND NOT EXISTS (
+                            SELECT 1 FROM recovery_runs WHERE recovery_runs.session_id = sessions.id
+                              AND recovery_runs.disposition = 'playable_media_recovered')))
+             ORDER BY CASE WHEN sources.lifecycle = 'failed' THEN 1 ELSE 0 END,
+                      CASE sources.kind WHEN 'microphone' THEN 0 WHEN 'application_audio' THEN 1
+                                        WHEN 'system_audio' THEN 2 ELSE 3 END,
+                      segments.sequence, segments.id
+             LIMIT 2",
+        )?;
+        let mut rows = statement.query(params![
+            session,
+            MEDIA_FORMAT_CAF_PCM_S16LE,
+            MEDIA_FORMAT_M4A_ALAC_OR_AAC
+        ])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        if !row.get::<_, bool>(10)? {
+            return Ok(None);
+        }
+        let imported: bool = row.get(9)?;
+        let media = Self {
+            source_display_name: row.get(0)?,
+            relative_path: row.get(1)?,
+            sample_count: row.get(2)?,
+            byte_length: row.get(3)?,
+            segment_digest: row.get(4)?,
+            source_digest: row.get(5)?,
+            device: row.get(6)?,
+            inode: row.get(7)?,
+            media_format: row.get(8)?,
+        };
+        // An import binds a single managed segment. A capture can have many;
+        // the first eligible source in the order above is its default.
+        if imported && rows.next()?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(media))
+    }
+}
 
 /// One already user-authorized local file to copy into the managed conversation library.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -125,7 +203,7 @@ impl ImportedPlaybackLease {
             file,
             byte_length,
             digest_sha256,
-            media_format: COMPRESSED_IMPORT_MEDIA_FORMAT.to_owned(),
+            media_format: MEDIA_FORMAT_M4A_ALAC_OR_AAC.to_owned(),
         }
     }
 
@@ -203,7 +281,7 @@ impl SessionStore {
             .optional()?;
         if let Some(payload) = payload {
             let payload: Value = serde_json::from_str(&payload)?;
-            return Ok(payload["media_format"] == COMPRESSED_IMPORT_MEDIA_FORMAT
+            return Ok(payload["media_format"] == MEDIA_FORMAT_M4A_ALAC_OR_AAC
                 || payload["original_media"].is_null());
         }
         // A verified package restore uses segment_restored/package_restored,
@@ -337,9 +415,9 @@ impl SessionStore {
             None => validate_import_source(&request.source_path)?,
         };
         let media_format = if compressed.is_some() {
-            COMPRESSED_IMPORT_MEDIA_FORMAT
+            MEDIA_FORMAT_M4A_ALAC_OR_AAC
         } else {
-            IMPORT_MEDIA_FORMAT
+            MEDIA_FORMAT_CAF_PCM_S16LE
         };
         let suffix = if compressed.is_some() { "m4a" } else { "caf" };
         let prepared = self.prepare_session_inner(
@@ -505,87 +583,28 @@ impl SessionStore {
         &self,
         session_id: &SessionId,
     ) -> Result<ImportedPlaybackLease, StoreError> {
-        let rows = {
-            let mut statement = self.connection.prepare(
-                "SELECT segments.relative_path, segments.sample_count, segments.byte_length,
-                        segments.digest,
-                        CASE WHEN sessions.origin = 'import'
-                             THEN imports.source_digest ELSE segments.digest END,
-                        segments.file_device, segments.file_inode, segments.media_format
-                 FROM sessions
-                 JOIN segments ON segments.session_id = sessions.id
-                 JOIN tracks ON tracks.id = segments.track_id
-                            AND tracks.session_id = segments.session_id
-                 JOIN sources ON sources.id = tracks.source_id
-                             AND sources.session_id = tracks.session_id
-                 LEFT JOIN imports ON imports.session_id = sessions.id
-                 WHERE sessions.id = ?1
-                   AND sessions.lifecycle = 'ready_for_review'
-                   AND segments.lifecycle = 'sealed'
-                   AND segments.seal_state = 'sealed'
-                   AND (segments.media_format = 'caf-pcm-s16le'
-                        OR (sessions.origin = 'import' AND segments.media_format = 'm4a-alac-or-aac'))
-                   AND (
-                     (sessions.origin = 'import'
-                      AND segments.relative_path = imports.relative_path)
-                     OR
-                     (sessions.origin = 'capture'
-                      AND sessions.health IN ('healthy', 'degraded')
-                      AND segments.recovery_state = 'not_required'
-                      AND NOT EXISTS (
-                        SELECT 1 FROM recovery_runs
-                        WHERE recovery_runs.session_id = sessions.id
-                          AND recovery_runs.disposition = 'playable_media_recovered'
-                      ))
-                   )
-                 ORDER BY CASE WHEN sources.lifecycle = 'failed' THEN 1 ELSE 0 END,
-                          CASE sources.kind
-                            WHEN 'microphone' THEN 0
-                            WHEN 'application_audio' THEN 1
-                            WHEN 'system_audio' THEN 2
-                            ELSE 3
-                          END,
-                          segments.sequence, segments.id
-                 LIMIT 1",
-            )?;
-            statement
-                .query_map([&session_id.0], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, i64>(5)?,
-                        row.get::<_, i64>(6)?,
-                        row.get::<_, String>(7)?,
-                    ))
-                })?
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        if rows.len() != 1 {
-            return Err(StoreError::InvalidState(
-                "managed playback evidence is unavailable",
-            ));
-        }
-        let (
+        let media = ManagedPlaybackMedia::select(&self.connection, &session_id.0)?.ok_or(
+            StoreError::InvalidState("managed playback evidence is unavailable"),
+        )?;
+        let ManagedPlaybackMedia {
             relative_path,
-            stored_sample_count,
-            stored_byte_length,
+            sample_count: stored_sample_count,
+            byte_length: stored_byte_length,
             segment_digest,
-            import_digest,
-            stored_device,
-            stored_inode,
+            source_digest: import_digest,
+            device: stored_device,
+            inode: stored_inode,
             media_format,
-        ) = &rows[0];
+            ..
+        } = &media;
         let sample_count = u64::try_from(*stored_sample_count)
             .map_err(|_| StoreError::IntegrityMismatch("managed sample count is invalid"))?;
         let byte_length = u64::try_from(*stored_byte_length)
             .map_err(|_| StoreError::IntegrityMismatch("managed byte length is invalid"))?;
-        if media_format == COMPRESSED_IMPORT_MEDIA_FORMAT {
+        if media_format == MEDIA_FORMAT_M4A_ALAC_OR_AAC {
             validate_compressed_import_bounds(byte_length, sample_count)?;
         }
-        if media_format == IMPORT_MEDIA_FORMAT && byte_length > MAX_IMPORT_BYTES {
+        if media_format == MEDIA_FORMAT_CAF_PCM_S16LE && byte_length > MAX_IMPORT_BYTES {
             return Err(StoreError::ImportSizeLimit);
         }
         if segment_digest != import_digest {
@@ -605,7 +624,7 @@ impl SessionStore {
             u64::try_from(*stored_inode).unwrap_or(0),
             byte_length,
             import_digest,
-        ) || (media_format == IMPORT_MEDIA_FORMAT
+        ) || (media_format == MEDIA_FORMAT_CAF_PCM_S16LE
             && validated.recoverable_sample_count != Some(sample_count))
             || validated.digest_sha256.as_deref() != Some(import_digest.as_str())
         {
@@ -660,11 +679,18 @@ impl SessionStore {
                AND segments.lifecycle = 'sealed'
                AND segments.seal_state = 'sealed'
                AND segments.recovery_state IN ('recovered', 'not_required')
-               AND segments.media_format = 'caf-pcm-s16le'
+               AND segments.media_format = ?6
                AND (?5 = 1 OR {})",
                     super::library_recovery::RECOVERED_SESSION_EVIDENCE_SQL
                 ),
-                params![&session_id.0, source_id, track_id, segment_id, allow_saved],
+                params![
+                    &session_id.0,
+                    source_id,
+                    track_id,
+                    segment_id,
+                    allow_saved,
+                    MEDIA_FORMAT_CAF_PCM_S16LE
+                ],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
@@ -706,7 +732,7 @@ impl SessionStore {
             file: validated.file,
             byte_length,
             digest_sha256: digest,
-            media_format: IMPORT_MEDIA_FORMAT.to_owned(),
+            media_format: MEDIA_FORMAT_CAF_PCM_S16LE.to_owned(),
         })
     }
 
@@ -860,7 +886,7 @@ impl SessionStore {
         let payload = &record.body.payload;
         let paths = validate_import_paths(payload)?;
         let track_directory = self.managed_import_track_directory(session_id, &paths.track_id)?;
-        let suffix = if paths.media_format == COMPRESSED_IMPORT_MEDIA_FORMAT {
+        let suffix = if paths.media_format == MEDIA_FORMAT_M4A_ALAC_OR_AAC {
             "m4a"
         } else {
             "caf"
@@ -1100,7 +1126,7 @@ impl SessionStore {
             true,
         )?;
         if validated.digest_sha256.as_deref() != Some(digest_sha256)
-            || (media_format == IMPORT_MEDIA_FORMAT
+            || (media_format == MEDIA_FORMAT_CAF_PCM_S16LE
                 && validated.recoverable_sample_count != Some(sample_count))
         {
             return Err(StoreError::IntegrityMismatch(
@@ -1317,14 +1343,14 @@ fn validate_import_paths(payload: &Value) -> Result<ImportPaths, StoreError> {
     if payload_string(payload, "source_kind")? != IMPORT_SOURCE_KIND
         || !matches!(
             media_format,
-            IMPORT_MEDIA_FORMAT | COMPRESSED_IMPORT_MEDIA_FORMAT
+            MEDIA_FORMAT_CAF_PCM_S16LE | MEDIA_FORMAT_M4A_ALAC_OR_AAC
         )
     {
         return Err(StoreError::IntegrityMismatch(
             "managed import kind or format is invalid",
         ));
     }
-    let suffix = if media_format == COMPRESSED_IMPORT_MEDIA_FORMAT {
+    let suffix = if media_format == MEDIA_FORMAT_M4A_ALAC_OR_AAC {
         "m4a"
     } else {
         "caf"
@@ -1338,7 +1364,7 @@ fn validate_import_paths(payload: &Value) -> Result<ImportPaths, StoreError> {
             "managed import path is not the generated destination",
         ));
     }
-    if media_format == IMPORT_MEDIA_FORMAT {
+    if media_format == MEDIA_FORMAT_CAF_PCM_S16LE {
         validate_import_bounds(
             payload_u64(payload, "byte_length")?,
             payload_u64(payload, "sample_count")?,
@@ -1358,10 +1384,10 @@ fn validate_import_paths(payload: &Value) -> Result<ImportPaths, StoreError> {
     Ok(ImportPaths {
         track_id: track_id.to_owned(),
         relative_path,
-        media_format: if media_format == COMPRESSED_IMPORT_MEDIA_FORMAT {
-            COMPRESSED_IMPORT_MEDIA_FORMAT
+        media_format: if media_format == MEDIA_FORMAT_M4A_ALAC_OR_AAC {
+            MEDIA_FORMAT_M4A_ALAC_OR_AAC
         } else {
-            IMPORT_MEDIA_FORMAT
+            MEDIA_FORMAT_CAF_PCM_S16LE
         },
     })
 }
@@ -1395,7 +1421,7 @@ fn managed_import_entry_exists(
 }
 
 fn rename_import_entry(track_directory: &OwnedFd, media_format: &str) -> Result<(), StoreError> {
-    let suffix = if media_format == COMPRESSED_IMPORT_MEDIA_FORMAT {
+    let suffix = if media_format == MEDIA_FORMAT_M4A_ALAC_OR_AAC {
         "m4a"
     } else {
         "caf"
@@ -1513,7 +1539,7 @@ impl SessionStore {
         media_format: &str,
         calculate_digest: bool,
     ) -> Result<ValidatedMediaFile, StoreError> {
-        if media_format == IMPORT_MEDIA_FORMAT {
+        if media_format == MEDIA_FORMAT_CAF_PCM_S16LE {
             return self.validate_media_file(
                 session_id,
                 relative_path,
@@ -1521,7 +1547,7 @@ impl SessionStore {
                 true,
             );
         }
-        if media_format != COMPRESSED_IMPORT_MEDIA_FORMAT
+        if media_format != MEDIA_FORMAT_M4A_ALAC_OR_AAC
             || !relative_path.starts_with("audio/")
             || !relative_path.ends_with(".m4a")
             || Path::new(relative_path).components().count() != 3

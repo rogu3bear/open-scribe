@@ -644,12 +644,7 @@ final class MicrophoneCaptureAdapter: @unchecked Sendable {
       }
       return
     }
-    let shouldReport = !failureReported
-    if shouldReport {
-      failureReported = true
-      acceptingCallbacks = false
-      started = false
-    }
+    let shouldReport = beginFailureWhileLocked()
     stateLock.unlock()
     if shouldReport {
       scheduleFailure(failure, handler: handler)
@@ -661,16 +656,19 @@ final class MicrophoneCaptureAdapter: @unchecked Sendable {
     handler: @escaping MicrophoneFailureHandler
   ) {
     stateLock.lock()
-    let shouldReport = !failureReported
-    if shouldReport {
-      failureReported = true
-      acceptingCallbacks = false
-      started = false
-    }
+    let shouldReport = beginFailureWhileLocked()
     stateLock.unlock()
     if shouldReport {
       scheduleFailure(failure, handler: handler)
     }
+  }
+
+  private func beginFailureWhileLocked() -> Bool {
+    guard !failureReported else { return false }
+    failureReported = true
+    acceptingCallbacks = false
+    started = false
+    return true
   }
 
   private func scheduleFailure(

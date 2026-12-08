@@ -218,7 +218,10 @@ final class TranscriptLibraryModel: ObservableObject {
       contextEvents: contextEvents, derivedClaims: derivedClaims)
   }
 
-  /// True while this model holds `sessionId`'s document.
+  func hasReadableTranscript(for session: RuntimeSessionPresentation) -> Bool {
+    session.transcriptionUnavailableReason == nil && hasLoaded(session.sessionId) && !segments.isEmpty
+  }
+
   func hasLoaded(_ sessionId: String) -> Bool {
     self.sessionId == sessionId
   }
@@ -1028,36 +1031,26 @@ final class TranscriptLibraryModel: ObservableObject {
     return lines.joined(separator: "\n")
   }
 
-  /// Words for a track's name history. The source default stays on its own line.
-  /// Each stored rename follows, oldest first, and says whether a person
-  /// chose it or the source name was restored.
-  nonisolated static func speakerLabelHistoryText(for history: NativeSpeakerLabelHistory) -> String
-  {
-    var lines = ["Source default: \(history.sourceDefaultLabel)"]
-    for revision in history.revisions {
-      let origin =
-        switch revision.origin {
-        case .sourceDefault: "source name"
-        case .human: "named by you"
-        }
-      lines.append("\(revision.label), \(origin)")
-    }
-    return lines.joined(separator: "\n")
+  nonisolated static func speakerLabelHistoryText(for history: NativeSpeakerLabelHistory) -> String {
+    speakerHistoryText(
+      defaultLabel: history.sourceDefaultLabel, revisions: history.revisions.map { ($0.label, $0.origin) })
   }
 
-  /// Words for one passage. The source default stays on its own line.
-  /// Each stored assignment follows, oldest first.
-  nonisolated static func namedSpeakerTurnHistoryText(for history: NativeNamedSpeakerTurnHistory)
-    -> String
-  {
-    var lines = ["Source default: \(history.sourceDefaultLabel)"]
-    for revision in history.revisions {
-      let origin =
-        switch revision.origin {
-        case .sourceDefault: "source name"
-        case .human: "named by you"
-        }
-      lines.append("\(revision.label), \(origin)")
+  nonisolated static func namedSpeakerTurnHistoryText(for history: NativeNamedSpeakerTurnHistory) -> String {
+    speakerHistoryText(
+      defaultLabel: history.sourceDefaultLabel, revisions: history.revisions.map { ($0.label, $0.origin) })
+  }
+
+  private nonisolated static func speakerHistoryText(
+    defaultLabel: String, revisions: [(String, NativeSpeakerLabelOrigin)]
+  ) -> String {
+    var lines = ["Source default: \(defaultLabel)"]
+    for (label, origin) in revisions {
+      let description = switch origin {
+      case .sourceDefault: "source name"
+      case .human: "named by you"
+      }
+      lines.append("\(label), \(description)")
     }
     return lines.joined(separator: "\n")
   }

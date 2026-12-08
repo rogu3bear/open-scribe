@@ -62,7 +62,7 @@ fn compressed_import_is_byte_preserving_and_reopens_with_a_streaming_lease() {
     let lease = reopened
         .lease_imported_playback(&evidence.session_id)
         .unwrap();
-    assert_eq!(lease.media_format(), COMPRESSED_IMPORT_MEDIA_FORMAT);
+    assert_eq!(lease.media_format(), "m4a-alac-or-aac");
     assert_eq!(lease.byte_length(), original.len() as u64);
     assert!(evidence.original_untouched);
 }
@@ -570,6 +570,55 @@ fn imported_library_playback_fails_closed_when_managed_media_is_missing_or_corru
     );
     assert!(corrupt_playback.absolute_path.is_none());
     assert_eq!(corrupt_playback.duration_nanoseconds, 2_000_000_000);
+}
+
+#[test]
+fn playback_requires_one_sealed_import_receipt_in_the_library_and_the_lease() {
+    let temp = TempDir::new().unwrap();
+    let source = temp.path().join("conversation.caf");
+    write_recoverable_caf(&source, 960);
+    let mut store = SessionStore::open(temp.path().join("Library")).unwrap();
+    let session = store
+        .import_recoverable_caf(ImportMediaRequest {
+            title: "Conversation".into(),
+            source_path: source,
+        })
+        .unwrap()
+        .session_id;
+    let assert_corrupt = || {
+        let snapshot = store.runtime_library_snapshot().unwrap();
+        let playback = snapshot.saved_sessions[0].playable_media.as_ref().unwrap();
+        assert_eq!(
+            playback.availability,
+            RuntimePlayableMediaAvailability::Corrupt
+        );
+        assert!(matches!(
+            store.lease_imported_playback(&session),
+            Err(StoreError::InvalidState(
+                "managed playback evidence is unavailable"
+            ))
+        ));
+    };
+    store.connection.execute(
+        "INSERT INTO imports (id, schema_version, session_id, relative_path, source_digest, created_at_ms)
+         SELECT 'duplicate', schema_version, session_id, relative_path, source_digest, created_at_ms
+         FROM imports WHERE session_id = ?1",
+        [&session.0],
+    ).unwrap();
+    assert_corrupt();
+
+    store
+        .connection
+        .execute("DELETE FROM imports WHERE id = 'duplicate'", [])
+        .unwrap();
+    store
+        .connection
+        .execute(
+            "UPDATE segments SET seal_state = 'open' WHERE session_id = ?1",
+            [&session.0],
+        )
+        .unwrap();
+    assert_corrupt();
 }
 
 #[test]

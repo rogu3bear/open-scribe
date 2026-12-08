@@ -857,7 +857,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     XCTAssertFalse(cedarSpoken.contains("Final"))
     XCTAssertFalse(cedarSpoken.contains("Corrected"))
     for passage in [alpha, bravo, cedar] {
-      let stamp = TranscriptSection.timestamp(passage.startNanoseconds)
+      let stamp = transcriptClock(nanoseconds: passage.startNanoseconds)
       XCTAssertEqual(
         ConversationControlLabels.seekAccessibility(stamp: stamp, canSeek: true),
         "Play from \(stamp)")
@@ -970,9 +970,9 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     XCTAssertEqual(
       TranscriptReader.passageStateWord(finality: cedar.finality, corrected: cedar.corrected),
       "Draft")
-    let alphaStamp = TranscriptSection.timestamp(alpha.startNanoseconds)
-    let bravoStamp = TranscriptSection.timestamp(bravo.startNanoseconds)
-    let cedarStamp = TranscriptSection.timestamp(cedar.startNanoseconds)
+    let alphaStamp = transcriptClock(nanoseconds: alpha.startNanoseconds)
+    let bravoStamp = transcriptClock(nanoseconds: bravo.startNanoseconds)
+    let cedarStamp = transcriptClock(nanoseconds: cedar.startNanoseconds)
     let alphaLabel = "Play from \(alphaStamp), Final"
     let bravoLabel = "Play from \(bravoStamp), Corrected"
     let cedarLabel = "Play from \(cedarStamp), Draft"
@@ -1105,7 +1105,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       corrected: alpha.corrected, isPlaying: false, isCited: false)
     XCTAssertTrue(spoken.contains("alpha"))
     XCTAssertTrue(spoken.contains("Final"))
-    let stamp = TranscriptSection.timestamp(alpha.startNanoseconds)
+    let stamp = transcriptClock(nanoseconds: alpha.startNanoseconds)
     let playLabel = "Play from \(stamp), Final"
 
     let navigation = MainWorkspaceNavigation()
@@ -1401,7 +1401,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let danaSegment = try XCTUnwrap(model.segments.first { $0.namedSpeakerId == dana.id })
     let morganSegment = try XCTUnwrap(model.segments.first { $0.namedSpeakerId == morgan.id })
     func playLabel(_ segment: NativeTranscriptSegment) -> String {
-      let stamp = TranscriptSection.timestamp(segment.startNanoseconds)
+      let stamp = transcriptClock(nanoseconds: segment.startNanoseconds)
       let state = segment.corrected ? "Corrected" : "Final"
       let seek = ConversationControlLabels.seekAccessibility(stamp: stamp, canSeek: true)
       return "\(seek), \(state)"
@@ -1802,11 +1802,11 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     let morganSegment = try XCTUnwrap(model.segments.first { $0.namedSpeakerId == morgan.id })
     func nameLabel(_ segment: NativeTranscriptSegment) -> String {
       ConversationControlLabels.nameSpeakerAccessibility(
-        stamp: TranscriptSection.timestamp(segment.startNanoseconds), label: segment.speakerLabel)
+        stamp: transcriptClock(nanoseconds: segment.startNanoseconds), label: segment.speakerLabel)
     }
     func correctLabel(_ segment: NativeTranscriptSegment) -> String {
       ConversationControlLabels.correctAccessibility(
-        stamp: TranscriptSection.timestamp(segment.startNanoseconds))
+        stamp: transcriptClock(nanoseconds: segment.startNanoseconds))
     }
     let danaName = nameLabel(danaSegment)
     let morganName = nameLabel(morganSegment)
@@ -1948,11 +1948,11 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     XCTAssertNotEqual(alpha.id, bravo.id)
     func nameLabel(_ segment: NativeTranscriptSegment) -> String {
       ConversationControlLabels.nameSpeakerAccessibility(
-        stamp: TranscriptSection.timestamp(segment.startNanoseconds), label: segment.speakerLabel)
+        stamp: transcriptClock(nanoseconds: segment.startNanoseconds), label: segment.speakerLabel)
     }
     func correctLabel(_ segment: NativeTranscriptSegment) -> String {
       ConversationControlLabels.correctAccessibility(
-        stamp: TranscriptSection.timestamp(segment.startNanoseconds))
+        stamp: transcriptClock(nanoseconds: segment.startNanoseconds))
     }
     let alphaName = nameLabel(alpha)
     let bravoName = nameLabel(bravo)
@@ -2384,7 +2384,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     XCTAssertGreaterThan(bravo.startNanoseconds, alpha.endNanoseconds)
     let alphaText = alpha.effectiveText
     let bravoVerbatim = bravo.verbatimText
-    let bravoStamp = TranscriptSection.timestamp(bravo.startNanoseconds)
+    let bravoStamp = transcriptClock(nanoseconds: bravo.startNanoseconds)
     let correctLabel = ConversationControlLabels.correctAccessibility(stamp: bravoStamp)
     let libraryMedia = try regularFiles(under: managed.appendingPathComponent("Sessions"))
       .filter { $0.pathExtension == "caf" }
@@ -3149,9 +3149,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       session: presentation,
       transcripts: model,
       speech: SpeechTranscriptionModel(preview: []),
-      scheduler: TranscriptionScheduler.inert(),
-      canSeek: false,
-      onSeek: { _ in }
+      scheduler: TranscriptionScheduler.inert()
     ).frame(width: 720, height: 640)
     let host = NSHostingView(rootView: section)
     host.sizingOptions = []
@@ -3264,9 +3262,7 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
         session: presentation,
         transcripts: model,
         speech: SpeechTranscriptionModel(preview: []),
-        scheduler: TranscriptionScheduler.inert(),
-        canSeek: false,
-        onSeek: { _ in }
+        scheduler: TranscriptionScheduler.inert()
       )
       InterpretationSection(transcripts: model)
     }.frame(width: 720, height: 820)
@@ -3735,8 +3731,8 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
       model.speakerDiarizationText,
       "Speakers follow the audio source. Voice diarization is unavailable without a calibrated model."
     )
-    let alphaStamp = TranscriptSection.timestamp(alpha.startNanoseconds)
-    let bravoStamp = TranscriptSection.timestamp(bravo.startNanoseconds)
+    let alphaStamp = transcriptClock(nanoseconds: alpha.startNanoseconds)
+    let bravoStamp = transcriptClock(nanoseconds: bravo.startNanoseconds)
     XCTAssertEqual(alphaStamp, "0:00")
     XCTAssertEqual(bravoStamp, "0:02")
     func speakerControl(_ stamp: String, _ label: String) -> String {
@@ -4054,8 +4050,8 @@ final class RecoveredSessionControllerTests: RecoveredSessionTestCase {
     XCTAssertNil(model.segments.first { $0.sequence == alpha.sequence }?.namedSpeakerId)
     XCTAssertEqual(model.segments.first { $0.sequence == bravo.sequence }?.speakerLabel, "Mina")
     XCTAssertEqual(model.speakers.map(\.label), ["Speaker"])
-    let alphaStamp = TranscriptSection.timestamp(alpha.startNanoseconds)
-    let bravoStamp = TranscriptSection.timestamp(bravo.startNanoseconds)
+    let alphaStamp = transcriptClock(nanoseconds: alpha.startNanoseconds)
+    let bravoStamp = transcriptClock(nanoseconds: bravo.startNanoseconds)
     let alphaUnknown = ConversationControlLabels.nameSpeakerAccessibility(
       stamp: alphaStamp, label: "Speaker")
     let bravoMina = ConversationControlLabels.nameSpeakerAccessibility(

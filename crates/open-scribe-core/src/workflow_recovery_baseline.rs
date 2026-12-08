@@ -19,7 +19,7 @@ fn open(root: &Path) -> Connection {
 }
 
 pub(super) fn seed(root: &Path) {
-    crate::transcription::tests::write_burst_caf(&root.join("evidence.caf"), 6 * 48_000);
+    crate::transcription::test_support::write_burst_caf(&root.join("evidence.caf"), 6 * 48_000);
     open(root)
         .execute_batch(
             "

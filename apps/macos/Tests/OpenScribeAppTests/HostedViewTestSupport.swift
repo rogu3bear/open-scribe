@@ -41,6 +41,14 @@ extension NSView {
     }
   }
 
+  func hostedActionButton(labeled label: String) -> NSButton? {
+    firstHostedAction { $0.accessibilityLabel() == label }
+  }
+
+  func hostedLabeledField(labeled label: String) -> NSTextField? {
+    firstHostedView(of: NSTextField.self) { $0.isVisibleHostedControl && $0.accessibilityLabel() == label }
+  }
+
   func hostedResultButtons(matching matches: (String) -> Bool) -> [NSButton] {
     var buttons: [NSButton] = []
     visitHostedViews { view in

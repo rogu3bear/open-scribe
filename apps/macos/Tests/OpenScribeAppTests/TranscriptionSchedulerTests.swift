@@ -321,8 +321,7 @@ final class TranscriptionSchedulerTests: XCTestCase {
         installed: false, readiness: readiness, diagnostic: nil)
       let content = TranscriptSection(
         session: session, transcripts: TranscriptLibraryModel(managedRoot: root),
-        speech: SpeechTranscriptionModel(preview: [model]), scheduler: h.scheduler,
-        canSeek: true, onSeek: { _ in }
+        speech: SpeechTranscriptionModel(preview: [model]), scheduler: h.scheduler
       ).padding(24).frame(width: 600).background(Color(nsColor: .windowBackgroundColor))
       XCTAssertNotNil(h.scheduler.hold)
       let host = NSHostingView(rootView: content)
@@ -392,8 +391,7 @@ final class TranscriptionSchedulerTests: XCTestCase {
       ], speakers: [])
     let section = TranscriptSection(
       session: session, transcripts: transcript,
-      speech: SpeechTranscriptionModel(speech: nil), scheduler: h.scheduler,
-      canSeek: true, onSeek: { _ in })
+      speech: SpeechTranscriptionModel(speech: nil), scheduler: h.scheduler)
     XCTAssertTrue(section.showsTranscriptionControls, "queued replacement must remain withdrawable")
     let host = NSHostingView(
       rootView: section.padding(24).frame(width: 600)

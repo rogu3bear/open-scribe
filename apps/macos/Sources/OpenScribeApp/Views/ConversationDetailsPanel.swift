@@ -5,7 +5,6 @@ import SwiftUI
 /// less common exports, interpretation, context, and the recorder's events.
 struct ConversationDetailsPanel: View {
   let session: RuntimeSessionPresentation
-  @ObservedObject var store: RuntimeLibraryStore
   @ObservedObject var playbackController: RecoveredSessionController
   @ObservedObject var transcripts: TranscriptLibraryModel
   @ObservedObject var speech: SpeechTranscriptionModel
@@ -19,9 +18,6 @@ struct ConversationDetailsPanel: View {
 
   private var loaded: LoadedConversation? { transcripts.loaded(session.sessionId) }
   private var isSaved: Bool { session.lifecycle == .readyForReview }
-  private var canSeek: Bool {
-    session.hasCaptureTimeline || session.playableMedia?.isPlayable == true
-  }
 
   var body: some View {
     ScrollView {
@@ -38,11 +34,10 @@ struct ConversationDetailsPanel: View {
         }
         if isSaved {
           TranscriptSection(
-            session: session, transcripts: transcripts, speech: speech, scheduler: scheduler,
-            canSeek: canSeek, onSeek: onSeek)
+            session: session, transcripts: transcripts, speech: speech, scheduler: scheduler)
           InterpretationSection(transcripts: transcripts)
           if let loaded, !loaded.derivedClaims.isEmpty {
-            ClaimReviewSection(transcripts: transcripts, canSeek: canSeek, onSeek: onSeek)
+            ClaimReviewSection(transcripts: transcripts, canSeek: session.canSeekAudio, onSeek: onSeek)
           }
         }
         ContextEventsSection(

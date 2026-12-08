@@ -238,6 +238,8 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
     (lifecycle == .interrupted || captureRecoveryIsolated) && !preservedAudio && !recovered
   }
 
+  var canSeekAudio: Bool { hasCaptureTimeline || playableMedia?.isPlayable == true }
+
   func hasVerifiedPreservedAudio(from recoveredSessions: [NativeRecoveredPlayableSession]) -> Bool {
     playableMedia?.isPlayable == true || !recoveredTracks(from: recoveredSessions).isEmpty
   }

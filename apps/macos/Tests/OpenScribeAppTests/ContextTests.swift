@@ -235,7 +235,7 @@ final class ContextTests: XCTestCase {
       sessionId: fixture.sessionId, action: .authorize(request: fixture.windowScope()))
     let scope = try XCTUnwrap(detail.scopes.last)
     let token = ContextEpochToken(scopeId: scope.scopeId, epoch: scope.epoch)
-    worker.activate(token)
+    worker.setEpoch(token)
     func request(_ reason: NativeContextEventReason = .fixedScopeChange) -> ContextCaptureRequest {
       ContextCaptureRequest(
         token: token, reason: reason, target: .window(4242),
@@ -268,7 +268,7 @@ final class ContextTests: XCTestCase {
     script.captureGate = gate
     async let raced = worker.process(request())
     await fulfillment(of: [gate.entered], timeout: 2)
-    worker.invalidate()
+    worker.setEpoch(nil)
     let revocation = Result {
       try fixture.preparation.contextAction(sessionId: fixture.sessionId, action: .revoke)
     }
@@ -303,6 +303,47 @@ final class ContextTests: XCTestCase {
     withExtendedLifetime(fixture.writer) {}
   }
 
+  func testAReplacedEpochCannotSuppressTheFirstFrameOfItsSuccessor() async {
+    let script = FrameScript()
+    let image = frame(["Same screen"])
+    script.enqueue([image, image])
+    let hashing = expectation(description: "Previous scope started hashing its frame")
+    let resume = DispatchSemaphore(value: 0)
+    let worker = ContextWorker(
+      frames: script,
+      propose: { _ in
+        XCTFail("Empty OCR must not create a proposal")
+        return .rejected(reason: .duplicate)
+      },
+      fingerprint: { frame in
+        if script.captureCount == 1 {
+          hashing.fulfill()
+          if resume.wait(timeout: .now() + 5) == .timedOut {
+            throw ContextReductionError.invalidImage
+          }
+        }
+        return try ContextReducer.fingerprint(frame)
+      },
+      recognize: { _ in [] })
+    func request(_ epoch: UInt32) -> ContextCaptureRequest {
+      ContextCaptureRequest(
+        token: ContextEpochToken(scopeId: "s", epoch: epoch), reason: .fixedScopeChange,
+        target: .window(1), source: NativeContextSource(platformId: "1", name: "W", application: nil),
+        bounds: nil)
+    }
+    let old = request(1)
+    let next = request(2)
+    worker.setEpoch(old.token)
+    let pending = Task.detached { await worker.process(old) }
+    await fulfillment(of: [hashing], timeout: 3)
+    worker.setEpoch(next.token)
+    resume.signal()
+    let stale = await pending.value
+    let current = await worker.process(next)
+    XCTAssertEqual(stale, .invalidated)
+    XCTAssertEqual(current, .noText)
+  }
+
   func testTheCandidateSlotHoldsOneAndCountsWhatItDrops() async throws {
     let script = FrameScript()
     let gate = PauseStartGate(description: "First frame capture entered before replacement")
@@ -312,7 +353,7 @@ final class ContextTests: XCTestCase {
       frames: script, propose: { _ in .rejected(reason: .duplicate) },
       recognize: { _ in [NativeContextTextBlock(text: "x", x: 0, y: 0, width: 0.5, height: 0.5)] })
     let token = ContextEpochToken(scopeId: "s", epoch: 1)
-    worker.activate(token)
+    worker.setEpoch(token)
     func request(_ id: UInt32, epoch: UInt32 = 1) -> ContextCaptureRequest {
       ContextCaptureRequest(
         token: ContextEpochToken(scopeId: "s", epoch: epoch), reason: .userMarked, target: .window(id),

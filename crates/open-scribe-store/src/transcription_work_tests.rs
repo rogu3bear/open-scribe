@@ -386,15 +386,7 @@ fn migration_16_leaves_legacy_failures_unbound_and_preserves_replacement_guards(
             [(f.session.0.clone(), WorkOutcome::Failed, None)]
         );
         assert_eq!(fs::read(&f.media).unwrap(), original_media);
-        let versions: Vec<i64> = reopened
-            .connection
-            .prepare("SELECT version FROM schema_migrations ORDER BY version")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        assert_eq!(versions, (1..=21).collect::<Vec<_>>());
+        crate::schema::assert_current_migrations(&reopened.connection);
     }
     let mut reopened = SessionStore::open(&f.root).unwrap();
     reopened.resume_replacement(&f.session).unwrap();

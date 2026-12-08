@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-check_swift_bindings() {
+generate_swift_bindings() {
 	local target_dir="$1" library="$2" output_dir="$3"
 	shift 3
 	CARGO_TARGET_DIR="$target_dir" cargo run --locked "$@" -p open-scribe-uniffi \
@@ -8,6 +8,11 @@ check_swift_bindings() {
 		--library "$library" --language swift --out-dir "$output_dir"
 	xcrun swift-format format --in-place "$output_dir/OpenScribeCore.swift"
 	xcrun clang-format -i "$output_dir/OpenScribeFFI.h"
+}
+
+check_swift_bindings() {
+	local output_dir="$3"
+	generate_swift_bindings "$@"
 	cmp "$output_dir/OpenScribeCore.swift" apps/macos/Sources/OpenScribeApp/Generated/OpenScribeCore.swift
 	cmp "$output_dir/OpenScribeFFI.h" apps/macos/Sources/OpenScribeFFI/include/OpenScribeFFI.h
 }

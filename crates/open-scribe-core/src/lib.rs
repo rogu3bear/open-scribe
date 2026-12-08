@@ -67,7 +67,7 @@ mod transcription_projection_tests;
 
 pub use open_scribe_domain::{
     Command, Fixture, Presentation, SessionSnapshot, TRANSCRIPTION_DISK_FLOOR_BYTES, TimerBehavior,
-    TransitionError, announcement, transcription_hold,
+    TransitionError, announcement, fixture_catalog as fixture_snapshots, transcription_hold,
 };
 pub use open_scribe_evidence::{
     AdjudicationAction, DerivedClaim, EvidenceKind, EvidenceRef, EvidenceRefError, ResolutionState,
@@ -135,17 +135,7 @@ pub struct CoarseMediaOpenReceipt {
     pub initial_byte_length: u64,
 }
 
-pub struct CoarseFirstSampleReceipt {
-    pub session_id: open_scribe_types::SessionId,
-    pub track_id: String,
-    pub segment_id: String,
-    pub open_token: String,
-    pub writer_generation: u64,
-    pub relative_path: String,
-    pub first_sample_host_time: u64,
-    pub first_sample_frame_count: u64,
-    pub observed_byte_length: u64,
-}
+pub type CoarseFirstSampleReceipt = FirstSampleReceipt;
 
 pub struct CoarseSealSegmentReceipt {
     pub session_id: open_scribe_types::SessionId,
@@ -232,7 +222,7 @@ impl RecordingPreparationController {
             open_token: receipt.open_token,
             writer_generation: receipt.writer_generation,
             relative_path: receipt.relative_path,
-            media_format: "caf-pcm-s16le".to_owned(),
+            media_format: open_scribe_types::MEDIA_FORMAT_CAF_PCM_S16LE.to_owned(),
             sample_rate_hz: open_scribe_types::MEDIA_SAMPLE_RATE_HZ,
             channels: receipt.channels,
             initial_byte_length: receipt.initial_byte_length,
@@ -243,17 +233,7 @@ impl RecordingPreparationController {
         &mut self,
         receipt: CoarseFirstSampleReceipt,
     ) -> Result<FirstSampleEvidence, StoreError> {
-        self.store.accept_first_sample(FirstSampleReceipt {
-            session_id: receipt.session_id,
-            track_id: receipt.track_id,
-            segment_id: receipt.segment_id,
-            open_token: receipt.open_token,
-            writer_generation: receipt.writer_generation,
-            relative_path: receipt.relative_path,
-            first_sample_host_time: receipt.first_sample_host_time,
-            first_sample_frame_count: receipt.first_sample_frame_count,
-            observed_byte_length: receipt.observed_byte_length,
-        })
+        self.store.accept_first_sample(receipt)
     }
 
     pub fn seal_coarse_segment(
@@ -455,11 +435,6 @@ impl FixtureSessionController {
     pub fn apply(&mut self, command: Command) -> Result<SessionSnapshot, TransitionError> {
         self.machine.apply(command)
     }
-}
-
-#[must_use]
-pub fn fixture_snapshots() -> Vec<(Fixture, SessionSnapshot)> {
-    open_scribe_domain::fixture_catalog()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

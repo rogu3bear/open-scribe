@@ -50,6 +50,7 @@ final class ContextWorker: @unchecked Sendable {
 
   private let frames: ContextFrameCapturing
   private let propose: Propose
+  private let fingerprint: @Sendable (CGImage) throws -> ContextFingerprint
   private let recognize: Recognize
   private let hostTime: @Sendable () -> UInt64
   private let wallTime: @Sendable () -> Int64
@@ -64,12 +65,16 @@ final class ContextWorker: @unchecked Sendable {
   init(
     frames: ContextFrameCapturing,
     propose: @escaping Propose,
+    fingerprint: @escaping @Sendable (CGImage) throws -> ContextFingerprint = {
+      try ContextReducer.fingerprint($0)
+    },
     recognize: @escaping Recognize = { try ContextReducer.recognize($0) },
     hostTime: @escaping @Sendable () -> UInt64 = { mach_absolute_time() },
     wallTime: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1_000) }
   ) {
     self.frames = frames
     self.propose = propose
+    self.fingerprint = fingerprint
     self.recognize = recognize
     self.hostTime = hostTime
     self.wallTime = wallTime
@@ -81,19 +86,10 @@ final class ContextWorker: @unchecked Sendable {
     lock.withLock { outcome = handler }
   }
 
-  /// Accepts requests for this epoch only; a new epoch starts with no
-  /// previous fingerprint.
-  func activate(_ token: ContextEpochToken) {
+  /// The change detector and pending frame belong to one authorized epoch.
+  func setEpoch(_ token: ContextEpochToken?) {
     lock.withLock {
       self.token = token
-      pending = nil
-      lastFingerprint = nil
-    }
-  }
-
-  func invalidate() {
-    lock.withLock {
-      token = nil
       pending = nil
       lastFingerprint = nil
     }
@@ -138,16 +134,17 @@ final class ContextWorker: @unchecked Sendable {
     let start = hostTime()
     guard let image = try? await frames.captureFrame(request.target) else { return .failed }
     let end = hostTime()
-    // The frame is released when this call returns; nothing retains it.
-    guard isLive(request), let fingerprint = try? ContextReducer.fingerprint(image) else {
+    guard isLive(request), let currentFingerprint = try? fingerprint(image) else {
       return isLive(request) ? .failed : .invalidated
     }
-    let previous: ContextFingerprint? = lock.withLock {
-      defer { lastFingerprint = fingerprint }
-      return lastFingerprint
-    }
     let marked = request.reason == .userMarked
-    if !marked && !ContextReducer.changed(fingerprint, from: previous) { return .unchanged }
+    let skip: ContextOutcome? = lock.withLock {
+      guard token == request.token else { return .invalidated }
+      let previous = lastFingerprint
+      lastFingerprint = currentFingerprint
+      return marked || ContextReducer.changed(currentFingerprint, from: previous) ? nil : .unchanged
+    }
+    if let skip { return skip }
     guard let blocks = try? recognize(image) else { return .failed }
     if blocks.isEmpty && !marked { return .noText }
     guard isLive(request) else { return .invalidated }

@@ -5,8 +5,8 @@
 //! changes session state.
 
 use crate::export::{
-    EXPORTER_NAME, EXPORTER_VERSION, TranscriptAvailability, TranscriptExport,
-    TranscriptExportError, TranscriptExportFormat, now_milliseconds, rfc3339_utc, sync_directory,
+    EXPORTER_NAME, EXPORTER_VERSION, TranscriptExport, TranscriptExportError,
+    TranscriptExportFormat, now_milliseconds, rfc3339_utc, schema_id, sync_directory,
     write_atomically_with,
 };
 use open_scribe_store::{
@@ -15,7 +15,7 @@ use open_scribe_store::{
 use open_scribe_types::{MEDIA_SAMPLE_RATE_HZ, SessionId, lowercase_hex};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -89,22 +89,6 @@ pub struct PortableSummary {
     pub title: String,
     pub files: u32,
     pub byte_length: u64,
-}
-
-pub(crate) fn schema_id(schema_json: &str) -> String {
-    serde_json::from_str::<Value>(schema_json)
-        .ok()
-        .and_then(|schema| schema.get("$id")?.as_str().map(str::to_owned))
-        .expect("checked schema declares its $id")
-}
-
-fn availability_label(availability: TranscriptAvailability) -> &'static str {
-    match availability {
-        TranscriptAvailability::Final => "final",
-        TranscriptAvailability::Draft => "draft",
-        TranscriptAvailability::Failed => "failed",
-        TranscriptAvailability::Unavailable => "unavailable",
-    }
 }
 
 /// The session manifest document for one saved session.
@@ -200,7 +184,7 @@ fn manifest_document(
             "label": marker.label,
         })).collect::<Vec<_>>(),
         "transcript": {
-            "availability": availability_label(transcript.availability()),
+            "availability": transcript.availability().code(),
             "revisions": revisions,
         },
     })
@@ -658,11 +642,24 @@ pub fn verify_portable_package(package: &Path) -> Result<PortableSummary, Sessio
     Ok(verify_package(package)?.summary)
 }
 
-/// A verified package's manifest document and its own digest.
+pub(crate) struct DeclaredFile {
+    pub role: String,
+    pub byte_length: u64,
+    pub sha256: String,
+}
+
 pub(crate) struct VerifiedPackage {
-    pub manifest: Value,
+    files: BTreeMap<PathBuf, DeclaredFile>,
     pub manifest_sha256: String,
     pub summary: PortableSummary,
+}
+
+impl VerifiedPackage {
+    pub(crate) fn declared_file(&self, path: &str) -> Option<&DeclaredFile> {
+        // Manifest references use the original spelling, even for equivalent filesystem paths.
+        let (spelling, file) = self.files.get_key_value(Path::new(path))?;
+        (spelling.as_os_str() == std::ffi::OsStr::new(path)).then_some(file)
+    }
 }
 
 pub(crate) fn verify_package(package: &Path) -> Result<VerifiedPackage, SessionExportError> {
@@ -691,23 +688,25 @@ pub(crate) fn verify_package(package: &Path) -> Result<VerifiedPackage, SessionE
         .as_array()
         .filter(|files| files.len() >= 2)
         .ok_or(invalid("manifest lists no files"))?;
-    let mut declared = BTreeSet::new();
+    let mut declared = BTreeMap::new();
     let mut total = 0_u64;
     for entry in files {
         let path = entry["path"]
             .as_str()
             .ok_or(invalid("file path is missing"))?;
         let relative = normalized_relative(path)?;
-        if relative == Path::new("manifest.json") || !declared.insert(relative.clone()) {
+        if relative == Path::new("manifest.json") || declared.contains_key(&relative) {
             return Err(invalid("a file path is duplicated"));
         }
-        if !matches!(
-            entry["role"].as_str(),
-            Some("session_manifest" | "transcript" | "source_media" | "derived_media")
-        ) || entry["media_type"].as_str().is_none()
-        {
-            return Err(invalid("a file role is not recognized"));
-        }
+        let role = entry["role"]
+            .as_str()
+            .filter(|role| {
+                matches!(
+                    *role,
+                    "session_manifest" | "transcript" | "source_media" | "derived_media"
+                ) && entry["media_type"].is_string()
+            })
+            .ok_or(invalid("a file role is not recognized"))?;
         let length = entry["byte_length"]
             .as_u64()
             .filter(|length| *length <= MAX_ENTRY_BYTES)
@@ -726,12 +725,20 @@ pub(crate) fn verify_package(package: &Path) -> Result<VerifiedPackage, SessionE
         if lowercase_hex(&hasher.finalize()) != expected {
             return Err(invalid("a file digest differs from the manifest"));
         }
+        declared.insert(
+            relative,
+            DeclaredFile {
+                role: role.to_owned(),
+                byte_length: length,
+                sha256: expected.to_owned(),
+            },
+        );
         total += length;
     }
     let mut present = BTreeSet::new();
     collect_files(package, Path::new(""), &mut present)?;
     present.remove(Path::new("manifest.json"));
-    if present != declared {
+    if present.iter().ne(declared.keys()) {
         return Err(invalid("the package holds an undeclared or missing file"));
     }
     let summary = PortableSummary {
@@ -745,7 +752,7 @@ pub(crate) fn verify_package(package: &Path) -> Result<VerifiedPackage, SessionE
     };
     Ok(VerifiedPackage {
         manifest_sha256: lowercase_hex(&Sha256::digest(&bytes)),
-        manifest,
+        files: declared,
         summary,
     })
 }

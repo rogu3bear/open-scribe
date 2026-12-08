@@ -9,7 +9,7 @@ pub enum NativePlaybackStrategy {
 
 impl NativePlaybackStrategy {
     pub(crate) fn for_import(format: &str, byte_length: u64) -> Self {
-        if format == "m4a-alac-or-aac" {
+        if format == open_scribe_types::MEDIA_FORMAT_M4A_ALAC_OR_AAC {
             Self::ChunkedM4a
         } else if byte_length > ImportedPlaybackLease::maximum_snapshot_byte_length() {
             Self::ChunkedCaf

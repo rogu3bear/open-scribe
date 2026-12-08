@@ -117,7 +117,6 @@ final class SpeechTranscriptionModel: ObservableObject {
     defer { isDownloading = false }
     let modelId = model.modelId
     let modelToken = DiagnosticPrivacy.token(modelId)
-    let fileName = model.fileName
     do {
       let plan = try await Task.detached(priority: .utility) {
         try speech.planModelDownload(modelId: modelId)
@@ -133,16 +132,7 @@ final class SpeechTranscriptionModel: ObservableObject {
       try await Task.detached(priority: .utility) {
         try speech.finishModelDownload(modelId: modelId)
       }.value
-      await refreshAndWait()
-      guard catalogWarning == nil,
-        models.contains(where: { $0.modelId == modelId && $0.installed && $0.readiness == .ready })
-      else {
-        report(
-          "\(fileName) was installed, but its readiness could not be confirmed. Refresh the model catalog to check it again.",
-          failure: true)
-        return false
-      }
-      report("\(fileName) is installed.")
+      guard await confirmInstallation(of: model) else { return false }
       AppTelemetry.libraryNote(
         stage: "speech-download", detail: "model=\(modelToken) result=installed")
       return true
@@ -177,18 +167,11 @@ final class SpeechTranscriptionModel: ObservableObject {
           try speech.installFromFile(modelId: modelId, sourcePath: path)
         }
       }.value
-      await refreshAndWait()
-      guard catalogWarning == nil,
-        models.contains(where: { $0.modelId == modelId && $0.installed && $0.readiness == .ready })
-      else {
-        report(
-          "\(model.fileName) was installed, but its readiness could not be confirmed. Refresh the model catalog to check it again.",
-          failure: true)
+      guard await confirmInstallation(of: model) else {
         AppTelemetry.libraryNote(
           stage: "speech-install", detail: "model=\(modelToken) result=readiness_unavailable")
         return false
       }
-      report("\(model.fileName) is installed.")
       AppTelemetry.libraryNote(
         stage: "speech-install", detail: "model=\(modelToken) result=installed")
       return true
@@ -201,6 +184,20 @@ final class SpeechTranscriptionModel: ObservableObject {
       )
       return false
     }
+  }
+
+  private func confirmInstallation(of model: NativeSpeechModel) async -> Bool {
+    await refreshAndWait()
+    guard catalogWarning == nil,
+      models.contains(where: { $0.modelId == model.modelId && $0.installed && $0.readiness == .ready })
+    else {
+      report(
+        "\(model.fileName) was installed, but its readiness could not be confirmed. Refresh the model catalog to check it again.",
+        failure: true)
+      return false
+    }
+    report("\(model.fileName) is installed.")
+    return true
   }
 
   /// Moves one installed version out of the loadable path, then to Trash.

@@ -184,14 +184,20 @@ if [[ -f "$website_manifest" && ! -L "$website_manifest" &&
 		'claim.maturity != "Available"' &&
 	source_has_markers \
 		"$repo_root/web/src/app.rs" \
-		'fn website_rows_equal_the_runtime_registry' \
+		'fn website_manifest_equals_the_unreleased_runtime_registry' \
 		'include_str!("../../docs/capabilities/manifest.v1.json")' \
 		'include_str!("../../crates/open-scribe-core/runtime-capabilities.v1.json")' \
-		'assert_eq!(website, runtime)' \
-		'assert_eq!(super::capability_rows(), expected)' \
-		'*label != "Available"' \
-		'fn capability_rows()' \
-		'A malformed manifest renders no claims rather than'; then
+		'assert_eq!(super::CAPABILITY_MANIFEST, runtime)' \
+		'assert_ne!(maturity, "Available")' \
+		'assert_ne!(label, "Available")' \
+		'open_scribe_types::public_capability_label(maturity)' \
+		'fn homepage_lists_each_capability_with_its_own_status_in_manifest_order' \
+		'open_scribe_types::capability_rows_from_json(CAPABILITY_MANIFEST)' \
+		'row.contains(&format!("<td>{label}</td>"))' &&
+	source_has_markers \
+		"$repo_root/crates/open-scribe-types/src/capability.rs" \
+		'fn malformed_rows_do_not_hide_the_remaining_displayable_capabilities' \
+		'assert!(capability_rows_from_json("invalid").is_empty())'; then
 	equality_source_qualified=1
 fi
 for mode in synthetic live-context; do

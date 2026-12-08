@@ -8,18 +8,32 @@ candidate_fail() {
 	exit 1
 }
 
-# The installed app and a verification build share the process name
-# OpenScribeApp. They do not share a library lock or bundle identifier.
-# Identity for a candidate proof is the executable path.
-candidate_executable_running() {
-	local executable="${1:?}" pid command
-	[[ "$executable" == /* ]] || return 1
+# Live proofs exclude every OpenScribeApp. Synthetic proofs exclude only
+# their candidate. An empty result requires a successful process inspection.
+candidate_app_pids() {
+	local executable="${1:?}" pids pid command status
+	[[ "$executable" == --any || "$executable" == /* ]] || candidate_fail 'expected --any or an absolute executable path'
+	pids="$(pgrep -x OpenScribeApp)" || {
+		status=$?
+		[[ "$status" == 1 ]] && return 0
+		candidate_fail "cannot inspect OpenScribeApp process list (pgrep exited $status)"
+	}
 	while IFS= read -r pid; do
-		[[ "$pid" =~ ^[0-9]+$ ]] || continue
-		command="$(ps -p "$pid" -o command= 2>/dev/null || true)"
-		[[ "$command" == "$executable" || "$command" == "$executable "* ]] && return 0
-	done < <(pgrep -x OpenScribeApp || true)
-	return 1
+		[[ "$pid" =~ ^[1-9][0-9]*$ ]] || candidate_fail 'invalid OpenScribeApp process list'
+		if [[ "$executable" != --any ]]; then
+			if ! command="$(ps -ww -p "$pid" -o comm=)" || [[ "$command" != /* ]]; then
+				candidate_fail "cannot inspect executable path of OpenScribeApp PID $pid"
+			fi
+			[[ "$command" == "$executable" ]] || continue
+		fi
+		printf '%s\n' "$pid"
+	done <<<"$pids"
+}
+
+candidate_app_running() {
+	local matches
+	matches="$(candidate_app_pids "${1:?}")" || exit 1
+	[[ -n "$matches" ]]
 }
 
 candidate_sha256() {
@@ -31,6 +45,16 @@ candidate_source() {
 		candidate_fail 'committed source and a clean working tree are required'
 	candidate_sha="$(git rev-parse HEAD)"
 	candidate_tree="$(git rev-parse 'HEAD^{tree}')"
+}
+
+candidate_check_diff() {
+	local candidate_sha="$1" candidate_base
+	candidate_base="$(git merge-base HEAD main 2>/dev/null || true)"
+	if [[ -z "$candidate_base" || "$candidate_base" == "$candidate_sha" ]]; then
+		candidate_base="$(git rev-parse HEAD^)"
+	fi
+	git diff --check "$candidate_base" HEAD
+	git diff --check
 }
 
 candidate_paths() {
@@ -104,6 +128,24 @@ candidate_require_checks() {
 		[[ -f "$path" && ! -L "$path" && "$(candidate_sha256 "$path")" == "$(jq -r --arg key "$key" '.logs[$key]' "$checks")" ]] ||
 			candidate_fail "contributor check log differs: $key"
 	done
+}
+
+candidate_has_behavior() {
+	local milestone="$1" name="$2" prefix="m$1-$2" root log marker
+	local receipt="$candidate_root/$prefix.json"
+	[[ -f "$receipt" && ! -L "$receipt" ]] || return 1
+	jq -e --arg candidate "$candidate_record_digest" --arg name "$name" --arg result "M${milestone}_BEHAVIOR_GREEN" '
+      .schema == 1 and .candidate_sha256 == $candidate and .behavior == $name
+      and .result == $result and .release_admission == false
+      and (.proof_root | type == "string")
+      and (.log_sha256 | test("^[a-f0-9]{64}$"))' "$receipt" >/dev/null || return 1
+	root="$(jq -r '.proof_root' "$receipt")"
+	[[ "$root" == "$candidate_root/$prefix."* && -d "$root" && ! -L "$root" &&
+		"$(CDPATH='' cd -- "$root" && pwd -P)" == "$root" ]] || return 1
+	log="$root/harness.log"
+	[[ -f "$log" && ! -L "$log" && "$(candidate_sha256 "$log")" == "$(jq -r '.log_sha256' "$receipt")" ]] || return 1
+	marker="M${milestone}_$(printf '%s' "$name" | tr '[:lower:]' '[:upper:]')_GREEN"
+	rg -Fxq "$marker" "$log" && rg -Fxq "candidate_record_sha256=$candidate_record_digest" "$log"
 }
 
 candidate_receipt() {

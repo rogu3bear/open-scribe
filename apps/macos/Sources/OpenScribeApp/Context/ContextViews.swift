@@ -474,14 +474,14 @@ struct ContextEventRow: View {
   var body: some View {
     VStack(alignment: .leading, spacing: ScribeSpacing.tight) {
       HStack(alignment: .firstTextBaseline) {
-        Text(TranscriptSection.timestamp(event.startNs))
+        Text(transcriptClock(nanoseconds: event.startNs))
           .monospacedDigit().foregroundStyle(.secondary)
         Text(event.application.map { "\($0) — \(event.sourceName)" } ?? event.sourceName)
           .font(.headline)
         if event.reason == .userMarked { Text("Marked").font(.caption).foregroundStyle(.secondary) }
         if canSeek {
           Spacer()
-          Button("Play from \(TranscriptSection.timestamp(event.startNs))") { onSeek(event) }
+          Button("Play from \(transcriptClock(nanoseconds: event.startNs))") { onSeek(event) }
             .buttonStyle(.link)
         }
       }

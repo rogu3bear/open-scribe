@@ -273,7 +273,7 @@ final class ContextScopeModel: ObservableObject {
     self.detail = detail
     relay.set(bindingSource())
     if let scope = current, scope.condition == .active {
-      worker.activate(ContextEpochToken(scopeId: scope.scopeId, epoch: scope.epoch))
+      worker.setEpoch(ContextEpochToken(scopeId: scope.scopeId, epoch: scope.epoch))
       topologySignature = ContextTopology.signature(topology())
     }
   }
@@ -341,7 +341,7 @@ final class ContextScopeModel: ObservableObject {
       monitor?.cancel()
       monitor = nil
     }
-    if invalidate { worker.invalidate() }
+    if invalidate { worker.setEpoch(nil) }
   }
 
   func captureRequest(reason: NativeContextEventReason) -> ContextCaptureRequest? {

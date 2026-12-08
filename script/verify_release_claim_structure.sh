@@ -50,9 +50,9 @@ snapshot_regular_file() {
 	open_device="$((open_device))"
 	[[ "$before_identity" == "$after_identity" && ! -L "$source" && -f "$source" &&
 		"$after_identity" == "$open_device:$open_inode:Regular File" && "$open_type" == "REG" ]] || {
-		exec 3<&-
-		invalid "$label identity changed while opening"
-	}
+			exec 3<&-
+			invalid "$label identity changed while opening"
+		}
 	snapshot_sequence=$((snapshot_sequence + 1))
 	destination="$snapshot_root/$snapshot_sequence.snapshot"
 	cat <&3 >"$destination"

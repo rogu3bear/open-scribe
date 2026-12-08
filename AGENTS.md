@@ -4,11 +4,13 @@ This file routes work to repository truth for every agent harness. There is no `
 
 ## Current stage
 
-Read current capability and milestone evidence in `ANCHOR.md`, `ACTOR.md`, and
-its named runtime receipts. Reacquire the exact checkout and receipt before
-making a capability claim. Short unsigned capture/recovery proof cannot prove
-source-loss continuation, permission revocation, application-scoped selection,
-long-session synchronization, transcription, signing, or release.
+Read the [capability manifest](docs/capabilities/manifest.v1.json) for public
+claim status. Use [ACTOR.md](ACTOR.md) for verified commands and the
+[testing record](docs/TESTING.md) to locate dated results. Match the checkout
+and artifact to the receipt before making a capability claim. A short unsigned
+capture or recovery receipt covers only its recorded run. Source-loss
+continuation, permission revocation, application-scoped selection, long-session
+synchronization, transcription, signing, and release each require their own proof.
 
 ## Task routing
 

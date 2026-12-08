@@ -6,8 +6,7 @@
 
 use super::{SessionStore, StoreError, wall_time_milliseconds};
 use open_scribe_evidence::{
-    AdjudicationAction, ClaimError, ClaimProducer, ClaimStatus, DerivedClaim, EvidenceRef,
-    ResolutionState,
+    AdjudicationAction, ClaimError, DerivedClaim, EvidenceRef, ResolutionState,
 };
 use open_scribe_types::SessionId;
 use rusqlite::{OptionalExtension, params};
@@ -74,39 +73,38 @@ fn reject_claim(error: ClaimError) -> StoreError {
     StoreError::InvalidRequest(reason)
 }
 
-fn action_name(action: AdjudicationAction) -> &'static str {
-    match action {
-        AdjudicationAction::Accepted => "accepted",
-        AdjudicationAction::Corrected => "corrected",
-        AdjudicationAction::Rejected => "rejected",
-        AdjudicationAction::Unresolved => "unresolved",
+pub(super) fn insert_claim_revision(
+    transaction: &rusqlite::Transaction<'_>,
+    claim: &DerivedClaim,
+    now: i64,
+) -> Result<(), StoreError> {
+    let exists: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM derived_claim_revisions WHERE revision_id = ?1)",
+        [&claim.revision_id],
+        |row| row.get(0),
+    )?;
+    if exists {
+        return Err(StoreError::InvalidState(
+            "derived claim revision already exists",
+        ));
     }
-}
-
-fn producer_name(producer: ClaimProducer) -> &'static str {
-    match producer {
-        ClaimProducer::Human => "human",
-        ClaimProducer::ModelRun => "model_run",
-    }
-}
-
-fn status_name(status: ClaimStatus) -> &'static str {
-    match status {
-        ClaimStatus::Mentioned => "mentioned",
-        ClaimStatus::Proposed => "proposed",
-        ClaimStatus::Agreed => "agreed",
-        ClaimStatus::Assigned => "assigned",
-        ClaimStatus::Accepted => "accepted",
-        ClaimStatus::Completed => "completed",
-        ClaimStatus::Contradicted => "contradicted",
-        ClaimStatus::Superseded => "superseded",
-        ClaimStatus::Unresolved => "unresolved",
-        ClaimStatus::Unknown => "unknown",
-        ClaimStatus::Open => "open",
-        ClaimStatus::Answered => "answered",
-        ClaimStatus::Closed => "closed",
-        ClaimStatus::Unsupported => "unsupported",
-    }
+    transaction.execute(
+        "INSERT INTO derived_claim_revisions(
+            revision_id, claim_id, session_id, producer, status,
+            adjudication_action, body, created_at_ms)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            claim.revision_id,
+            claim.claim_id,
+            claim.session_id,
+            claim.producer.as_str(),
+            claim.status.as_str(),
+            claim.adjudication.as_ref().map(|item| item.action.as_str()),
+            serde_json::to_string(claim)?,
+            now,
+        ],
+    )?;
+    Ok(())
 }
 
 impl SessionStore {
@@ -115,40 +113,8 @@ impl SessionStore {
         let _writer = self.write_guard()?;
         claim.validate().map_err(reject_claim)?;
         super::session_deletion::require_available(&self.connection, &claim.session_id)?;
-        let body = serde_json::to_string(claim)?;
-        let adjudication = claim
-            .adjudication
-            .as_ref()
-            .map(|item| action_name(item.action));
-        let producer = producer_name(claim.producer);
-        let status = status_name(claim.status);
         let transaction = self.connection.transaction()?;
-        let exists: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM derived_claim_revisions WHERE revision_id = ?1)",
-            [&claim.revision_id],
-            |row| row.get(0),
-        )?;
-        if exists {
-            return Err(StoreError::InvalidState(
-                "derived claim revision already exists",
-            ));
-        }
-        transaction.execute(
-            "INSERT INTO derived_claim_revisions(
-                revision_id, claim_id, session_id, producer, status,
-                adjudication_action, body, created_at_ms)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![
-                claim.revision_id,
-                claim.claim_id,
-                claim.session_id,
-                producer,
-                status,
-                adjudication,
-                body,
-                wall_time_milliseconds(),
-            ],
-        )?;
+        insert_claim_revision(&transaction, claim, wall_time_milliseconds())?;
         transaction.commit()?;
         Ok(())
     }

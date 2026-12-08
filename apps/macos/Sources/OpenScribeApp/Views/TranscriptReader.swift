@@ -594,7 +594,7 @@ private struct TranscriptParagraphRow: View {
   @State private var showsMachineReading = false
 
   private var lead: NativeTranscriptSegment { paragraph.lead }
-  private var stamp: String { TranscriptSection.timestamp(lead.startNanoseconds) }
+  private var stamp: String { transcriptClock(nanoseconds: lead.startNanoseconds) }
   private var corrected: Bool { paragraph.segments.contains(where: \.corrected) }
   private var isCited: Bool {
     !paragraph.isDraft && transcripts.claimEvidenceOpen
@@ -982,7 +982,7 @@ private final class SpeakerActionBanner: NSView, NSTextFieldDelegate {
   ) {
     let target = "passage:\(passage.id)"
     revealName(target: target, value: "")
-    heading.stringValue = "Who is speaking at \(TranscriptSection.timestamp(passage.startNanoseconds))?"
+    heading.stringValue = "Who is speaking at \(transcriptClock(nanoseconds: passage.startNanoseconds))?"
     heading.isHidden = false
     cancelButton.isHidden = false
     if appliedSplitTarget != target {

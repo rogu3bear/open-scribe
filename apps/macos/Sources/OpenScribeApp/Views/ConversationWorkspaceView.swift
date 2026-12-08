@@ -45,9 +45,6 @@ struct ConversationWorkspaceView: View {
       store: store, transcripts: transcripts, playback: playbackController,
       recorderIdle: canStartNewRecording)
   }
-  private var canSeek: Bool {
-    session.hasCaptureTimeline || session.playableMedia?.isPlayable == true
-  }
   private var hasPreservedAudio: Bool {
     session.hasVerifiedPreservedAudio(from: playbackController.sessions)
   }
@@ -58,7 +55,7 @@ struct ConversationWorkspaceView: View {
       if showsDetails {
         Divider()
         ConversationDetailsPanel(
-          session: session, store: store, playbackController: playbackController,
+          session: session, playbackController: playbackController,
           transcripts: transcripts, speech: speech, scheduler: scheduler,
           recorderEvents: recorderEvents, reference: reference,
           onEditDetails: {
@@ -421,9 +418,9 @@ struct ConversationWorkspaceView: View {
   @ViewBuilder private func transcript(proxy: ScrollViewProxy) -> some View {
     if session.lifecycle != .readyForReview {
       EmptyView()
-    } else if TranscriptSection.showsReader(session: session, transcripts: transcripts) {
+    } else if transcripts.hasReadableTranscript(for: session) {
       TranscriptReader(
-        sessionId: session.sessionId, transcripts: transcripts, canSeek: canSeek,
+        sessionId: session.sessionId, transcripts: transcripts, canSeek: session.canSeekAudio,
         isPlaybackActive: playbackController.canFollowTranscriptPlayback(
           sessionId: session.sessionId),
         playbackPosition: {
@@ -468,12 +465,12 @@ struct ConversationWorkspaceView: View {
     return HostedList(
       heading: "Markers", identifier: "Markers",
       rows: markers.map { marker in
-        let stamp = TranscriptSection.timestamp(marker.sessionNanoseconds)
+        let stamp = transcriptClock(nanoseconds: marker.sessionNanoseconds)
         return HostedListRow(
           id: marker.id, lead: stamp, detail: marker.label.isEmpty ? "Marker" : marker.label,
           label: ConversationControlLabels.markerAccessibility(
-            stamp: stamp, label: marker.label, canSeek: canSeek),
-          isEnabled: canSeek)
+            stamp: stamp, label: marker.label, canSeek: session.canSeekAudio),
+          isEnabled: session.canSeekAudio)
       },
       lead: .stampButton,
       onSelect: { id in if let start = positions[id] { seek(start) } }
@@ -552,8 +549,26 @@ enum ConversationExportPanel {
     ("Transcript JSON", "json", .transcriptJson),
   ]
 
+  static func fileName(_ title: String, type: UTType) -> String {
+    let safe = title.components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(
+      separator: "-"
+    )
+    .trimmingCharacters(in: .whitespacesAndNewlines)
+    let stem = safe.isEmpty || safe.hasPrefix(".") ? "Transcript" : safe
+    return type.preferredFilenameExtension.map { "\(stem).\($0)" } ?? stem
+  }
+
   static func format(for url: URL) -> NativeTranscriptExportFormat {
     formats.first { $0.ext == url.pathExtension.lowercased() }?.format ?? .markdown
+  }
+
+  @MainActor static func chooseFile(title: String, type: UTType, message: String? = nil) -> URL? {
+    let panel = NSSavePanel()
+    panel.canCreateDirectories = true
+    panel.nameFieldStringValue = fileName(title, type: type)
+    panel.allowedContentTypes = [type]
+    if let message { panel.message = message }
+    return panel.runModal() == .OK ? panel.url : nil
   }
 
   @MainActor static func choose(_ suggestedName: String) -> URL? {

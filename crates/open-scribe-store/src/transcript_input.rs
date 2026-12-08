@@ -8,12 +8,12 @@
 //! produced from its leased bytes; Rust rehashes the original and checks the
 //! companion's format and exact sample count before reading it.
 
-use super::import::{COMPRESSED_IMPORT_MEDIA_FORMAT, ImportedPlaybackLease};
+use super::import::ImportedPlaybackLease;
 use super::{
     MEDIA_FORMAT_CAF_PCM_S16LE, MEDIA_SAMPLE_RATE_HZ, SessionStore, StoreError, inspect_pcm_caf,
     lowercase_hex, missing_row, sha256_file_at,
 };
-use open_scribe_types::SessionId;
+use open_scribe_types::{MEDIA_FORMAT_M4A_ALAC_OR_AAC, SessionId};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
@@ -155,7 +155,7 @@ impl SessionStore {
                 rusqlite::params![
                     &session.0,
                     MEDIA_FORMAT_CAF_PCM_S16LE,
-                    COMPRESSED_IMPORT_MEDIA_FORMAT
+                    MEDIA_FORMAT_M4A_ALAC_OR_AAC
                 ],
                 |row| row.get::<_, String>(0),
             )?
@@ -317,7 +317,7 @@ impl SessionStore {
             ));
         }
         let lease = self.lease_imported_playback(&input.session_id)?;
-        if lease.media_format() != COMPRESSED_IMPORT_MEDIA_FORMAT {
+        if lease.media_format() != MEDIA_FORMAT_M4A_ALAC_OR_AAC {
             return Err(StoreError::IntegrityMismatch(
                 "imported media changed format since planning",
             ));
@@ -390,7 +390,7 @@ impl SessionStore {
                     &session.0,
                     track_id,
                     MEDIA_FORMAT_CAF_PCM_S16LE,
-                    COMPRESSED_IMPORT_MEDIA_FORMAT
+                    MEDIA_FORMAT_M4A_ALAC_OR_AAC
                 ],
                 |row| {
                     Ok((
@@ -410,7 +410,7 @@ impl SessionStore {
         }
         let compressed = rows
             .first()
-            .is_some_and(|row| row.4 == COMPRESSED_IMPORT_MEDIA_FORMAT);
+            .is_some_and(|row| row.4 == MEDIA_FORMAT_M4A_ALAC_OR_AAC);
         let placed = rows
             .into_iter()
             .map(|(source_id, segment_id, frames, channels, _)| {
