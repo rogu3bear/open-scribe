@@ -35,6 +35,7 @@ private final class SingleBufferConverterInput: @unchecked Sendable {
 /// writer queue and never cross UniFFI; Rust receives only coarse durable
 /// boundary receipts.
 protocol CapturedAudioWriting: AnyObject, Sendable {
+  func synchronizePendingAudio() throws
   func writeCapturedBuffer(_ input: AVAudioPCMBuffer) throws -> AVAudioFrameCount
   func writeCapturedBuffer(_ input: AVAudioPCMBuffer, hostTime: UInt64) throws -> AVAudioFrameCount
   func firstSampleReceipt(hostTime: UInt64, frameCount: UInt64) throws

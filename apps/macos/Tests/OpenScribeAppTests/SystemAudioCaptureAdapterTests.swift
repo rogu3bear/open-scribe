@@ -91,6 +91,9 @@ private final class SystemWriterFake: CapturedAudioWriting, @unchecked Sendable 
   private let lock = NSLock()
   private var writes = 0
   var writeCount: Int { lock.withLock { writes } }
+  private var flushedWrites = 0
+  var synchronizedWrites: Int { lock.withLock { flushedWrites } }
+  func synchronizePendingAudio() throws { lock.withLock { flushedWrites = writes } }
 
   func writeCapturedBuffer(_ input: AVAudioPCMBuffer) throws -> AVAudioFrameCount {
     let first = lock.withLock {
@@ -270,6 +273,28 @@ final class SystemAudioCaptureAdapterTests: XCTestCase {
     XCTAssertEqual(writer.writeCount, 0)
     XCTAssertEqual(backend.removeCount, 1)
     XCTAssertEqual(backend.stopCount, 0)
+  }
+
+  func testPendingStartFlushesDeliveredAudioWhenPlatformStartupFails() async throws {
+    let writer = SystemWriterFake()
+    let backend = SystemStreamFake()
+    let gate = StreamStartGate()
+    backend.startGate = gate
+    backend.startError = NSError(domain: "test.start", code: 1)
+    let adapter = SystemAudioCaptureAdapter(writer: writer, stream: backend)
+    let starting = Task { try await adapter.start(onFirstSample: { _ in }, onFailure: { _ in }) }
+    await fulfillment(of: [gate.entered], timeout: 2)
+    backend.emit(try sample())
+    backend.emit(try sample())
+    await backend.drain()
+    await gate.release()
+    do {
+      try await starting.value
+      XCTFail("The configured platform start failed")
+    } catch {
+      XCTAssertEqual((error as NSError).domain, "test.start")
+    }
+    XCTAssertEqual(writer.synchronizedWrites, 2)
   }
 
   private func sample() throws -> CMSampleBuffer {

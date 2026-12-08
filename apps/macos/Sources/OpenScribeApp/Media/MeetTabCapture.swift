@@ -5,7 +5,6 @@ import Foundation
 /// reach a sealed file. The existing writer also supplies the live captions.
 final class MeetTabCaptureAdapter: SystemAudioCapturing, @unchecked Sendable {
   private weak var connection: MeetTabConnection?
-  private let writer: ManagedSegmentWriting
   private let core: CaptureSourceCore
   private let lock = NSLock()
   private let format: AVAudioFormat
@@ -17,7 +16,6 @@ final class MeetTabCaptureAdapter: SystemAudioCapturing, @unchecked Sendable {
   var liveAudio: LiveAudioListenerSlot { core.liveAudio }
 
   init(writer: ManagedSegmentWriting, connection: MeetTabConnection) {
-    self.writer = writer
     self.connection = connection
     core = CaptureSourceCore(writer: writer)
     // Application-audio evidence has the channel layout assigned by Rust.
@@ -62,7 +60,7 @@ final class MeetTabCaptureAdapter: SystemAudioCapturing, @unchecked Sendable {
       let result = try core.write(buffer, hostTime: host)
       // Chrome releases its credit when this method returns. Keep each
       // acknowledged browser packet durable, including the tail of a segment.
-      try writer.synchronizePendingAudio()
+      try core.writer.synchronizePendingAudio()
       frames += UInt64(count)
       return result.firstSample.map { (firstSample, $0) }
     }

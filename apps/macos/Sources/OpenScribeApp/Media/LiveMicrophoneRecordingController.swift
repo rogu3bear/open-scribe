@@ -647,7 +647,7 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
       }
     } catch {
       await fail(
-        .systemAudioNotStopped,
+        error is AudioCheckpointFailure ? .recoveryUnconfirmed(.systemAudioNotStopped) : .systemAudioNotStopped,
         code: .systemAudioStop,
         stopCapture: false,
         drainedSources: Set(finalSampleTimes.keys),
@@ -1073,12 +1073,14 @@ final class LiveMicrophoneRecordingController: NSObject, ObservableObject {
   ) async {
     phase = .stopping
     var drained = drainedSources
+    var mediaFlushFailed = false
     if stopCapture {
       if microphoneCapture?.stop() != nil { drained.insert(.microphone) }
-      if let source = requiredSources.first(where: { $0 != .microphone }),
-        (try? await systemCapture?.stop()) != nil { drained.insert(source) }
+      do {
+        if let source = requiredSources.first(where: { $0 != .microphone }),
+          try await systemCapture?.stop() != nil { drained.insert(source) }
+      } catch { mediaFlushFailed = error is AudioCheckpointFailure }
     }
-    var mediaFlushFailed = false
     for source in drained {
       do { try writers[source]?.synchronizePendingAudio() }
       catch { mediaFlushFailed = true }

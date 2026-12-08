@@ -3,6 +3,10 @@ import CoreMedia
 import Foundation
 @preconcurrency import ScreenCaptureKit
 
+struct AudioCheckpointFailure: LocalizedError {
+  var errorDescription: String? { "The last captured audio could not be synchronized to disk." }
+}
+
 enum SystemAudioCaptureAdapterError: Error, Equatable {
   case noDisplayAvailable
   case alreadyStarted
@@ -129,7 +133,7 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
       if outputRegistered {
         try? stream.removeStreamOutput(self, type: .audio)
       }
-      _ = await drainAndFinishStop()
+      try await drainAndFinishStop()
       throw error
     }
   }
@@ -148,7 +152,9 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
   private func stopAndDrain() async throws -> UInt64? {
     let startup = stateLock.withLock { startTask }
     if let startup {
-      do { try await startup.value } catch { return nil }
+      do { try await startup.value }
+      catch let error as AudioCheckpointFailure { throw error }
+      catch { return nil }
     }
     guard stateLock.withLock({ started }) else { return nil }
     var firstError: Error?
@@ -169,13 +175,8 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
     } catch {
       firstError = firstError ?? error
     }
-    let finalHostTime = await drainAndFinishStop()
+    let finalHostTime = try await drainAndFinishStop()
     if let firstError {
-      // This adapter has drained its own queue even when the platform's
-      // stop or detach failed. Preserve its last frames before reporting loss.
-      if finalHostTime != nil, let writer = core.writer as? ManagedSegmentWriting {
-        try writer.synchronizePendingAudio()
-      }
       throw firstError
     }
     return finalHostTime
@@ -201,14 +202,22 @@ final class SystemAudioCaptureAdapter: NSObject, SCStreamOutput, SCStreamDelegat
     return task
   }
 
-  private func drainAndFinishStop() async -> UInt64? {
-    await withCheckedContinuation { continuation in
+  @discardableResult
+  private func drainAndFinishStop() async throws -> UInt64? {
+    let lastSample: UInt64? = await withCheckedContinuation { continuation in
       // ScreenCaptureKit delivers on this serial queue. Closing admission here
       // preserves preceding writes and prevents late callbacks after sealing.
       writerQueue.async {
         continuation.resume(returning: self.finishStop())
       }
     }
+    // The platform can report a failed start or stop after delivering audio.
+    // Admission is now closed and every accepted callback has drained.
+    if lastSample != nil {
+      do { try core.writer.synchronizePendingAudio() }
+      catch { throw AudioCheckpointFailure() }
+    }
+    return lastSample
   }
 
   private func finishStop() -> UInt64? {

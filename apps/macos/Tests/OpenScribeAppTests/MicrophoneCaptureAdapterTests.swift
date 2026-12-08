@@ -87,6 +87,7 @@ private final class InputBindingHardware: @unchecked Sendable {
 }
 
 private final class AdmissionCountingWriter: CapturedAudioWriting, @unchecked Sendable {
+  func synchronizePendingAudio() throws {}
   private let lock = NSLock()
   private var writes = 0
   var count: Int { lock.withLock { writes } }
@@ -100,6 +101,7 @@ private final class AdmissionCountingWriter: CapturedAudioWriting, @unchecked Se
 }
 
 private final class ProgressCapturedWriter: CapturedAudioWriting, @unchecked Sendable {
+  func synchronizePendingAudio() throws {}
   func writeCapturedBuffer(_ input: AVAudioPCMBuffer) throws -> AVAudioFrameCount {
     input.frameLength
   }
@@ -122,6 +124,7 @@ private final class ProgressCapturedWriter: CapturedAudioWriting, @unchecked Sen
 }
 
 private final class FailingCapturedWriter: CapturedAudioWriting, @unchecked Sendable {
+  func synchronizePendingAudio() throws {}
   func writeCapturedBuffer(_: AVAudioPCMBuffer) throws -> AVAudioFrameCount {
     throw MicrophoneCaptureAdapterError.writerFailed
   }
@@ -134,6 +137,7 @@ private final class FailingCapturedWriter: CapturedAudioWriting, @unchecked Send
 }
 
 private final class BlockingCapturedWriter: CapturedAudioWriting, @unchecked Sendable {
+  func synchronizePendingAudio() throws {}
   let writeEntered = DispatchSemaphore(value: 0)
   let allowWrite = DispatchSemaphore(value: 0)
   private let lock = NSLock()
