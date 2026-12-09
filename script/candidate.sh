@@ -66,6 +66,35 @@ candidate_paths() {
 	rust_library="$rust_target_dir/aarch64-apple-darwin/debug/libopen_scribe_uniffi.a"
 }
 
+candidate_mark_created() {
+	[[ "${candidate_root%/*}" == "$repo_root/apps/macos/.build/candidates" ]] || return 0
+	(
+		set -o noclobber
+		printf '%s\n' "$candidate_sha" >"$candidate_root/.open-scribe-candidate-source"
+	)
+}
+
+candidate_lock() {
+	local lock_path lock_fd='' fd
+	[[ "${candidate_root%/*}" == "$repo_root/apps/macos/.build/candidates" ]] || return 0
+	[[ "${candidate_locked_root:-}" != "$candidate_root" ]] || return 0
+	lock_path="$candidate_root/.open-scribe-candidate.lock"
+	[[ ! -L "$lock_path" ]] || candidate_fail 'candidate use lock is redirected'
+	for fd in 8 7 6 5 4 3 9; do
+		[[ -e "/dev/fd/$fd" ]] && continue
+		lock_fd="$fd"
+		break
+	done
+	[[ -n "$lock_fd" ]] || candidate_fail 'no candidate use lock descriptor available'
+	# Only the fixed descriptor number is expanded by eval.
+	eval "exec $lock_fd>>\"\$lock_path\""
+	/usr/bin/perl -MFcntl=:flock -e '
+		open(my $lock, ">&=$ARGV[0]") or die "Open candidate use lock: $!\n";
+		flock($lock, LOCK_SH | LOCK_NB) or die "Candidate retention is in progress: $!\n";
+	' "$lock_fd" || candidate_fail 'candidate use lock unavailable'
+	candidate_locked_root="$candidate_root"
+}
+
 candidate_assert() {
 	[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_bundle/Contents/Info.plist")" == app.open-scribe.dev.verification ]] ||
 		candidate_fail 'verification requires an isolated application preferences domain'
@@ -110,6 +139,7 @@ candidate_load() {
 	[[ "$candidate_record" == /* && -f "$candidate_record" && ! -L "$candidate_record" ]] ||
 		candidate_fail 'supply an absolute path to a regular candidate JSON record'
 	candidate_paths
+	candidate_lock
 	candidate_record_digest="$(candidate_sha256 "$candidate_record")"
 	candidate_assert
 	# Consumed by build_and_run.sh's test-without-building invocation.
