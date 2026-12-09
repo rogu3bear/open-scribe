@@ -14,8 +14,16 @@ candidate_record="$1"
 candidate_source
 source_sha="$candidate_sha"
 source_tree="$candidate_tree"
-mkdir -p "$(dirname "$candidate_record")"
-candidate_paths
+if [[ -d "$(dirname "$candidate_record")" ]]; then
+	candidate_paths
+else
+	mkdir -p "$(dirname "$(dirname "$candidate_record")")"
+	mkdir "$(dirname "$candidate_record")"
+	candidate_paths
+	candidate_lock
+	candidate_mark_created
+fi
+candidate_lock
 [[ ! -e "$derived_data" && ! -e "$rust_target_dir" ]] || candidate_fail 'candidate build directories must be new'
 
 build_native() {

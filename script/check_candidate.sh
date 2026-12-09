@@ -19,14 +19,19 @@ if [[ -f "$candidate_record" ]]; then
 		candidate_fail 'qualification evidence already exists; use the runtime consumers or a new candidate directory'
 else
 	[[ ! -e "$(dirname "$candidate_record")" ]] || candidate_fail 'choose a new candidate directory; existing evidence is preserved'
-	mkdir -p "$(dirname "$candidate_record")"
+	mkdir -p "$(dirname "$(dirname "$candidate_record")")"
+	mkdir "$(dirname "$candidate_record")"
 	candidate_paths
+	candidate_lock
+	candidate_mark_created
 fi
+candidate_lock
 source_checks() {
 	node --test extension/meet/meet.test.cjs tools/meet-audio-proof/audio/check-tones.test.mjs
 	bash "$script_dir/check_meet_relay.sh"
 	bash "$script_dir/check_local_install.sh"
 	"$script_dir/check_candidate_record.sh"
+	ruby "$script_dir/retain_candidates_test.rb"
 	ruby "$script_dir/check_macos_build_configuration_test.rb"
 	bash "$script_dir/check_m1_operator_snapshot.sh"
 	ruby "$script_dir/check_m1_injected_contract.rb"
@@ -58,6 +63,7 @@ jq -n --arg candidate "$candidate_record_digest" \
 "$script_dir/check_m1_injected.sh" --candidate "$candidate_record"
 candidate_require_checks
 candidate_receipt
+ruby "$script_dir/retain_candidates.rb" "$repo_root" "$candidate_root/candidate.json"
 printf '%s\n' 'CONTRIBUTOR_CANDIDATE_GREEN' \
 	'proof=scaffold,clippy,current_locked_dependency_inventory,coarse_boundaries,entitlements,web,fresh_bindings,single_native_build,macos13_floor,no_project_swift_warnings,all_swift_tests,recording_components,synthetic_recovery,permission_free_failure_matrix,candidate_range_and_worktree_diff_hygiene' \
 	'excludes=scene_launch,live_capture,permission_matrix,audible_output,long_sessions,m1_completion,signing,release'
