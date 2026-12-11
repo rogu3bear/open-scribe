@@ -34,13 +34,6 @@ struct CompactLiveView: View {
         InterviewColumn {
           VStack(alignment: .leading, spacing: 0) {
             if let current = store.currentSession {
-              Text(ConversationIdentityPresentation.title(for: current))
-                .font(Interview.title())
-                .foregroundStyle(Interview.ink)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 22)
-                .accessibilityAddTraits(.isHeader)
               noticeList(current)
                 .padding(.top, 14)
               let events = liveRecording.recorderDetail?.events ?? []
@@ -78,7 +71,9 @@ struct CompactLiveView: View {
           .merge(with: liveRecording.liveCaptions.$current.map { _ in () })
           .throttle(for: .milliseconds(150), scheduler: RunLoop.main, latest: true)
       ) { _ in
-        if followsLive { proxy.scrollTo("live-end", anchor: .bottom) }
+        let captions = liveRecording.liveCaptions
+        guard followsLive, !captions.lines.isEmpty || !captions.current.isEmpty else { return }
+        proxy.scrollTo("live-end")
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -94,6 +89,15 @@ struct CompactLiveView: View {
     VStack(spacing: 0) {
       InterviewColumn {
         VStack(alignment: .leading, spacing: 6) {
+          if let current = store.currentSession {
+            Text(ConversationIdentityPresentation.title(for: current))
+              .font(Interview.title())
+              .foregroundStyle(Interview.ink)
+              .textSelection(.enabled)
+              .lineLimit(2)
+              .fixedSize(horizontal: false, vertical: true)
+              .accessibilityAddTraits(.isHeader)
+          }
           statusLine
           if let current = store.currentSession {
             let sourceText = facts(current).joined(separator: " · ")
