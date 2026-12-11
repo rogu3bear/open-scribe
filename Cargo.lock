@@ -1529,6 +1529,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "open-scribe-bindgen"
+version = "0.0.0"
+dependencies = [
+ "uniffi",
+]
+
+[[package]]
 name = "open-scribe-core"
 version = "0.0.0"
 dependencies = [

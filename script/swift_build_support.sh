@@ -3,8 +3,8 @@
 generate_swift_bindings() {
 	local target_dir="$1" library="$2" output_dir="$3"
 	shift 3
-	CARGO_TARGET_DIR="$target_dir" cargo run --locked "$@" -p open-scribe-uniffi \
-		--features bindgen --bin uniffi-bindgen -- generate \
+	CARGO_TARGET_DIR="$target_dir" cargo run --locked "$@" -p open-scribe-bindgen \
+		--features uniffi -- generate \
 		--library "$library" --language swift --out-dir "$output_dir"
 	xcrun swift-format format --in-place "$output_dir/OpenScribeCore.swift"
 	xcrun clang-format -i "$output_dir/OpenScribeFFI.h"

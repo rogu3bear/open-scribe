@@ -192,7 +192,9 @@ provider, or crash path, a signed artifact, or the release-wide privacy P0.
 
 The native dependency CPU policy lives in `.cargo/config.toml`: `GGML_NATIVE=OFF`
 and `GGML_CPU_ARM_ARCH=armv8-a`, with Metal and Accelerate enabled. Cargo forces
-these values for both the application target and host-side binding generator.
+these values for the application target. The host-side Swift binding generator
+depends only on the locked UniFFI toolchain and reads the application static
+library produced for the target.
 The builders audit every retained Whisper CMake cache and exported compiler
 command with `script/check_macos_build_configuration.rb`, rejecting native CPU
 selection or a CPU backend without the declared baseline. The readback records

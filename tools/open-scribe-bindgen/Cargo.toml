@@ -1,0 +1,13 @@
+[package]
+name = "open-scribe-bindgen"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+uniffi = { workspace = true, features = ["cli"], optional = true }
+
+[[bin]]
+name = "open-scribe-bindgen"
+path = "src/main.rs"
+required-features = ["uniffi"]

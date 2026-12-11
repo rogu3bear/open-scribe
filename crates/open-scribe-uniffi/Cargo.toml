@@ -11,7 +11,7 @@ publish.workspace = true
 open-scribe-core = { path = "../open-scribe-core" }
 open-scribe-types = { path = "../open-scribe-types" }
 thiserror = "2"
-uniffi = "0.32.0"
+uniffi.workspace = true
 
 [features]
 bindgen = ["uniffi/cli"]

@@ -13,7 +13,11 @@ members = [
     "crates/open-scribe-models",
     "crates/open-scribe-core",
     "crates/open-scribe-uniffi",
+    "tools/open-scribe-bindgen",
 ]
+
+[workspace.dependencies]
+uniffi = "0.32.0"
 
 [workspace.package]
 version = "0.0.0"

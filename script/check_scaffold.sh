@@ -111,6 +111,7 @@ expected_packages=(
 	open-scribe-models
 	open-scribe-core
 	open-scribe-uniffi
+	open-scribe-bindgen
 )
 
 package_count="$(jq '.packages | length' <<<"$metadata_json")"
