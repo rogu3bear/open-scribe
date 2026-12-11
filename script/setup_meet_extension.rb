@@ -43,10 +43,11 @@ def app_identity(path)
 end
 
 def production_library(app, bundle)
-  entitlements, = run("/usr/bin/codesign", "-d", "--entitlements", "-", app)
+  entitlements, = run("/usr/bin/codesign", "-d", "--entitlements", "-", "--xml", app)
   sandboxed = false
   unless entitlements.empty?
-    json, = Open3.capture2("/usr/bin/plutil", "-convert", "json", "-o", "-", "-", stdin_data: entitlements)
+    json, status = Open3.capture2("/usr/bin/plutil", "-convert", "json", "-o", "-", "-", stdin_data: entitlements)
+    raise "Could not read the selected app's signed entitlements" unless status.success?
     sandboxed = JSON.parse(json).fetch("com.apple.security.app-sandbox", false)
   end
   user_library = File.join(Dir.home, "Library")
