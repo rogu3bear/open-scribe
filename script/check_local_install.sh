@@ -5,6 +5,15 @@ repo_scripts=$(cd "$(dirname "$0")" && pwd)
 source "$repo_scripts/local_app_registration.sh"
 root=$(mktemp -d "${TMPDIR:-/tmp}/open-scribe-install-check.XXXXXX")
 trap 'rm -rf "$root"' EXIT
+policy="$repo_scripts/../apps/macos/Support/OpenScribe.entitlements"
+fixture="$root/unsigned-development-build"
+xcrun swiftc "$repo_scripts/replace_local_app.swift" -o "$fixture"
+/usr/bin/codesign --force --sign - --options runtime "$fixture"
+if verify_local_policy "$fixture" "$policy" 2>/dev/null; then exit 1; fi
+sign_local_bundle "$fixture" - "$policy"
+/usr/bin/codesign --force --sign - --entitlements "$policy" "$fixture"
+if verify_local_policy "$fixture" "$policy"; then exit 1; fi
+printf '%s\n' 'LOCAL_SIGNING_POLICY_GREEN'
 mkdir -p "$root/scripts" "$root/source.app" "$root/Applications"
 destination="$root/Applications/Open Scribe.app"
 mkdir "$destination"

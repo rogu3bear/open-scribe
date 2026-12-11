@@ -2,6 +2,52 @@
 
 No Open Scribe release exists.
 
+## Deploying a local Mac build
+
+Use this procedure for a single development Mac with an existing sandboxed
+installation. Keep Git publication, local installation and public distribution
+separate. Stop before replacement if recording, saving or recovery is in
+progress, the signing identity changes, or the library location is uncertain.
+
+1. Qualify a clean commit using the [contributor gate](../../CONTRIBUTING.md#local-proof).
+   Keep its logs, record and exact-tree independent review. After merge,
+   verify both main tips, ancestry and tree. Qualify the landed SHA in a new
+   directory. Preserve the old receipts. Run the synthetic offline check
+   below and record any hold separately. A failed check precludes an
+   offline claim.
+2. For the ordinary app, use a fresh build directory and the landed checkout.
+   Build the arm64 Rust library with `script/build_rust_macos.sh`, then build
+   the OpenScribeApp scheme with Xcode Release, the returned library's parent
+   as `LIBRARY_SEARCH_PATHS`, and `CODE_SIGNING_ALLOWED=NO`. Keep the SHA,
+   tree, toolchain, build log and executable digest together. Check that the
+   bundle is `app.open-scribe.dev` and `OpenScribeDebugStorageRouting` is
+   `NO`. Never install the contributor test host.
+3. Confirm the existing app is idle. Record its path, designated requirement,
+   team, CDHash, entitlements and Meet pairing state. Keep a verified archive
+   of the prior signed bundle outside Launch Services. Confirm a recoverable
+   library backup before any data migration. Do not move recordings, clear
+   privacy grants or log conversation content.
+4. If paired, quit normally and use the [Meet instructions](../product/MEET_TAB_RECORDING.md)
+   to remove the old pairing against the old app before swapping. The relay
+   pins the signed app hash. Run `script/install_app.sh /absolute/path/OpenScribeApp.app`.
+   The installer signs a staged copy, verifies its sandbox and hardened runtime,
+   requests normal Quit and checks registration after atomic replacement.
+   Re-pair against the installed app before testing Meet.
+5. Read back the sole registered path, running executable, signature, team,
+   entitlements and signed digest. Verify the library opens, a synthetic
+   sample can be imported, reviewed, reopened and exported, and selectable
+   live phrases expose updated accessibility labels. Check for new crashes.
+   Actual two-person audibility, device changes, revocation, forced recovery
+   and two-hour synchronization require separate attended proof.
+6. On failure, inspect the installed path and any reported recovery directory
+   before retrying. Registration failure triggers restoration. For a later
+   regression, stop new use, allow saves to finish, undo the new pairing,
+   restore the archived signed bundle at its original path and verify its
+   prior digest, registration and pairing. Check reader compatibility before
+   opening the library. Preserve newer media and journals for recovery.
+
+## Public distribution
+
 The [source repository](https://github.com/rogu3bear/open-scribe) is already
 public under the repository's [MIT License](../../LICENSE). Source access,
 modification, and the unsigned contributor build do not require a Developer ID

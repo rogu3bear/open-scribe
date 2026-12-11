@@ -6,7 +6,9 @@ set -euo pipefail
 
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:${PATH:-}"
 
-bundle_id="app.open-scribe.dev"
+script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)"
+# shellcheck source=script/local_app_registration.sh
+source "$script_dir/local_app_registration.sh"
 
 usage() {
 	printf '%s\n' "usage: $0 /absolute/path/to/OpenScribeApp.app" >&2
@@ -37,7 +39,7 @@ identity_count="$(printf '%s\n' "$identity" | /usr/bin/grep -c . || true)"
 
 sign_item() {
 	local item="$1"
-	/usr/bin/codesign --force --sign "$identity" --timestamp=none "$item"
+	/usr/bin/codesign --force --sign "$identity" --timestamp=none --options runtime "$item"
 }
 
 while IFS= read -r item; do
@@ -47,8 +49,7 @@ done < <(
 	/usr/bin/find "$app" -depth \( -name '*.dylib' -o -name '*.xctest' -o -name '*.framework' \) -print
 )
 
-/usr/bin/codesign --force --sign "$identity" --identifier "$bundle_id" --timestamp=none "$app"
-/usr/bin/codesign --verify --strict --verbose=2 "$app" >/dev/null
+sign_local_bundle "$app" "$identity" "$script_dir/../apps/macos/Support/OpenScribe.entitlements"
 
 details="$(/usr/bin/codesign -dv "$app" 2>&1)"
 requirement="$(/usr/bin/codesign -d -r- "$app" 2>&1)"

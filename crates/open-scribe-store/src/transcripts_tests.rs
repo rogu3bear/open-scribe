@@ -19,6 +19,197 @@ fn file_digest(path: &Path) -> String {
 }
 
 #[test]
+fn admitted_commit_reopens_and_rejects_cancelled_or_foreign_execution() {
+    use open_scribe_types::{ModelReadiness, TranscriptionIntent, WorkObservations, WorkOutcome};
+
+    let mut fixture = imported_fixture(144_000);
+    let observations = WorkObservations {
+        model: ModelReadiness::Ready,
+        ..Default::default()
+    };
+    fixture
+        .store
+        .request_transcription(&fixture.session, TranscriptionIntent::ReprocessAll)
+        .unwrap();
+    let work = fixture
+        .store
+        .admit_transcription(observations)
+        .unwrap()
+        .unwrap();
+    let token = work.admission.unwrap();
+    assert!(
+        fixture
+            .store
+            .start_transcription_execution(&fixture.session, &token, work.intent)
+            .unwrap()
+    );
+    let operation = fixture
+        .store
+        .transcription_operation(&fixture.session, &token)
+        .unwrap();
+    let identity = identity(&fixture, "admitted");
+    let policy = crate::TranscriptionRunPolicy {
+        operation_key: Some(token.clone()),
+        selection: Some(
+            operation
+                .selections
+                .iter()
+                .find(|s| s.track_id == fixture.track)
+                .unwrap()
+                .selection
+                .clone(),
+        ),
+    };
+    let one = [PlannedTranscriptChunk {
+        span_index: 0,
+        start_nanoseconds: 0,
+        end_nanoseconds: 3 * SECOND,
+    }];
+    let run = fixture
+        .store
+        .begin_transcription_run_with_policy(&identity, &one, &policy)
+        .unwrap();
+    fixture
+        .store
+        .complete_transcript_chunk(&run.run_id, 0, "en", &hypothesis("saved result"))
+        .unwrap();
+    let result = [segment(&run.chunks[0], SECOND / 10, "saved result")];
+    assert!(
+        fixture
+            .store
+            .commit_admitted_transcript_revision(
+                &run.run_id,
+                "foreign",
+                &identity.input_digest,
+                &result
+            )
+            .is_err()
+    );
+    assert!(
+        fixture
+            .store
+            .commit_admitted_transcript_revision(&run.run_id, &token, "foreign", &result)
+            .is_err()
+    );
+    let revision = fixture
+        .store
+        .commit_admitted_transcript_revision(&run.run_id, &token, &identity.input_digest, &result)
+        .unwrap();
+    fixture
+        .store
+        .finish_transcription(&token, WorkOutcome::Completed)
+        .unwrap();
+    let mut reopened = SessionStore::open(&fixture.root).unwrap();
+    assert_eq!(
+        reopened.selected_transcript(&fixture.session).unwrap()[0].revision_id,
+        revision
+    );
+
+    reopened
+        .request_transcription(&fixture.session, TranscriptionIntent::ReprocessAll)
+        .unwrap();
+    let work = reopened.admit_transcription(observations).unwrap().unwrap();
+    let token = work.admission.unwrap();
+    assert!(
+        reopened
+            .start_transcription_execution(&fixture.session, &token, work.intent)
+            .unwrap()
+    );
+    let operation = reopened
+        .transcription_operation(&fixture.session, &token)
+        .unwrap();
+    let policy = crate::TranscriptionRunPolicy {
+        operation_key: Some(token.clone()),
+        selection: Some(
+            operation
+                .selections
+                .iter()
+                .find(|s| s.track_id == fixture.track)
+                .unwrap()
+                .selection
+                .clone(),
+        ),
+    };
+    let stale_identity = super::test_support::identity(&fixture, "stale-admitted");
+    let stale = reopened
+        .begin_transcription_run_with_policy(&stale_identity, &one, &policy)
+        .unwrap();
+    reopened
+        .complete_transcript_chunk(&stale.run_id, 0, "en", &hypothesis("stale result"))
+        .unwrap();
+    reopened
+        .select_transcript_revision(&fixture.session, &fixture.track, &revision)
+        .unwrap();
+    let stale_result = [segment(&stale.chunks[0], SECOND / 10, "stale result")];
+    let stale_revision = reopened
+        .commit_admitted_transcript_revision(
+            &stale.run_id,
+            &token,
+            &stale_identity.input_digest,
+            &stale_result,
+        )
+        .unwrap();
+    assert_ne!(stale_revision, revision);
+    assert_eq!(
+        reopened.selected_transcript(&fixture.session).unwrap()[0].revision_id,
+        revision
+    );
+    reopened
+        .finish_transcription(&token, WorkOutcome::Completed)
+        .unwrap();
+
+    reopened
+        .request_transcription(&fixture.session, TranscriptionIntent::ReprocessAll)
+        .unwrap();
+    let work = reopened.admit_transcription(observations).unwrap().unwrap();
+    let token = work.admission.unwrap();
+    assert!(
+        reopened
+            .start_transcription_execution(&fixture.session, &token, work.intent)
+            .unwrap()
+    );
+    let operation = reopened
+        .transcription_operation(&fixture.session, &token)
+        .unwrap();
+    let policy = crate::TranscriptionRunPolicy {
+        operation_key: Some(token.clone()),
+        selection: Some(
+            operation
+                .selections
+                .iter()
+                .find(|s| s.track_id == fixture.track)
+                .unwrap()
+                .selection
+                .clone(),
+        ),
+    };
+    let next_identity = super::test_support::identity(&fixture, "cancelled-admitted");
+    let run = reopened
+        .begin_transcription_run_with_policy(&next_identity, &one, &policy)
+        .unwrap();
+    reopened
+        .complete_transcript_chunk(&run.run_id, 0, "en", &hypothesis("late result"))
+        .unwrap();
+    let late_result = [segment(&run.chunks[0], SECOND / 10, "late result")];
+    reopened.cancel_transcription(&fixture.session).unwrap();
+    assert!(matches!(
+        reopened.commit_admitted_transcript_revision(
+            &run.run_id,
+            &token,
+            &next_identity.input_digest,
+            &late_result
+        ),
+        Err(StoreError::InvalidState(
+            "transcription admission is no longer active"
+        ))
+    ));
+    assert_eq!(
+        reopened.selected_transcript(&fixture.session).unwrap()[0].revision_id,
+        revision
+    );
+}
+
+#[test]
 fn background_completion_does_not_replace_a_newer_human_selection() {
     let mut fixture = imported_fixture(144_000);
     let first_identity = identity(&fixture, "first");

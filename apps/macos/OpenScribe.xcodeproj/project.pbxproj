@@ -41,6 +41,7 @@
 		A6000FFF0000000000000012 /* MeetTabListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF0000000000000022 /* MeetTabListener.swift */; };
 		A6000FFF0000000000000013 /* MeetRecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6000FFF0000000000000023 /* MeetRecordingCoordinator.swift */; };
 		7DE83E8A66EDDE5B1D6B9560 /* LiveCaptionTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8EC75A5273D424DD53BE8A6 /* LiveCaptionTranscriber.swift */; };
+		B29000000000000000000002 /* AppleSavedFileTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = B29000000000000000000001 /* AppleSavedFileTranscriber.swift */; };
 		08C63B965D49D2D94B6D2D50 /* LiveCaptions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7891AF5162CC693B8CC05972 /* LiveCaptions.swift */; };
 		A02710000000000000000005 /* RecordingCaptureContracts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02710000000000000000015 /* RecordingCaptureContracts.swift */; };
 		B27C9A02C9F043D984B0DD45 /* CaptureEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6B83483D959D2769A261F1F /* CaptureEnvironment.swift */; };
@@ -197,6 +198,7 @@
 		A6000FFF0000000000000022 /* MeetTabListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetTabListener.swift; sourceTree = "<group>"; };
 		A6000FFF0000000000000023 /* MeetRecordingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeetRecordingCoordinator.swift; sourceTree = "<group>"; };
 		A8EC75A5273D424DD53BE8A6 /* LiveCaptionTranscriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCaptionTranscriber.swift; sourceTree = "<group>"; };
+		B29000000000000000000001 /* AppleSavedFileTranscriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSavedFileTranscriber.swift; sourceTree = "<group>"; };
 		7891AF5162CC693B8CC05972 /* LiveCaptions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCaptions.swift; sourceTree = "<group>"; };
 		A02710000000000000000015 /* RecordingCaptureContracts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCaptureContracts.swift; sourceTree = "<group>"; };
 		F6B83483D959D2769A261F1F /* CaptureEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureEnvironment.swift; sourceTree = "<group>"; };
@@ -431,6 +433,7 @@
 				A6000FFF0000000000000022 /* MeetTabListener.swift */,
 				A6000FFF0000000000000023 /* MeetRecordingCoordinator.swift */,
 				A8EC75A5273D424DD53BE8A6 /* LiveCaptionTranscriber.swift */,
+				B29000000000000000000001 /* AppleSavedFileTranscriber.swift */,
 				7891AF5162CC693B8CC05972 /* LiveCaptions.swift */,
 				A02710000000000000000015 /* RecordingCaptureContracts.swift */,
 				F6B83483D959D2769A261F1F /* CaptureEnvironment.swift */,
@@ -750,6 +753,7 @@
 				A6000FFF0000000000000012 /* MeetTabListener.swift in Sources */,
 				A6000FFF0000000000000013 /* MeetRecordingCoordinator.swift in Sources */,
 				7DE83E8A66EDDE5B1D6B9560 /* LiveCaptionTranscriber.swift in Sources */,
+				B29000000000000000000002 /* AppleSavedFileTranscriber.swift in Sources */,
 				08C63B965D49D2D94B6D2D50 /* LiveCaptions.swift in Sources */,
 				A02710000000000000000005 /* RecordingCaptureContracts.swift in Sources */,
 				B27C9A02C9F043D984B0DD45 /* CaptureEnvironment.swift in Sources */,

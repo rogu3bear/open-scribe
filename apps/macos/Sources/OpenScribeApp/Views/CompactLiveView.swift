@@ -301,7 +301,7 @@ private struct SettledLiveLines: View, Equatable {
 
 /// One live phrase: its time, the speaker's name where the voice changes,
 /// and the words, in ink once settled and quiet ink while still heard.
-private struct LiveLineRow: View {
+struct LiveLineRow: View {
   let line: LiveCaptionLine
   let startsTurn: Bool
 
@@ -314,33 +314,52 @@ private struct LiveLineRow: View {
         .padding(.trailing, 12)
         .padding(.top, 4)
         .accessibilityHidden(true)
-      Text(attributed)
-        .lineSpacing(Interview.speechLineSpacing)
-        .textSelection(.enabled)
+      LivePhraseText(line: line, startsTurn: startsTurn)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: Interview.measure, alignment: .leading)
-        .accessibilityLabel(
-          "\(line.speaker): \(line.text)\(line.isFinal ? "" : ". Still listening.")")
       Spacer(minLength: 0)
     }
     .interviewMargins()
     .padding(.top, startsTurn ? Interview.turnSpacing : 6)
   }
 
-  private var attributed: AttributedString {
-    var result = AttributedString()
+}
+
+/// One native owner for both selection and the spoken label. A SwiftUI label
+/// override on selectable text can call back into the platform label getter.
+private struct LivePhraseText: NSViewRepresentable {
+  let line: LiveCaptionLine
+  let startsTurn: Bool
+
+  func makeNSView(context: Context) -> HostedTextView {
+    let field = HostedTextView()
+    field.isSelectable = true
+    return field
+  }
+
+  func updateNSView(_ field: HostedTextView, context: Context) {
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.lineSpacing = Interview.speechLineSpacing
+    let result = NSMutableAttributedString()
     if startsTurn {
-      var name = AttributedString(line.speaker.uppercased() + "  ")
-      name.font = .system(size: 12, weight: .bold)
-      name.foregroundColor = Interview.ink
-      name.kern = 0.6
-      result += name
+      result.append(NSAttributedString(string: line.speaker.uppercased() + "  ", attributes: [
+        .font: NSFont.systemFont(ofSize: 12, weight: .bold), .foregroundColor: NSColor(Interview.ink),
+        .kern: 0.6, .paragraphStyle: paragraph,
+      ]))
     }
-    var body = AttributedString(line.text)
-    body.font = Interview.speech()
-    body.foregroundColor = line.isFinal ? Interview.ink : Interview.quiet
-    result += body
-    return result
+    let font = NSFont.systemFont(ofSize: 17)
+    let serif = font.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: 0) }
+    result.append(NSAttributedString(string: line.text, attributes: [
+      .font: serif ?? font, .foregroundColor: NSColor(line.isFinal ? Interview.ink : Interview.quiet),
+      .paragraphStyle: paragraph,
+    ]))
+    if !field.attributedStringValue.isEqual(to: result) { field.attributedStringValue = result }
+    field.setAccessibilityLabel(
+      "\(line.speaker): \(line.text)\(line.isFinal ? "" : ". Still listening.")")
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, nsView: HostedTextView, context: Context) -> CGSize? {
+    nsView.hostedSize(width: proposal.width)
   }
 }
 

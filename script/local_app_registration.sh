@@ -3,6 +3,25 @@
 bundle_id="app.open-scribe.dev"
 lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
+# The Xcode development build is unsigned. Losing its sandbox here would
+# silently select a different library and orphan the existing Meet pairing.
+verify_local_policy() {
+	local app="$1" policy="$2" actual expected details
+	expected="$(/usr/bin/plutil -convert json -o - "$policy" | jq -ceS 'select(.["com.apple.security.app-sandbox"] == true)')" || return 1
+	actual="$(/usr/bin/codesign -d --entitlements - --xml "$app" | /usr/bin/plutil -convert json -o - - | jq -ceS .)" || return 1
+	details="$(/usr/bin/codesign -dv "$app" 2>&1)" || return 1
+	[[ "$actual" == "$expected" ]] &&
+		grep -Eq '^CodeDirectory .*flags=0x[[:xdigit:]]+\(([^,]+,)*runtime[,)]' <<<"$details"
+}
+
+sign_local_bundle() {
+	local app="$1" identity="$2" policy="$3"
+	/usr/bin/codesign --force --sign "$identity" --identifier "$bundle_id" --timestamp=none \
+		--options runtime --entitlements "$policy" "$app" || return 1
+	/usr/bin/codesign --verify --strict --verbose=2 "$app" || return 1
+	verify_local_policy "$app" "$policy"
+}
+
 lock_local_installation() {
 	# Hold the same advisory lock across install, uninstall and their children.
 	exec 9>>"$(dirname "$1")/.open-scribe-local-install.lock" || return 1

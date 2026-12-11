@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 
 @testable import OpenScribeApp
@@ -17,6 +18,30 @@ private final class SnapshotFailureSwitch: @unchecked Sendable {
 
 @MainActor
 final class FixtureSessionTests: XCTestCase {
+  func testSelectableLivePhraseExposesCurrentLabelWithoutSwiftUIOverrides() throws {
+    func row(_ words: String, final: Bool) -> LiveLineRow {
+      LiveLineRow(
+        line: LiveCaptionLine(
+          id: "phrase", source: .microphone, speaker: "You", text: words,
+          startNanoseconds: 0, endNanoseconds: 1_000_000_000, isFinal: final),
+        startsTurn: !final)
+    }
+    let host = NSHostingView(rootView: row("In progress", final: false))
+    host.frame = NSRect(x: 0, y: 0, width: 420, height: 160)
+    for final in [false, true] {
+      if final { host.rootView = row("Finished", final: true) }
+      host.layoutSubtreeIfNeeded()
+      let field = try XCTUnwrap(host.firstHostedView(of: HostedTextView.self) { _ in true })
+      XCTAssertTrue(field.isSelectable)
+      XCTAssertFalse(field.isEditable)
+      XCTAssertEqual(field.stringValue, final ? "Finished" : "YOU  In progress")
+      for _ in 0..<32 {
+        XCTAssertEqual(field.accessibilityLabel(),
+          final ? "You: Finished" : "You: In progress. Still listening.")
+      }
+    }
+  }
+
   func testConversationIdentityFormatsOnlyCanonicalGeneratedTitles() {
     let locale = Locale(identifier: "en_US")
     let zone = TimeZone(secondsFromGMT: -4 * 3600)!

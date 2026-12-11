@@ -25,6 +25,15 @@ use uuid::Uuid;
 /// Class A run ids (complete chunks → finalize) and Class B (run_id, session_id) orphans.
 type RunningTranscriptionOrphanClasses = (Vec<String>, Vec<(String, String)>);
 
+enum RevisionCommit<'a> {
+    Draft,
+    Final(super::TranscriptSelectionPolicy),
+    Admitted {
+        token: &'a str,
+        input_digest: &'a str,
+    },
+}
+
 pub const TRANSCRIPT_SCHEMA_VERSION: i64 = 1;
 /// ADR 0009's longest provisional window. A longer span is a final chunk, not a live draft.
 pub const LIVE_DRAFT_WINDOW_MAX_NS: i64 = 12_000_000_000;
@@ -808,8 +817,29 @@ impl SessionStore {
             segments,
             rejections_json,
             discontinuities_json,
-            selection,
-            false,
+            RevisionCommit::Final(selection),
+        )
+    }
+
+    /// Commit a result only while the exact execution that produced it is
+    /// still admitted. The run must have been created with the admission as
+    /// its operation key and with the selection captured at admission.
+    pub fn commit_admitted_transcript_revision(
+        &mut self,
+        run_id: &str,
+        admission: &str,
+        input_digest: &str,
+        segments: &[RevisionSegmentInput],
+    ) -> Result<String, StoreError> {
+        self.commit_revision(
+            run_id,
+            segments,
+            "{}",
+            "[]",
+            RevisionCommit::Admitted {
+                token: admission,
+                input_digest,
+            },
         )
     }
 
@@ -987,8 +1017,7 @@ impl SessionStore {
             segments,
             rejections_json,
             discontinuities_json,
-            super::TranscriptSelectionPolicy::KeepCurrent,
-            true,
+            RevisionCommit::Draft,
         )
     }
 
@@ -998,14 +1027,71 @@ impl SessionStore {
         segments: &[RevisionSegmentInput],
         rejections_json: &str,
         discontinuities_json: &str,
-        selection: super::TranscriptSelectionPolicy,
-        draft: bool,
+        mode: RevisionCommit<'_>,
     ) -> Result<String, StoreError> {
         let _writer = self.write_guard()?;
         serde_json::from_str::<serde_json::Value>(rejections_json)?;
         serde_json::from_str::<serde_json::Value>(discontinuities_json)?;
+        let draft = matches!(mode, RevisionCommit::Draft);
+        let selection = match mode {
+            RevisionCommit::Draft => super::TranscriptSelectionPolicy::KeepCurrent,
+            RevisionCommit::Final(selection) => selection,
+            RevisionCommit::Admitted { .. } => {
+                if self.capture_active()? {
+                    return Err(StoreError::InvalidState("capture has priority"));
+                }
+                super::TranscriptSelectionPolicy::IfUnchanged
+            }
+        };
         let transaction = self.connection.transaction()?;
         let (session_id, track_id, reconciliation_version) = require_running(&transaction, run_id)?;
+        if let RevisionCommit::Admitted {
+            token,
+            input_digest,
+        } = mode
+        {
+            let bound: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM transcription_runs run
+                 JOIN transcription_intent intent ON intent.session_id = run.session_id
+                 WHERE run.id = ?1 AND run.operation_key = ?2 AND run.input_digest = ?3
+                   AND intent.admission = ?2 AND intent.runner_started = 1
+                   AND intent.last_outcome IS NOT 'cancelled' AND intent.declined_auto = 0
+                   AND intent.request_generation = intent.admitted_generation)",
+                params![run_id, token, input_digest],
+                |row| row.get(0),
+            )?;
+            if !bound {
+                return Err(StoreError::InvalidState(
+                    "transcription admission is no longer active",
+                ));
+            }
+            let selections: String = transaction.query_row(
+                "SELECT admitted_selection_json FROM transcription_intent WHERE session_id = ?1 AND admission = ?2",
+                params![session_id, token], |row| row.get(0),
+            )?;
+            let selections: Vec<super::TrackSelectionExpectation> =
+                serde_json::from_str(&selections)?;
+            let expected = selections
+                .iter()
+                .find(|entry| entry.track_id == track_id)
+                .ok_or(StoreError::InvalidState(
+                    "admission has no selection expectation",
+                ))?;
+            let guard: (Option<String>, i64) = transaction.query_row(
+                "SELECT expected_revision, expected_epoch FROM transcription_selection_guards WHERE run_id = ?1",
+                [run_id], |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            if guard
+                != (
+                    expected.selection.revision_id.clone(),
+                    expected.selection.epoch,
+                )
+            {
+                return Err(StoreError::InvalidState(
+                    "run selection guard differs from admission",
+                ));
+            }
+        }
         let chunks = load_chunks(&transaction, run_id)?;
         if chunks
             .iter()

@@ -1,10 +1,50 @@
 import AVFoundation
 import Darwin
+import Speech
 import XCTest
 
 @testable import OpenScribeApp
 
 extension MeetTabRecordingTests {
+  /// Opt-in diagnostic: compare exact configurations in the admitted test host.
+  /// Querying setup is separate from recognition and does not start a download.
+  func testAppleSpeechExactModuleAssetStatus() async throws {
+    guard ProcessInfo.processInfo.environment["OPEN_SCRIBE_SPEECH_ASSET_DIAGNOSTIC"] == "1" else {
+      throw XCTSkip("Set OPEN_SCRIBE_SPEECH_ASSET_DIAGNOSTIC=1 to inspect speech assets.")
+    }
+    guard #available(macOS 26.0, *) else { throw XCTSkip("SpeechAnalyzer requires macOS 26.") }
+    let resolved = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US"))
+    let locale = try XCTUnwrap(resolved)
+    let live = SpeechTranscriber(locale: locale, transcriptionOptions: [],
+      reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
+    let saved = SpeechTranscriber(locale: locale, transcriptionOptions: [],
+      reportingOptions: [], attributeOptions: [.audioTimeRange])
+    for (name, module) in [("live", live), ("saved", saved)] {
+      let before = await AssetInventory.status(forModules: [module])
+      let request = try await AssetInventory.assetInstallationRequest(supporting: [module])
+      let after = await AssetInventory.status(forModules: [module])
+      let report = "APPLE_SPEECH_ASSET configuration=\(name) locale=\(locale.identifier(.bcp47)) before=\(before) request=\(request == nil ? "nil" : "available") after=\(after)"
+      XCTContext.runActivity(named: report) { activity in
+        let attachment = XCTAttachment(string: report)
+        attachment.lifetime = .keepAlways
+        activity.add(attachment)
+      }
+    }
+  }
+
+  /// A synthetic local fixture exercises the adapter without touching a library.
+  func testAppleSavedFileAdapterOnSyntheticAudio() async throws {
+    guard let path = ProcessInfo.processInfo.environment["OPEN_SCRIBE_SAVED_FILE_FIXTURE"] else {
+      throw XCTSkip("Pass OPEN_SCRIBE_SAVED_FILE_FIXTURE to exercise Apple Speech.")
+    }
+    guard #available(macOS 26.0, *) else { throw XCTSkip("SpeechAnalyzer requires macOS 26.") }
+    let file = URL(fileURLWithPath: path)
+    let original = try Data(contentsOf: file)
+    let segments = try await AppleSavedFileTranscriber.transcribe(file: file, locale: Locale(identifier: "en-US"))
+    XCTAssertFalse(segments.isEmpty)
+    XCTAssertTrue(segments.allSatisfy { $0.start >= 0 && $0.end >= $0.start })
+    XCTAssertEqual(try Data(contentsOf: file), original)
+  }
   /// Opt-in to an installed Apple Speech asset and two generated 48 kHz mono
   /// int16 fixtures. The real Meet socket and Rust store run inside the test;
   /// the microphone backend supplies a spoken fixture without opening a device.

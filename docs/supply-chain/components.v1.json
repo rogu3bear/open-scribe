@@ -1,5 +1,5 @@
 {
-  "cargo_lock_sha256": "c06a64e52ba97c9c8e7c8701fe20a0162aa2dbc7f5842201c52553b91af7aa40",
+  "cargo_lock_sha256": "2c9ff2dcabe0feed310aa36cf69c1b30511c0e09aba7cce2166cb7bcb3cfdaec",
   "components": [
     {
       "binary_path": null,
@@ -1617,6 +1617,17 @@
       "review_state": "Admitted",
       "sha256": null,
       "source": "workspace:open-scribe-asr"
+    },
+    {
+      "binary_path": null,
+      "id": "cargo:open-scribe-bindgen@0.0.0|workspace:open-scribe-bindgen",
+      "included_targets": [],
+      "kind": "workspace-rust",
+      "license": "MIT",
+      "obligation": "MIT repository license",
+      "review_state": "Admitted",
+      "sha256": null,
+      "source": "workspace:open-scribe-bindgen"
     },
     {
       "binary_path": null,
