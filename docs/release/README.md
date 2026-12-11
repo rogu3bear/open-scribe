@@ -12,7 +12,9 @@ progress, the signing identity changes, or the library location is uncertain.
 1. Qualify a clean commit using the [contributor gate](../../CONTRIBUTING.md#local-proof).
    Keep its logs, record and exact-tree independent review. After merge,
    verify both main tips, ancestry and tree. Qualify the landed SHA in a new
-   directory. Preserve the old receipts. Run the synthetic offline check
+   directory. Preserve the old receipts. Test synthetic import, review,
+   reopen, export and live phrase accessibility only in isolated proof hosts.
+   Run the synthetic offline check
    below and record any hold separately. A failed check precludes an
    offline claim.
 2. For the ordinary app, use a fresh build directory and the landed checkout.
@@ -26,7 +28,9 @@ progress, the signing identity changes, or the library location is uncertain.
    team, CDHash, entitlements and Meet pairing state. Keep a verified archive
    of the prior signed bundle outside Launch Services. Confirm a recoverable
    library backup before any data migration. Do not move recordings, clear
-   privacy grants or log conversation content.
+   privacy grants or log conversation content. If the prior app is unsandboxed
+   or its signing requirement differs, leave it installed and plan a separate
+   library migration before attempting an upgrade.
 4. If paired, quit normally and use the [Meet instructions](../product/MEET_TAB_RECORDING.md)
    to remove the old pairing against the old app before swapping. The relay
    pins the signed app hash. Run `script/install_app.sh /absolute/path/OpenScribeApp.app`.
@@ -34,9 +38,10 @@ progress, the signing identity changes, or the library location is uncertain.
    requests normal Quit and checks registration after atomic replacement.
    Re-pair against the installed app before testing Meet.
 5. Read back the sole registered path, running executable, signature, team,
-   entitlements and signed digest. Verify the library opens, a synthetic
-   sample can be imported, reviewed, reopened and exported, and selectable
-   live phrases expose updated accessibility labels. Check for new crashes.
+   entitlements and signed digest. Verify that the ordinary library opens
+   and the Sources panel opens and closes. Check the Meet listener and new
+   crash reports. Keep the [ordinary library](../../SUPPORT.md#storage-and-recovery)
+   free of test data.
    Actual two-person audibility, device changes, revocation, forced recovery
    and two-hour synchronization require separate attended proof.
 6. On failure, inspect the installed path and any reported recovery directory

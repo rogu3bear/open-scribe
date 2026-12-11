@@ -22,6 +22,14 @@ sign_local_bundle() {
 	verify_local_policy "$app" "$policy"
 }
 
+compatible_local_install() {
+	local prior="$1" staged="$2" policy="$3" requirement
+	verify_local_policy "$prior" "$policy" || return 1
+	requirement="$(/usr/bin/codesign -d -r- "$staged" 2>&1 | sed -n 's/^designated => //p')" || return 1
+	[[ "$requirement" == *"identifier \"$bundle_id\""* && "$requirement" == *"anchor apple generic"* ]] || return 1
+	/usr/bin/codesign --verify --strict -R="$requirement" "$prior"
+}
+
 lock_local_installation() {
 	# Hold the same advisory lock across install, uninstall and their children.
 	exec 9>>"$(dirname "$1")/.open-scribe-local-install.lock" || return 1
@@ -88,6 +96,11 @@ install_local_copy() (
 	trap 'if [[ "$keep_backup" == true ]]; then echo "INSTALL_RECOVERY_DIRECTORY $stage" >&2; else rm -rf "$stage"; fi' EXIT
 	ditto "$source" "$staged" || return 1
 	"$scripts/sign_local_app.sh" "$staged" || return 1
+	if [[ "$operation" == swap ]] &&
+		! compatible_local_install "$destination" "$staged" "$scripts/../apps/macos/Support/OpenScribe.entitlements"; then
+		printf '%s\n' 'INSTALL_RED: existing signature or sandbox differs. Check library migration before replacing this app.' >&2
+		return 1
+	fi
 	xcrun swiftc "$scripts/replace_local_app.swift" -o "$stage/replace" || return 1
 	prior_registrations=$(registered_copies) || return 1
 	quit_registered_copies || return 1

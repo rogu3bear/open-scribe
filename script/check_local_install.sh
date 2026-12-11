@@ -10,7 +10,9 @@ fixture="$root/unsigned-development-build"
 xcrun swiftc "$repo_scripts/replace_local_app.swift" -o "$fixture"
 /usr/bin/codesign --force --sign - --options runtime "$fixture"
 if verify_local_policy "$fixture" "$policy" 2>/dev/null; then exit 1; fi
+if compatible_local_install "$fixture" "$fixture" "$policy" 2>/dev/null; then exit 1; fi
 sign_local_bundle "$fixture" - "$policy"
+if compatible_local_install "$fixture" "$fixture" "$policy" 2>/dev/null; then exit 1; fi
 /usr/bin/codesign --force --sign - --entitlements "$policy" "$fixture"
 if verify_local_policy "$fixture" "$policy"; then exit 1; fi
 printf '%s\n' 'LOCAL_SIGNING_POLICY_GREEN'
@@ -29,14 +31,19 @@ chmod +x "$root/scripts/sign_local_app.sh"
 export INSTALL_FIXTURE
 lsregister=/usr/bin/true
 registered_copies() { echo "$destination"; }
-quit_registered_copies() { [[ "$INSTALL_FIXTURE" != quit ]]; }
+compatible_local_install() { [[ "$INSTALL_FIXTURE" != legacy ]]; }
+quit_registered_copies() {
+	touch "$root/quit-requested"
+	[[ "$INSTALL_FIXTURE" != quit ]]
+}
 register_installed_copy() { [[ "$INSTALL_FIXTURE" != registration ]]; }
 ditto() {
 	[[ "$INSTALL_FIXTURE" != copy ]] || return 11
 	/usr/bin/ditto "$@"
 }
-for INSTALL_FIXTURE in copy sign quit registration; do
+for INSTALL_FIXTURE in copy sign legacy quit registration; do
 	if install_local_copy "$root/source.app" "$destination" "$root/scripts"; then exit 1; fi
+	if [[ "$INSTALL_FIXTURE" == legacy ]]; then [[ ! -e "$root/quit-requested" ]]; fi
 	[[ $(cat "$destination/version") == original && ! -f "$destination/signature" ]]
 done
 INSTALL_FIXTURE=success
