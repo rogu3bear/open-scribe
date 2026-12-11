@@ -77,6 +77,11 @@ permission, hardware, perceptual playback or two-hour synchronization matrix.
 Its candidate record binds SHA, tree, executable, debug dylib, Info.plist, Rust
 library, test executable, test-run description, and build log. A new candidate
 directory is required for a build; existing evidence is never overwritten.
+After the full contributor check, the standard candidate directory keeps one
+build for each of the three most recently checked commits, including the
+current one. Old failed build directories with recognizable candidate records
+or check logs are eligible for removal. Open release records protect their
+candidates, and running or locked candidates are skipped until a later check.
 
 Runtime consumers accept `--candidate "$candidate"` and never build:
 `--verify-recording`, `--foundational-workflow`, `--m1-dual-source-runtime`, and
