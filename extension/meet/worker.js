@@ -14,7 +14,8 @@ chrome.action.onClicked.addListener((tab) => {
     return badge(tab.id, "!", "Open a Google Meet call, then click Record playing Meet audio.");
   }
   if (tab.mutedInfo?.muted) return badge(tab.id, "!", "Unmute this Meet tab before recording.");
-  const session = { tabId: tab.id, url: tab.url, phase: "preparing", nextSequence: 0, nextAck: 0 };
+  const session = { tabId: tab.id, url: tab.url, phase: "preparing", nextSequence: 0, nextAck: 0,
+    peak: 0, maxAckGapMs: 0 };
   active = session;
   badge(tab.id, "…", "Checking for playing Meet audio…");
   deadline(session, 5_000, "Chrome could not prepare the Meet audio in time.");
@@ -23,14 +24,14 @@ chrome.action.onClicked.addListener((tab) => {
 
 chrome.tabs.onUpdated.addListener((tabId, info) => {
   if (active?.tabId !== tabId) return;
-  if (info.mutedInfo?.muted) return stop(active, "The Meet tab was muted.");
+  if (info.mutedInfo?.muted) return stop(active, "The Meet tab was muted.", "muted");
   if (info.status === "loading" || (info.url && info.url !== active.url)) {
-    stop(active, "The Meet document navigated.");
+    stop(active, "The Meet document navigated.", "navigation");
   }
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
-  if (active?.tabId === tabId) stop(active, "The Meet tab closed.");
+  if (active?.tabId === tabId) stop(active, "The Meet tab closed.", "closed");
 });
 
 async function prepare(session) {
@@ -58,7 +59,10 @@ async function prepare(session) {
 
 function fromDocument(session, message) {
   if (active !== session || session.phase === "stopping") return;
-  if (message?.type === "failed") return stop(session, shortMessage(message.message, "Meet audio stopped."));
+  if (message?.type === "failed") {
+    return stop(session, shortMessage(message.message, "Meet audio stopped."),
+      message.overrun === true ? "overrun" : "document");
+  }
   if (message?.type === "prepared" && session.phase === "preparing") return openNative(session);
   if (message?.type !== "audio" || session.phase !== "streaming") {
     return stop(session, "Chrome sent Meet audio outside the capture session.");
@@ -66,10 +70,11 @@ function fromDocument(session, message) {
   const { sequence, pcm } = message;
   if (sequence !== session.nextSequence || typeof pcm !== "string" || pcm.length !== packetLength
       || !/^[A-Za-z0-9+/]+={0,2}$/.test(pcm) || session.nextSequence - session.nextAck >= scope.packetCredits) {
-    return stop(session, "Chrome returned invalid or out-of-order Meet audio.");
+    return stop(session, "Chrome returned invalid or out-of-order Meet audio.", "packet");
   }
   if (session.nextSequence === session.nextAck) session.lastAck = performance.now();
   session.nextSequence += 1;
+  session.peak = Math.max(session.peak, session.nextSequence - session.nextAck);
   session.lastAudio = performance.now();
   try { session.native.postMessage({ type: "audio", sequence, pcm }); }
   catch { stop(session, "Open Scribe stopped receiving Meet audio."); }
@@ -114,11 +119,13 @@ function fromNative(session, message) {
   if (message?.type === "ack" && session.phase === "streaming"
       && message.sequence === session.nextAck && session.nextAck < session.nextSequence) {
     session.nextAck += 1;
-    session.lastAck = performance.now();
+    const now = performance.now();
+    session.maxAckGapMs = Math.max(session.maxAckGapMs, Math.round(now - session.lastAck));
+    session.lastAck = now;
     tellDocument(session, { type: "credit" });
     return;
   }
-  stop(session, "Open Scribe returned an unexpected capture response.");
+  stop(session, "Open Scribe returned an unexpected capture response.", "reply");
 }
 
 function tellDocument(session, message) {
@@ -133,9 +140,9 @@ function tellDocument(session, message) {
 
 function watchAudio(session) {
   const now = performance.now();
-  if (now - session.lastAudio > 2_000) stop(session, "Chrome stopped supplying Meet audio.");
+  if (now - session.lastAudio > 2_000) stop(session, "Chrome stopped supplying Meet audio.", "audioTimeout");
   else if (session.nextAck < session.nextSequence && now - session.lastAck > 2_000) {
-    stop(session, "Open Scribe stopped accepting Meet audio.");
+    stop(session, "Open Scribe stopped accepting Meet audio.", "ackTimeout");
   }
 }
 
@@ -144,7 +151,7 @@ function deadline(session, milliseconds, reason) {
   session.deadline = setTimeout(() => stop(session, reason), milliseconds);
 }
 
-function stop(session, reason) {
+function stop(session, reason, code = "connection") {
   if (active !== session || session.phase === "stopping") return;
   session.phase = "stopping";
   session.reason = reason;
@@ -153,7 +160,12 @@ function stop(session, reason) {
   session.content?.disconnect();
   if (!session.native) return finish(session, reason);
   try {
-    session.native.postMessage({ type: reason ? "interrupted" : "stop" });
+    // Only counters and fixed codes cross the bridge. Never send the title,
+    // URL, document error text or media in terminal diagnostics.
+    const pending = session.nextSequence > session.nextAck;
+    session.native.postMessage({ type: reason ? "interrupted" : "stop", reason: reason ? code : "user",
+      sent: session.nextSequence, acked: session.nextAck, peak: session.peak,
+      gapMs: Math.max(session.maxAckGapMs, pending ? Math.round(performance.now() - session.lastAck) : 0) });
     session.deadline = setTimeout(() => finish(session, reason || "Open Scribe did not confirm Stop."), 5_000);
   } catch {
     finish(session, reason || "The Open Scribe connection closed.");

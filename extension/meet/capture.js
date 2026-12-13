@@ -143,7 +143,7 @@
     sendPacket(data) {
       if (this.phase !== "running") return;
       if (data.type === "overrun") {
-        this.fail("Open Scribe did not accept Meet audio quickly enough.");
+        this.fail("Open Scribe did not accept Meet audio quickly enough.", true);
         return;
       }
       if (data.type !== "pcm" || data.buffer.byteLength !== scope.packetSamples * 2) {
@@ -158,9 +158,9 @@
       }
     }
 
-    fail(message) {
+    fail(message, overrun = false) {
       if (this.phase === "finished") return;
-      try { this.port.postMessage({ type: "failed", message }); } catch { /* Connection closed. */ }
+      try { this.port.postMessage({ type: "failed", message, overrun }); } catch { /* Connection closed. */ }
       this.finish();
     }
 

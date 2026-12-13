@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { lstatSync, realpathSync, writeFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { basename, dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 const base = process.env.OPEN_SCRIBE_MEET_BRIDGE_DIR;
 assert(base, 'Missing isolated test root');
@@ -22,4 +23,30 @@ const connection = createConnection(path);
 connection.on('error', error => { console.error(error.message); process.exitCode = 1; process.stdin.destroy(); });
 connection.on('close', () => process.stdin.destroy());
 process.stdin.pipe(connection);
-connection.pipe(process.stdout);
+if (process.env.OPEN_SCRIBE_MEET_DELAY_ACK !== '1') {
+  connection.pipe(process.stdout);
+} else {
+  // Delay only the return path. Keep accepting Chrome audio and preserve
+  // native frame order, even for fragmented or coalesced socket reads.
+  let pending = Buffer.alloc(0);
+  for await (const chunk of connection) {
+    pending = Buffer.concat([pending, chunk]);
+    while (pending.length >= 4) {
+      const size = pending.readUInt32LE();
+      assert(size > 0 && size <= 16384);
+      if (pending.length < size + 4) break;
+      const frame = pending.subarray(0, size + 4);
+      pending = pending.subarray(frame.length);
+      const { type, sequence } = JSON.parse(frame.subarray(4));
+      if (type === 'ack' && sequence === 520) {
+        const start = performance.now();
+        await sleep(550);
+        const elapsedMs = Math.round(performance.now() - start);
+        writeFileSync(join(root, 'delayed-ack.json'), JSON.stringify({ sequence, elapsedMs }),
+          { flag: 'wx', mode: 0o600 });
+      }
+      process.stdout.write(frame);
+    }
+  }
+  assert.equal(pending.length, 0);
+}

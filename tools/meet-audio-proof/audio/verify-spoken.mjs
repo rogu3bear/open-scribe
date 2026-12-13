@@ -107,5 +107,11 @@ const tracks = saved.tracks.map(track => {
 });
 const report = {result: 'passed', playback: browser.playbackChange, continuity, received, tracks, thresholds,
   positiveControlDbFS: positiveDbFS, scope: 'Disposable WebRTC peers, simulated playback devices and a generated microphone'};
+if (process.env.OPEN_SCRIBE_MEET_DELAY_ACK === '1') {
+  const delay = json('delayed-ack.json');
+  assert.equal(delay.sequence, 520);
+  assert(Number.isFinite(delay.elapsedMs) && delay.elapsedMs >= 540, 'Missing return-path stall');
+  report.delayedAck = delay;
+}
 writeFileSync(join(root, 'sound-check.json'), JSON.stringify(report, null, 2) + '\n');
 console.log(JSON.stringify(report, null, 2));

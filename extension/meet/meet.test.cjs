@@ -148,3 +148,43 @@ test("worklet writes monotonic capped PCM16 LE and stops on credit exhaustion", 
   assert.equal(worklet.process(block), false);
   assert.equal(output[2].type, "overrun");
 });
+
+test("a delayed durable ack preserves every packet and reports the peak backlog", async () => {
+  const h = browser();
+  await prepare(h);
+  const scope = h.context.openScribeMeetScope;
+  const pcm = Buffer.alloc(scope.packetSamples * 2).toString("base64");
+  // Stall the return path for 550 ms, then return the ordered receipts.
+  const burst = 1 + Math.ceil(0.55 * scope.sampleRate / scope.packetSamples);
+  for (let sequence = 0; sequence < burst; sequence++) {
+    h.tab.onMessage.emit({ type: "audio", sequence, pcm });
+    assert.equal(h.native.sent.at(-1).sequence, sequence);
+  }
+  for (let sequence = 0; sequence < burst; sequence++) h.native.onMessage.emit({ type: "ack", sequence });
+  assert.equal(h.tab.sent.filter(m => m.type === "credit").length, burst);
+  h.click.emit({ id: 7, active: true, url: meet });
+  const end = h.native.sent.at(-1);
+  assert.equal(end.type, "stop");
+  assert.equal(end.sent, burst);
+  assert.equal(end.acked, burst);
+  assert.equal(end.peak, burst);
+});
+
+test("a sustained stall remains bounded and never fabricates an ack", async () => {
+  const h = browser();
+  await prepare(h);
+  const { packetSamples, packetCredits } = h.context.openScribeMeetScope;
+  assert.ok(packetCredits * packetSamples <= 48_000);
+  const pcm = Buffer.alloc(packetSamples * 2).toString("base64");
+  for (let sequence = 0; sequence < packetCredits; sequence++) {
+    h.tab.onMessage.emit({ type: "audio", sequence, pcm });
+  }
+  h.tab.onMessage.emit({ type: "failed", overrun: true, message: "private text" });
+  const end = h.native.sent.at(-1);
+  assert.equal(end.type, "interrupted");
+  assert.equal(end.reason, "overrun");
+  assert.equal(end.peak, packetCredits);
+  assert.equal(end.acked, 0);
+  assert.equal(JSON.stringify(end).includes("private text"), false);
+  assert.equal(h.tab.sent.some(m => m.type === "credit"), false);
+});

@@ -6,6 +6,17 @@ import XCTest
 
 @MainActor
 final class MeetTabRecordingTests: XCTestCase {
+  func testMeetTerminalDiagnosticsUseOnlyKnownReasonsAndCounters() {
+    XCTAssertEqual(MeetTabConnection.browserEnd(type: "interrupted", reason: "overrun"), .overrun)
+    for reason in [nil, "private text", "user", "writeFailure"] {
+      XCTAssertEqual(MeetTabConnection.browserEnd(type: "interrupted", reason: reason), .interrupted)
+    }
+    let record = "stage=meet-terminal detail=meet_end=overrun sequence=528 write_ms=2 sent=528 acked=520 peak=8 ack_gap_ms=401"
+    XCTAssertEqual(DiagnosticPrivacy.sanitize(category: "CaptureProof", message: record).message, record)
+    XCTAssertEqual(DiagnosticPrivacy.sanitize(category: "CaptureProof",
+      message: "meet_end=private sent=secret").message, "meet_end=redacted sent=redacted")
+  }
+
   func testMeetPortRecordsTwoTracksAndRestoresThePreviousSelection() async throws {
     try await recordTwoTracks(ending: "stop")
   }

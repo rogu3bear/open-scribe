@@ -17,6 +17,7 @@ enum DiagnosticPrivacy {
     "milliseconds", "from", "to", "session", "code", "current", "saved", "count", "ready",
     "model", "result", "tracks", "segments", "phase", "origin", "redacted",
     "expected_channels", "actual_channels", "expected_frames", "actual_frames",
+    "meet_end", "sent", "acked", "peak", "ack_gap_ms", "write_ms",
   ]
   // This is a log vocabulary, not a substring blacklist. Free text and unknown
   // upstream values have no diagnostic standing, even when short and path-free.
@@ -123,6 +124,10 @@ enum DiagnosticPrivacy {
       safeValue = value == "true" || value == "false" ? value : "redacted"
     case "origin":
       safeValue = CaptureStopOrigin(rawValue: value) == nil ? "redacted" : value
+    case "meet_end":
+      safeValue = MeetEndReason(rawValue: value) == nil ? "redacted" : value
+    case "sent", "acked", "peak", "ack_gap_ms", "write_ms":
+      safeValue = unsigned(value) ? value : "redacted"
     case "rust_core_version":
       safeValue = metadata(value, pattern: "^[0-9]+\\.[0-9]+\\.[0-9]+$")
     case "single_instance_failure":
@@ -180,8 +185,14 @@ enum CaptureStopOrigin: String, Sendable {
 /// `stage=` values of the CaptureProof category. Proof scripts read
 /// `requested`, `capturing`, `saved` and `failed`.
 enum CaptureProofStage: String, CaseIterable, Sendable {
+  case meetTerminal = "meet-terminal"
   case requested, capturing, saved, failed, phase, mixdown
   case stopRequested = "stop-requested"
+}
+
+enum MeetEndReason: String, Sendable {
+  case user, interrupted, overrun, document, muted, navigation, closed, packet, reply, connection
+  case audioTimeout, ackTimeout, socketEOF, socketRead, socketTimeout, invalidFrame, writeFailure, clockDrift
 }
 
 /// `stage=` values of the RecoveryProof category. Proof scripts read the

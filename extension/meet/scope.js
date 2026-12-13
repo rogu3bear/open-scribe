@@ -5,7 +5,9 @@ globalThis.openScribeMeetScope = Object.freeze({
   port: "open-scribe-meet-capture",
   sampleRate: 48_000,
   packetSamples: 2_400,
-  packetCredits: 8,
+  // One second (96 KB of PCM) absorbs a brief durable-write or reply stall.
+  // The worklet still stops at exhaustion, before the 2 s liveness deadline.
+  packetCredits: 20,
   accepts(value) {
     try {
       const url = new URL(value);

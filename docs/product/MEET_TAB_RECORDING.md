@@ -20,6 +20,17 @@ The check starts two local WebRTC peers, a competing audio tab and a separate Op
 
 The test uses a disposable Chrome profile, simulated audio outputs, a generated microphone and a local test bridge. Google’s hosted Meet service, physical Bluetooth playback and phone-network audibility require separate evidence.
 
+For the backpressure regression, run `OPEN_SCRIBE_MEET_DELAY_ACK=1 bash script/check_meet_sound.sh`.
+The disposable relay delays acknowledgment 520 by 550 ms. The same speech,
+continuity and isolation checks must pass and the report must include the delay.
+Look for `stage=meet-terminal` in the native test log. Compare the native packet
+count (`sequence`) with `sent`, the acknowledgments seen by Chrome (`acked`),
+the maximum outstanding count (`peak`), the longest wait for a reply while
+audio was pending (`ack_gap_ms`) and the slowest native write (`write_ms`).
+The extension allows up to 20 outstanding 50 ms packets. In a sudden failure
+up to one second of audio may still await confirmation. Exhaustion stops the
+recording and reports `overrun`. Acknowledgment still requires a durable write.
+
 ## Component checks
 
 Run `node --test extension/meet/meet.test.cjs`, `bash script/check_meet_relay.sh`, and the hosted `MeetTabRecordingTests` suite. For the browser audio check, run the following from the checkout with the path to the Chrome for Testing executable.
