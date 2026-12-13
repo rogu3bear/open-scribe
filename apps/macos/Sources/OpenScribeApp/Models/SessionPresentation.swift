@@ -219,16 +219,17 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
     captureRecoveryIsolated = native.captureRecoveryIsolated
     preservedAudio = native.preservedAudio
     canMoveToTrash = native.canMoveToTrash
-    let recording =
-      native.lifecycle == .recording && !native.captureRecoveryIsolated
-      && native.journalDurable && native.mediaFilesOpen
-      && native.sources.contains { $0.lifecycle == .capturing }
-    recordingHealth = recording ? native.health : nil
+    // One source can have durable samples while the session waits for another.
+    let canConfirmSources =
+      (native.lifecycle == .preparing || native.lifecycle == .recording)
+      && !native.captureRecoveryIsolated && native.journalDurable && native.mediaFilesOpen
     sources = native.sources.map { source in
       RuntimeSourcePresentation(
         kind: source.kind, name: source.displayName,
-        lifecycle: !recording && source.lifecycle == .capturing ? nil : source.lifecycle)
+        lifecycle: !canConfirmSources && source.lifecycle == .capturing ? nil : source.lifecycle)
     }
+    let recording = native.lifecycle == .recording && sources.contains { $0.lifecycle == .capturing }
+    recordingHealth = recording ? native.health : nil
     playableMedia = native.playableMedia.map(RuntimePlayableMediaPresentation.init(native:))
     transcript = RuntimeTranscriptPresentation(native: native.transcript)
   }

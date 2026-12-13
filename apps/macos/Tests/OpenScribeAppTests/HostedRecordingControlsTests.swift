@@ -1154,6 +1154,15 @@ import XCTest
       liveStatus: harness.controller.statusText)
     XCTAssertFalse(waitingMenu.text.hasPrefix("Recording"))
     XCTAssertFalse(waiting.isRecording)
+    XCTAssertNil(waiting.captureStatus.timer)
+    store.refresh()
+    let live = CompactLiveView(store: store, liveRecording: harness.controller)
+    let namesBothSources = await waitUntil(timeoutNanoseconds: 2_000_000_000) {
+      let status = live.accessibilityStatus
+      return status.hasPrefix("Starting") && status.contains("Mac microphone: Capturing")
+        && status.contains("Mac system audio: Ready")
+    }
+    XCTAssertTrue(namesBothSources, live.accessibilityStatus)
     let stopReady = await waitUntil(timeoutNanoseconds: 5_000_000_000) {
       host.layoutSubtreeIfNeeded()
       window.displayIfNeeded()

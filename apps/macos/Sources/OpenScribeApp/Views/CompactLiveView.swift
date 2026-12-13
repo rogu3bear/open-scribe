@@ -102,11 +102,11 @@ struct CompactLiveView: View {
           if let current = store.currentSession {
             let sourceText = current.sources.map { source in
               switch source.lifecycle {
-              case .capturing:
+              case .capturing where current.recordingHealth != nil:
                 current.isDegradedRecording ? "\(source.name) continues" : source.name
               case .failed: "\(source.name) stopped"
               case nil: "\(source.name) unconfirmed"
-              case .required, .opening, .open, .sealed, .unavailable:
+              case .required, .opening, .open, .capturing, .sealed, .unavailable:
                 "\(source.name): \(source.stateText)"
               }
             }.joined(separator: "  ·  ")
@@ -234,7 +234,10 @@ struct CompactLiveView: View {
   var accessibilityStatus: String {
     var base = status.accessibilityText
     if liveRecording.phase != .requestingPermission, let current = store.currentSession {
-      let otherSources = current.sources.filter { $0.lifecycle != .capturing }
+      // Only a confirmed recording already names its capturing sources in the status.
+      let otherSources = current.sources.filter {
+        current.recordingHealth == nil || $0.lifecycle != .capturing
+      }
       if !otherSources.isEmpty {
         let details = otherSources.map { "\($0.name): \($0.stateText)" }
         base += ". " + details.joined(separator: ", ") + "."
