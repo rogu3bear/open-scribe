@@ -1,32 +1,31 @@
 # Open Scribe North Star
 
-> **Budget:** 300 words. This is a compact projection of the founding PRD, not a replacement for it.
+## What I want from the app
 
-## Mission
+I want to hit Record and stay in the conversation. Show me what you’re picking
+up from my mic and my Mac. If my headphones drop, tell me what’s still
+recording. Let me find who said what, hear the original and copy the words
+I need. A recording I drop in should take me to the same place.
 
-Open Scribe helps demanding individual Mac operators preserve conversations as recoverable local evidence and review what mattered while retaining capture authority and distinguishing model output from fact.
+## How we’ll know
 
-## Problem
+1. Start in at most two actions. Show each source. Keep playable audio through
+   a crash or a failed transcription.
+2. Reopen, search, check a timestamp, correct a speaker and export offline
+   without an account or language model for summaries.
+3. Link conclusions to evidence and preserve corrections. Keep screen
+   observation optional, visible and bounded. Discard raw frames by default.
+4. Test local processing with the network blocked. Ask before sharing each
+   kind of content. Explain retention, backup and deletion. Keep conversation
+   content out of diagnostics.
+5. Verify signing, notarization, recovery and offline use on the exact public
+   download. See the [founding acceptance measures](docs/product/FOUNDING_PRD.md).
 
-- Conversations are easy to lose; upload-first tools obscure capture scope, retention, and provider access.
-- Transcripts alone do not establish decisions; summaries need source links.
-- Intelligence can be recomputed, but missing audio cannot.
+## Scope
 
-## Observable success
-
-1. Recording starts deliberately in at most two interactions. Active capture and its sources remain visible; forced termination leaves recoverable playable media.
-2. Local playback, timestamped transcript, speaker review, search, and export work without an account or enabled LLM.
-3. Every material derived claim navigates to supporting or contradicting evidence and preserves human adjudication.
-4. Local-only mode continues offline and passes network-denial testing; remote providers receive only explicitly authorized data categories.
-5. Optional visual context remains visibly scoped, sparse, revocable, and pixel-discarding by default across multiple displays.
-6. Retention, export, deletion scope, and backup/provider limits are explicit; cancelling deletion preserves data. Logs and diagnostics report operational state without conversation content.
-7. The exact public macOS artifact passes signing, notarization, recovery, offline, and canonical-download verification. Source qualification alone does not establish release.
-
-## Non-goals
-
-- Hidden capture, meeting bots, autonomous actions, cloud-required recording, team workspaces, or a SaaS dashboard.
-- Initial Windows, Linux, iOS, browser-extension, Mac App Store, or plugin-platform support.
-- Treating AI interpretation as primary evidence.
+A personal Mac app. No hidden recording, meeting bots, autonomous actions,
+cloud requirement or team dashboard. [ADR 0020](docs/architecture/0020-meet-tab-capture.md)
+allows the optional Meet extension for local development and attended testing.
 
 ## Evidence of intent
 

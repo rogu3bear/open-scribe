@@ -6,21 +6,14 @@ import Foundation
 /// speaker turn. Rust renders the turns, Draft text included; this adds the
 /// reader's locale and the Draft notice.
 enum ConversationClipboard {
-  struct Options: Equatable, Sendable {
-    var timestamps = true
-  }
-
-  /// `recordingElapsed` heads a recording still in progress with its timer
-  /// instead of a date and length.
   static func text(
-    _ conversation: NativeConversationText, title: String, recordingElapsed: String? = nil,
+    _ conversation: NativeConversationText, title: String, liveStatus: String? = nil,
     locale: Locale = .current, timeZone: TimeZone = .current
   ) -> String {
     var lines = [title]
     var facts: [String] = []
-    if let recordingElapsed {
-      facts.append("Recording in progress")
-      facts.append(recordingElapsed)
+    if let liveStatus {
+      facts.append(liveStatus)
     } else {
       if conversation.createdAtMs > 0 {
         let date = Date(timeIntervalSince1970: Double(conversation.createdAtMs) / 1_000)
@@ -51,12 +44,6 @@ enum ConversationClipboard {
   }
 
   static let failureAnnouncement = "The conversation could not be copied."
-
-  @discardableResult
-  static func copy(_ text: String, to pasteboard: NSPasteboard = .general) -> Bool {
-    pasteboard.clearContents()
-    return pasteboard.setString(text, forType: .string)
-  }
 }
 
 extension TranscriptLibraryModel {
@@ -67,11 +54,11 @@ extension TranscriptLibraryModel {
   /// caller may show, or nil when nothing was copied.
   @discardableResult
   func copyConversation(
-    _ session: RuntimeSessionPresentation, options: ConversationClipboard.Options = .init()
+    _ session: RuntimeSessionPresentation, timestamps: Bool = true,
+    to pasteboard: NSPasteboard = .general
   ) async -> String? {
     let title = ConversationIdentityPresentation.title(for: session)
     let sessionId = session.sessionId
-    let timestamps = options.timestamps
     do {
       let library = try await connectedLibrary()
       let conversation = try await StructuredNativeIO.read {
@@ -80,8 +67,11 @@ extension TranscriptLibraryModel {
       guard conversation.turnCount > 0 else { throw CocoaError(.featureUnsupported) }
       let text = ConversationClipboard.text(
         conversation, title: title,
-        recordingElapsed: session.lifecycle.isOpenCapture() ? session.timerText : nil)
-      guard ConversationClipboard.copy(text) else { throw CocoaError(.featureUnsupported) }
+        liveStatus: session.lifecycle.isOpenCapture() ? session.captureStatus.statusItemText : nil)
+      pasteboard.clearContents()
+      guard pasteboard.setString(text, forType: .string) else {
+        throw CocoaError(.featureUnsupported)
+      }
       let note = ConversationClipboard.note(conversation)
       if self.sessionId == sessionId {
         AccessibilityAnnouncer.post(note)

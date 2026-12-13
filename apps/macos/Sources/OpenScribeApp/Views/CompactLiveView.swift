@@ -33,16 +33,16 @@ struct CompactLiveView: View {
       ScrollView {
         InterviewColumn {
           VStack(alignment: .leading, spacing: 0) {
-            if let current = store.currentSession {
-              noticeList(current)
+            if store.currentSession != nil {
+              noticeList
                 .padding(.top, 14)
               let events = liveRecording.recorderDetail?.events ?? []
-              HostedList(
-                heading: "Markers", identifier: "Live markers", rows: markerRows(events),
-                lead: .stampText)
-              InterviewRule()
-                .padding(.top, 22)
-                .padding(.bottom, 20)
+              let markers = markerRows(events)
+              if !markers.isEmpty {
+                HostedList(
+                  heading: "Markers", identifier: "Live markers", rows: markers, lead: .stampText)
+                InterviewRule().padding(.vertical, 20)
+              }
               LiveTranscriptColumn(captions: liveRecording.liveCaptions)
               Color.clear.frame(height: 1).id("live-end")
               recordingDetails(events: events)
@@ -100,7 +100,16 @@ struct CompactLiveView: View {
           }
           statusLine
           if let current = store.currentSession {
-            let sourceText = facts(current).joined(separator: " · ")
+            let sourceText = current.sources.map { source in
+              switch source.lifecycle {
+              case .capturing:
+                current.isDegradedRecording ? "\(source.name) continues" : source.name
+              case .failed: "\(source.name) stopped"
+              case nil: "\(source.name) unconfirmed"
+              case .required, .opening, .open, .sealed, .unavailable:
+                "\(source.name): \(source.stateText)"
+              }
+            }.joined(separator: "  ·  ")
             if !sourceText.isEmpty {
               Text(sourceText)
                 .font(Interview.meta)
@@ -120,8 +129,8 @@ struct CompactLiveView: View {
 
   private var status: CaptureStatusPresentation {
     CaptureStatusPresentation.current(
-      session: store.currentSession, snapshotStale: false, livePhase: liveRecording.phase,
-      liveText: liveRecording.statusText)
+      session: store.currentSession, snapshotStale: store.isSnapshotStale,
+      livePhase: liveRecording.phase, liveText: liveRecording.statusText)
   }
 
   /// "● Recording  12:04", the word and the timer always together.
@@ -132,7 +141,7 @@ struct CompactLiveView: View {
         .foregroundStyle(status.tint.color)
       Text(status.text)
         .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(status.tint == .recording ? Interview.ink : Interview.quiet)
+        .foregroundStyle(status.tint == .quiet ? Interview.quiet : Interview.ink)
       if let timer = status.timer {
         Text(timer)
           .font(.system(size: 13, weight: .medium).monospacedDigit())
@@ -141,12 +150,6 @@ struct CompactLiveView: View {
     }
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(accessibilityStatus)
-  }
-
-  private func facts(_ current: RuntimeSessionPresentation) -> [String] {
-    current.sources.map { source in
-      source.lifecycle == .capturing ? source.name : "\(source.name): \(source.stateText)"
-    }
   }
 
   private var actionRow: some View {
@@ -174,17 +177,9 @@ struct CompactLiveView: View {
     }
   }
 
-  /// The window's notices, then the recording's own: interruption, storage,
-  /// live transcript status and context.
-  private func noticeList(_ current: RuntimeSessionPresentation) -> some View {
+  private var noticeList: some View {
     VStack(alignment: .leading, spacing: 0) {
       WindowNoticeList(notices: notices)
-      if let interruption = current.interruptionText {
-        CaptureIssueLabel(message: interruption)
-          .font(Interview.meta)
-          .accessibilityLabel("Needs attention. \(interruption)")
-          .padding(.bottom, 10)
-      }
       HostedText(
         text: storagePressureNotice, identifier: "Storage notice",
         font: .preferredFont(forTextStyle: .callout), maximumLines: 3)
@@ -239,8 +234,11 @@ struct CompactLiveView: View {
   var accessibilityStatus: String {
     var base = status.accessibilityText
     if liveRecording.phase != .requestingPermission, let current = store.currentSession {
-      let sources = current.sources.map { "\($0.name): \($0.stateText)" }.joined(separator: ", ")
-      base += ". \(sources)."
+      let otherSources = current.sources.filter { $0.lifecycle != .capturing }
+      if !otherSources.isEmpty {
+        let details = otherSources.map { "\($0.name): \($0.stateText)" }
+        base += ". " + details.joined(separator: ", ") + "."
+      }
     }
     guard let storagePressureNotice else { return base }
     return "\(base) \(storagePressureNotice)"
@@ -265,6 +263,10 @@ struct LiveTranscriptColumn: View {
           .font(Interview.speech())
           .foregroundStyle(Interview.quiet)
           .fixedSize(horizontal: false, vertical: true)
+      } else {
+        Text(ConversationControlLabels.draftState)
+          .font(Interview.meta)
+          .foregroundStyle(Interview.quiet)
       }
       // Settled lines redraw only when one is added, not with every word.
       SettledLiveLines(lines: settled).equatable()
@@ -276,7 +278,7 @@ struct LiveTranscriptColumn: View {
       }
     }
     .accessibilityElement(children: .contain)
-    .accessibilityLabel("Live transcript")
+    .accessibilityLabel("Draft transcript")
   }
 
   private var emptyText: String {

@@ -1,26 +1,23 @@
 # Open Scribe
 
-Open Scribe is a greenfield, open-source macOS conversation instrument intended to record conversations reliably, preserve local evidence, and connect derived meeting memory back to its sources.
+Open Scribe is a Mac app for recording a conversation, finding who said what
+and playing back the words you want to check.
 
-**Open-source developer preview:** build and verify from source. This preview
-is for contributors working with the pinned toolchains and the isolated,
-unsigned candidate workflow in [Contributing](CONTRIBUTING.md). The default
-candidate checks use synthetic capture; real-device checks require a separate,
-deliberate invocation. There is no supported installer or binary release.
+**Developer preview.** There’s no supported installer yet. The
+[recording and review guide](docs/REVIEW_GUIDE.md) covers microphone choice,
+computer audio, interruptions and copying a transcript. Chrome is optional
+and only needed for [one Meet tab](docs/product/MEET_TAB_RECORDING.md).
 
-The [source repository](https://github.com/rogu3bear/open-scribe) is public and
-repository-authored source code is licensed under [MIT](LICENSE). Reading,
-modifying, and building the source does not require a Developer ID certificate.
-The unsigned contributor workflow below is separate from publishing an
-installable macOS app. Signing and notarization remain requirements for that
-future app distribution; they do not change the open-source license.
+[Build from source](CONTRIBUTING.md) with the pinned tools. The unsigned
+contributor checks use synthetic audio. Real devices require a separate test.
+Recording qualification (M1) is incomplete. See the
+[capability manifest](docs/capabilities/manifest.v1.json) and
+[dated test results](docs/TESTING.md) before relying on a particular build.
 
-> **Repository status: Milestone 0 development proof; M1 remains incomplete.** Current source gives Rust ownership of required-source decisions, lifecycle, shared capture timing, recovery, and the coarse live-and-library snapshot consumed by the native window and menu bar. [Dated runtime evidence](docs/TESTING.md#foundational-recording-workflow) records synthetic and short live dual-source capture, segment rotation, forced termination, unchanged recovered media, and shared native playback on an exact unsigned artifact. Those historical receipts do not qualify a new candidate or prove source-loss continuation, permission revocation, application-scoped selection, two-hour synchronization, transcription, signing, distribution, or public release. Transcript review, search, export, two-phase deletion, and opening a portable package exported on another Mac exist in source with Rust and Swift tests. Local transcription runs in process through whisper.cpp 1.8.3 once the user installs a manifest-verified model from a file they downloaded; its dated receipts are development proof, not an Available capability.
-
-The [founding product contract](docs/product/FOUNDING_PRD.md) owns intent. Start with [AGENTS.md](AGENTS.md) for task routing, [ANCHOR.md](ANCHOR.md) for invariants, and [NORTH_STAR.md](NORTH_STAR.md) for purpose.
-
-For the main library, recording, search, correction, and export controls, see
-the [conversation review guide](docs/REVIEW_GUIDE.md).
+The [source](https://github.com/rogu3bear/open-scribe) is MIT-licensed
+([terms](LICENSE)). A Developer ID is only needed for distribution.
+Start with [the goal](NORTH_STAR.md), [the product requirements](docs/product/FOUNDING_PRD.md)
+and [the contributor instructions](AGENTS.md).
 
 ## Intended architecture
 

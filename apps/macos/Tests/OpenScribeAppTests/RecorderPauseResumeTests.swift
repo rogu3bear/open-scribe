@@ -242,8 +242,8 @@ final class RecorderPauseResumeTests: XCTestCase {
     let microphoneA = MicrophoneDeviceIdentity(uniqueID: "microphone-a", localizedName: "A")
     let microphoneB = MicrophoneDeviceIdentity(uniqueID: "microphone-b", localizedName: "B")
     let microphoneC = MicrophoneDeviceIdentity(uniqueID: "microphone-c", localizedName: " ")
-    var currentDevice = microphoneA
-    let harness = try PauseHarness(microphoneDeviceProbe: { currentDevice })
+    let probe = DeviceProbeBox(device: microphoneA)
+    let harness = try PauseHarness(microphoneDeviceProbe: { probe.device })
     defer { harness.removeFiles() }
     await harness.controller.start()
     try await harness.capture()
@@ -259,7 +259,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     let originalAudioURL = URL(fileURLWithPath: microphone.writer.authorization.absolutePath)
     let originalAudio = try Data(contentsOf: originalAudioURL)
 
-    currentDevice = microphoneB
+    probe.device = microphoneB
     harness.controller.reconnectMicrophone()
     await settle()
     XCTAssertTrue(harness.controller.showsUseThisMicrophone)
@@ -268,7 +268,7 @@ final class RecorderPauseResumeTests: XCTestCase {
 
     // The displayed choice concerned B. The later asynchronous probe sees C.
     harness.controller.confirmDifferentMicrophone()
-    currentDevice = microphoneC
+    probe.device = microphoneC
     await settle()
     XCTAssertTrue(harness.controller.showsUseThisMicrophone, "C needs its own confirmation")
     XCTAssertEqual(harness.controller.replacementMicrophoneName, "Microphone")
@@ -1346,6 +1346,11 @@ final class RecorderPauseResumeTests: XCTestCase {
       "The microphone stopped. System audio is still recording.")
     XCTAssertEqual(harness.controller.failureCode, "capture-writerFailed")
     XCTAssertTrue(harness.controller.showsReconnect)
+    let live = RuntimeSessionPresentation(
+      native: try XCTUnwrap(harness.preparation.runtimeLibrarySnapshot().currentSession))
+    XCTAssertEqual(live.recordingHealth, .degraded)
+    XCTAssertEqual(live.capturingSourcesText, "Mac system audio")
+    XCTAssertNil(live.interruptionText)
     XCTAssertEqual(microphone.stopCount, 1)
     XCTAssertEqual(system.stopCount, 0)
     XCTAssertEqual(
@@ -1462,6 +1467,11 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(harness.controller.statusText, "Recording continues with remaining audio")
     XCTAssertEqual(harness.controller.failureCode, "system-audio-writerFailed")
     XCTAssertFalse(harness.controller.showsReconnect)
+    let live = RuntimeSessionPresentation(
+      native: try XCTUnwrap(harness.preparation.runtimeLibrarySnapshot().currentSession))
+    XCTAssertEqual(live.recordingHealth, .degraded)
+    XCTAssertEqual(live.sources.filter { $0.lifecycle == .capturing }.map(\.kind), [.microphone])
+    XCTAssertNil(live.interruptionText)
     XCTAssertFalse(harness.controller.isMicrophoneRetired)
     XCTAssertEqual(system.stopCount, 1)
     XCTAssertEqual(microphone.stopCount, 0)
@@ -1914,7 +1924,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(microphoneOnly.permission.requestCount, 1)
     XCTAssertEqual(microphoneOnly.captures.systems.count, 0)
     XCTAssertEqual(microphoneOnly.captures.microphones.count, 1)
-    XCTAssertEqual(microphoneOnly.captures.microphones[0].microphoneStartCount, 1)
+    XCTAssertEqual(try XCTUnwrap(microphoneOnly.captures.microphones.first).microphoneStartCount, 1)
     XCTAssertEqual(microphoneOnly.controller.phase, .starting)
     XCTAssertEqual(microphoneOnly.controller.statusText, "Starting microphone…")
     XCTAssertFalse(microphoneOnly.controller.statusText.contains("Screen Recording"))
@@ -1957,7 +1967,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     XCTAssertEqual(screenOnly.permission.requestCount, 1)
     XCTAssertEqual(screenOnly.captures.systems.count, 1)
     XCTAssertEqual(screenOnly.captures.microphones.count, 1)
-    XCTAssertEqual(screenOnly.captures.microphones[0].microphoneStartCount, 1)
+    XCTAssertEqual(try XCTUnwrap(screenOnly.captures.microphones.first).microphoneStartCount, 1)
     XCTAssertEqual(screenOnly.controller.phase, .starting)
     XCTAssertEqual(screenOnly.controller.statusText, "Starting microphone + system audio…")
     XCTAssertFalse(screenOnly.controller.statusText.contains("Screen Recording"))
@@ -1984,7 +1994,7 @@ final class RecorderPauseResumeTests: XCTestCase {
     await bothScreen.release()
     await bothStart.value
     XCTAssertEqual(both.captures.systems.count, 1)
-    XCTAssertEqual(both.captures.microphones[0].microphoneStartCount, 1)
+    XCTAssertEqual(try XCTUnwrap(both.captures.microphones.first).microphoneStartCount, 1)
     XCTAssertEqual(both.controller.statusText, "Starting microphone + system audio…")
     XCTAssertEqual(both.permission.requestCount, 1)
   }

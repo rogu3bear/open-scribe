@@ -1,8 +1,7 @@
 //! The ADR 0008 engine: whisper.cpp 1.8.3, compiled in process from the
 //! source pinned by `whisper-rs-sys` 0.15.0 (Accelerate and Metal, static).
-//! This module is the crate's only unsafe code. It admits three C calls:
-//! load a verified model file, run one full decode of at most one model
-//! window, and read the resulting segments back.
+//! This module isolates the native backend checks, verified model loading,
+//! bounded decoding and segment reads.
 
 use crate::MODEL_SAMPLE_RATE_HZ;
 use crate::recognizer::{
@@ -63,6 +62,23 @@ pub struct WhisperRecognizer {
 // `&mut self`, so one thread uses the context at a time; it is never shared.
 unsafe impl Send for WhisperRecognizer {}
 
+#[cfg(target_os = "macos")]
+fn metal_available() -> bool {
+    // This ggml version can register Metal even when macOS supplies no device.
+    // In that case the working set is zero and allocating a GPU buffer can trap.
+    // SAFETY: the registry owns the returned device for the process lifetime.
+    let device = unsafe {
+        sys::ggml_backend_dev_by_type(sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU)
+    };
+    if device.is_null() {
+        return false;
+    }
+    let (mut free, mut total) = (0, 0);
+    // SAFETY: device is registered and both outputs are valid, distinct locations.
+    unsafe { sys::ggml_backend_dev_memory(device, &mut free, &mut total) };
+    total > 0
+}
+
 impl WhisperRecognizer {
     /// Loads a model the caller has already verified against the checked
     /// manifest. `model_sha256` becomes part of every run identity.
@@ -80,7 +96,10 @@ impl WhisperRecognizer {
             .map_err(|_| WhisperLoadError::UnsupportedPath)?;
         // SAFETY: plain value constructors with no preconditions.
         let mut params = unsafe { sys::whisper_context_default_params() };
-        params.use_gpu = true;
+        #[cfg(target_os = "macos")]
+        {
+            params.use_gpu = metal_available();
+        }
         params.flash_attn = false;
         // SAFETY: `path` is NUL-terminated and outlives the call; whisper.cpp
         // copies what it needs and returns null on any rejection.

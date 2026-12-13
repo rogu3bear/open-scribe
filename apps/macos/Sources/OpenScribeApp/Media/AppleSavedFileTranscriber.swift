@@ -30,9 +30,6 @@ enum AppleSavedFileTranscriber {
     let transcriber = SpeechTranscriber(
       locale: supported, transcriptionOptions: [], reportingOptions: [],
       attributeOptions: [.audioTimeRange])
-    guard await AssetInventory.status(forModules: [transcriber]) == .installed else {
-      throw Failure.languageNotInstalled
-    }
     let audio = try AVAudioFile(forReading: file)
     let analyzer = SpeechAnalyzer(
       modules: [transcriber], options: .init(priority: .utility, modelRetention: .whileInUse))

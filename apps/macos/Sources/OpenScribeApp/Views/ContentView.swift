@@ -150,7 +150,7 @@ struct ContentView: View {
     .onChange(of: store.savedSessions.map(\.sessionId)) { _ in
       synchronizeSelection(preferCurrentSession: false)
     }
-    .onReceive(store.$savedSessions) { sessions in
+    .onReceive(store.$library.map(\.history).removeDuplicates()) { sessions in
       suggestions.considerLibrary(sessions)
     }
     .onReceive(liveRecording.liveCaptions.$lines) { lines in

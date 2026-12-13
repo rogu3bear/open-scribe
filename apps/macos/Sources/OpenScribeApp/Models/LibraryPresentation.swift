@@ -11,6 +11,12 @@ struct LibraryPresentation: Equatable, Sendable {
     var id: String { title }
   }
 
+  /// Rust's current session may be interrupted. History also includes
+  /// interrupted attempts, unlike the filtered lists below.
+  let current: RuntimeSessionPresentation?
+  let history: [RuntimeSessionPresentation]
+  let isStale: Bool
+
   /// The capture in progress.
   let now: RuntimeSessionPresentation?
   /// Stopped recordings that kept audio, newest first.
@@ -33,9 +39,12 @@ struct LibraryPresentation: Equatable, Sendable {
   static let empty = LibraryPresentation(current: nil, saved: [], now: Date())
 
   init(
-    current: RuntimeSessionPresentation?, saved library: [RuntimeSessionPresentation],
-    now date: Date, calendar: Calendar = .current
+    current snapshot: RuntimeSessionPresentation?, saved library: [RuntimeSessionPresentation],
+    now date: Date, calendar: Calendar = .current, isStale: Bool = false
   ) {
+    self.isStale = isStale
+    current = isStale ? nil : snapshot
+    history = library
     let all = (current.map { [$0] } ?? []) + library
     var unique: [RuntimeSessionPresentation] = []
     var seen = Set<String>()

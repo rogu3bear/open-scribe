@@ -22,8 +22,7 @@ struct ConversationActions {
   /// when nothing was copied. The announcement is the same everywhere.
   @discardableResult
   func copy(_ session: RuntimeSessionPresentation, timestamps: Bool = true) async -> String? {
-    await transcripts.copyConversation(
-      session, options: ConversationClipboard.Options(timestamps: timestamps))
+    await transcripts.copyConversation(session, timestamps: timestamps)
   }
 
   // MARK: Play

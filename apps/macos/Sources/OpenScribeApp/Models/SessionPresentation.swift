@@ -3,19 +3,9 @@ import AppKit
 struct RuntimeSourcePresentation: Equatable, Sendable {
   let kind: NativeMediaSourceKind
   let name: String
-  let lifecycle: NativeSourceLifecycle
-
-  init(native: NativeRuntimeSourceSnapshot) {
-    kind = native.kind
-    name = native.displayName
-    lifecycle = native.lifecycle
-  }
-
-  init(kind: NativeMediaSourceKind, name: String, lifecycle: NativeSourceLifecycle) {
-    self.kind = kind
-    self.name = name
-    self.lifecycle = lifecycle
-  }
+  /// A missing value means the session cannot confirm the source's last
+  /// capture report. "Unavailable" is reserved for a known unavailable input.
+  let lifecycle: NativeSourceLifecycle?
 
   var stateText: String {
     switch lifecycle {
@@ -26,6 +16,7 @@ struct RuntimeSourcePresentation: Equatable, Sendable {
     case .failed: "Failed"
     case .sealed: "Saved"
     case .unavailable: "Unavailable"
+    case nil: "Unconfirmed"
     }
   }
 
@@ -201,6 +192,9 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
   let preservedAudio: Bool
   /// Rust's Trash rule for this session's lifecycle and audio.
   let canMoveToTrash: Bool
+  /// A source can outlive the last confirmed write. Only a durable, open
+  /// recording with a surviving source can drive the clock and announcements.
+  let recordingHealth: NativeSessionHealth?
   let sources: [RuntimeSourcePresentation]
   let playableMedia: RuntimePlayableMediaPresentation?
   let transcript: RuntimeTranscriptPresentation
@@ -225,7 +219,16 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
     captureRecoveryIsolated = native.captureRecoveryIsolated
     preservedAudio = native.preservedAudio
     canMoveToTrash = native.canMoveToTrash
-    sources = native.sources.map(RuntimeSourcePresentation.init(native:))
+    let recording =
+      native.lifecycle == .recording && !native.captureRecoveryIsolated
+      && native.journalDurable && native.mediaFilesOpen
+      && native.sources.contains { $0.lifecycle == .capturing }
+    recordingHealth = recording ? native.health : nil
+    sources = native.sources.map { source in
+      RuntimeSourcePresentation(
+        kind: source.kind, name: source.displayName,
+        lifecycle: !recording && source.lifecycle == .capturing ? nil : source.lifecycle)
+    }
     playableMedia = native.playableMedia.map(RuntimePlayableMediaPresentation.init(native:))
     transcript = RuntimeTranscriptPresentation(native: native.transcript)
   }
@@ -255,14 +258,8 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
       "This recording has no saved timing for its audio sources, so it can't be transcribed or exported."
   }
 
-  var isRecording: Bool {
-    !captureRecoveryIsolated && lifecycle == .recording && health == .healthy && journalDurable
-      && mediaFilesOpen
-  }
-
-  var isDegradedRecording: Bool {
-    !captureRecoveryIsolated && lifecycle == .recording && health == .degraded
-  }
+  var isRecording: Bool { recordingHealth == .healthy }
+  var isDegradedRecording: Bool { recordingHealth == .degraded }
 
   var needsAttention: Bool {
     captureRecoveryIsolated || lifecycle == .interrupted || health == .degraded
@@ -289,8 +286,8 @@ struct RuntimeSessionPresentation: Equatable, Sendable, Identifiable {
   /// The sources capturing now, joined for speech: only what this session
   /// records, never a source the selection excluded.
   var capturingSourcesText: String {
-    let names = sources.filter { $0.lifecycle == .capturing }.map(\.name)
-    return names.isEmpty ? "audio" : ListFormatter.localizedString(byJoining: names)
+    let names = sources.filter { $0.lifecycle == .capturing }.map(\.name).sorted()
+    return ListFormatter.localizedString(byJoining: names)
   }
 
   func recoveredTracks(

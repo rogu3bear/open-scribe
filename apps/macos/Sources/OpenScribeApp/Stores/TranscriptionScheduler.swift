@@ -143,9 +143,7 @@ final class TranscriptionScheduler: ObservableObject {
           thermalCritical: pressure.reading.thermalIsCritical)
       }, stop: { preempt in preempt ? speech.preemptForCapture() : speech.cancel() },
       defaults: defaults, maintenanceWarning: { recovery.reportTranscriptMaintenance($0) })
-    store.$savedSessions.sink { [weak self] _ in Task { @MainActor in self?.reconsider() } }.store(
-      in: &subscriptions)
-    store.$currentSession.sink { [weak self] _ in Task { @MainActor in self?.reconsider() } }.store(
+    store.$library.sink { [weak self] _ in Task { @MainActor in self?.reconsider() } }.store(
       in: &subscriptions)
     liveRecording.$phase.sink { [weak self] _ in Task { @MainActor in self?.reconsider() } }.store(
       in: &subscriptions)

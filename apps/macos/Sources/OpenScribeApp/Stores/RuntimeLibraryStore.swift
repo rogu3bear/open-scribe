@@ -21,12 +21,16 @@ final class RuntimeLibraryStore: ObservableObject {
   typealias RenameProvider = @Sendable (String, String) throws -> String
   typealias DeclareProvider = @Sendable (String, [String], String?) throws -> Void
 
-  @Published private(set) var currentSession: RuntimeSessionPresentation?
-  @Published private(set) var savedSessions: [RuntimeSessionPresentation] = []
-  /// The library as every surface lists it, rebuilt with each new snapshot.
+  /// Publish once so no observer sees live audio from a different read.
   @Published private(set) var library = LibraryPresentation.empty
-  @Published private(set) var isSnapshotStale = false
-  @Published private(set) var errorMessage: String?
+  var currentSession: RuntimeSessionPresentation? { library.current }
+  var savedSessions: [RuntimeSessionPresentation] { library.history }
+  var isSnapshotStale: Bool { library.isStale }
+  var errorMessage: String? {
+    isSnapshotStale
+      ? "Open Scribe can't read the library right now. The list shows what it last saw; no recording was changed."
+      : nil
+  }
   /// The result of the last title or details edit, for the workspace notice.
   @Published private(set) var editMessage: String?
   @Published private(set) var editMessageIsFailure = false
@@ -411,15 +415,11 @@ final class RuntimeLibraryStore: ObservableObject {
         // otherwise redraws the whole library while the app is idle. A new day
         // regroups Today and Yesterday.
         guard
-          currentSession != nextCurrent || savedSessions != nextSaved || isSnapshotStale
-            || errorMessage != nil || day != libraryDay
+          currentSession != nextCurrent || savedSessions != nextSaved
+            || isSnapshotStale || day != libraryDay
         else { break }
-        currentSession = nextCurrent
-        savedSessions = nextSaved
         libraryDay = day
         library = LibraryPresentation(current: nextCurrent, saved: nextSaved, now: now)
-        isSnapshotStale = false
-        errorMessage = nil
         noteSnapshotIfChanged(
           current: nextCurrent, saved: nextSaved, milliseconds: milliseconds)
         for message in announcements {
@@ -428,18 +428,12 @@ final class RuntimeLibraryStore: ObservableObject {
       case .failure(let error) where error is CancellationError:
         break
       case .failure:
-        let alreadyFailed = isSnapshotStale && errorMessage != nil
-        currentSession = nil
-        let lastKnown = LibraryPresentation(current: nil, saved: savedSessions, now: Date())
-        if lastKnown != library { library = lastKnown }
-        isSnapshotStale = true
-        errorMessage =
-          "Open Scribe can't read the library right now. The list shows what it last saw; no recording was changed."
-        if !alreadyFailed {
-          loggedSnapshotSignature = ""
-          DiagnosticTiming.note("library_snapshot", milliseconds: milliseconds)
-          AppTelemetry.libraryNote(stage: "snapshot-failed", detail: "code=unavailable")
-        }
+        guard !isSnapshotStale else { break }
+        library = LibraryPresentation(
+          current: nil, saved: savedSessions, now: Date(), isStale: true)
+        loggedSnapshotSignature = ""
+        DiagnosticTiming.note("library_snapshot", milliseconds: milliseconds)
+        AppTelemetry.libraryNote(stage: "snapshot-failed", detail: "code=unavailable")
       }
     }
     if refreshQueued || generation != refreshGeneration {

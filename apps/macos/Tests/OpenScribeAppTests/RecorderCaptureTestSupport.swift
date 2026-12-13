@@ -135,7 +135,8 @@ let microphonePermissionWithdrawnResumingSentence =
 let microphonePermissionWithdrawnContinuingSentence =
   "Microphone access was withdrawn. System audio is still recording."
 
-final class DeviceProbeBox: @unchecked Sendable {
+@MainActor
+final class DeviceProbeBox {
   var device: MicrophoneDeviceIdentity?
   init(device: MicrophoneDeviceIdentity?) { self.device = device }
 }

@@ -184,12 +184,16 @@ final class RecorderMicrophoneRestoreTests: XCTestCase {
       _ = try await captureAndRetire(harness)
       await harness.controller.stop(pausing: true)
       harness.clock.advance(seconds: 1)
+      let previousSystem = try XCTUnwrap(harness.captures.systems.last)
       let restored = try await reconnect(harness)
-      let system = try XCTUnwrap(harness.captures.systems.last)
+      // The mic is constructed before the resumed system source starts.
+      // Its deadline is armed after that start, so only then take the new source.
       await waitUntil { deadlines.count == 1 }
+      let system = try XCTUnwrap(harness.captures.systems.last)
+      XCTAssertFalse(system === previousSystem)
       if systemFirst {
         try system.emit(frames: 48_000, hostTime: harness.clock.now, value: 16384)
-        await settle()
+        await waitUntil { harness.controller.sourcesWithFirstSample.contains(.systemAudio) }
       }
       deadlines.releaseNext()
       await waitUntil { harness.controller.isMicrophoneRetired }
@@ -316,11 +320,12 @@ final class RecorderMicrophoneRestoreTests: XCTestCase {
   }
 
   func testMatchingDeviceNamesStillRequireFreshReplacementApproval() async throws {
-    var current = device
-    let harness = try PauseHarness(microphoneDeviceProbe: { current })
+    let probe = DeviceProbeBox(device: device)
+    let harness = try PauseHarness(microphoneDeviceProbe: { probe.device })
     defer { harness.removeFiles() }
     _ = try await captureAndRetire(harness)
-    current = MicrophoneDeviceIdentity(uniqueID: "restore-b", localizedName: device.localizedName)
+    probe.device = MicrophoneDeviceIdentity(
+      uniqueID: "restore-b", localizedName: device.localizedName)
     harness.controller.reconnectMicrophone()
     await waitUntil { harness.controller.showsUseThisMicrophone }
     XCTAssertEqual(harness.captures.microphones.count, 1)
@@ -333,14 +338,14 @@ final class RecorderMicrophoneRestoreTests: XCTestCase {
   }
 
   func testReturningSelectedDeviceWaitsForExplicitReconnect() async throws {
-    var current: MicrophoneDeviceIdentity? = device
-    let harness = try PauseHarness(microphoneDeviceProbe: { current })
+    let probe = DeviceProbeBox(device: device)
+    let harness = try PauseHarness(microphoneDeviceProbe: { probe.device })
     defer { harness.removeFiles() }
     let original = try await captureAndRetire(harness)
-    current = nil
+    probe.device = nil
     harness.controller.reconnectMicrophone()
     await waitUntil { harness.controller.errorMessage == unavailableMicrophoneSentence }
-    current = device
+    probe.device = device
     original.observe(
       .routeRecovered,
       identity: MicrophoneCaptureIdentity(authorization: original.writer.authorization), sequence: 2

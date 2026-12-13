@@ -4,8 +4,8 @@ import UniformTypeIdentifiers
 
 /// A saved or interrupted conversation, typeset as an interview. The first
 /// viewport answers what it was, who spoke, and how to take it elsewhere:
-/// the title, one line of facts, Copy, Play, and the text. The record behind
-/// it (sources, provenance, exports, events) lives in Details.
+/// the title, one line of facts, Copy, Play, export actions and the text.
+/// Sources, provenance and events live in Details.
 struct ConversationWorkspaceView: View {
   let session: RuntimeSessionPresentation
   @ObservedObject var store: RuntimeLibraryStore
@@ -77,7 +77,7 @@ struct ConversationWorkspaceView: View {
         Toggle(isOn: $showsDetails.animation(.easeOut(duration: 0.2))) {
           Label("Details", systemImage: "sidebar.right")
         }
-        .help(showsDetails ? "Hide Details" : "Show Details: sources, provenance, and exports")
+        .help(showsDetails ? "Hide Details" : "Show audio sources and recording details")
         .keyboardShortcut("i", modifiers: [.command, .option])
       }
     }
@@ -276,8 +276,8 @@ struct ConversationWorkspaceView: View {
       .buttonStyle(.borderedProminent)
       .controlSize(.large)
       .keyboardShortcut("c", modifiers: [.command, .shift])
-      .help("Copy the conversation with names and times, ready to paste (⇧⌘C)")
-      .accessibilityLabel("Copy conversation")
+      .help("Copy the whole transcript (⇧⌘C). Select words and press ⌘C for one quote.")
+      .accessibilityLabel("Copy whole transcript")
       Menu {
         Button("Copy with Timestamps") { copy(timestamps: true) }
         Button("Copy Text Only") { copy(timestamps: false) }

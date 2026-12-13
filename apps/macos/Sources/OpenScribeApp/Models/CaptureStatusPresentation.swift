@@ -102,55 +102,61 @@ struct CaptureStatusPresentation: Equatable, Sendable {
   // MARK: One conversation
 
   init(session: RuntimeSessionPresentation) {
-    let clocked =
-      session.isRecording || session.isDegradedRecording
-      || (session.lifecycle == .paused && !session.captureRecoveryIsolated)
-    let timer = clocked ? DurationText.clock(seconds: session.elapsedSeconds) : nil
-    let spokenLength = clocked ? ", \(DurationText.length(seconds: session.elapsedSeconds))" : ""
-    let attention = SymbolResolver.captureSymbol(for: .recoveryRequired)
-    let degraded = SymbolResolver.captureSymbol(for: .degraded)
+    let recovery = SymbolResolver.captureSymbol(for: .recoveryRequired)
+    let warning = SymbolResolver.captureSymbol(for: .degraded)
+    let starting = SymbolResolver.captureSymbol(for: .starting)
+    let degraded = session.health == .degraded
     if session.didNotRecord {
       self.init("Didn't record", symbol: "minus.circle")
-    } else if session.captureRecoveryIsolated {
-      self.init("Audio couldn't be opened", symbol: attention, tint: .attention)
-    } else if session.lifecycle == .interrupted {
-      self.init("Stopped unexpectedly", symbol: attention, tint: .attention)
-    } else if session.lifecycle == .readyForReview, session.health == .degraded {
-      self.init("Partly saved", symbol: attention, tint: .attention)
-    } else if session.isDegradedRecording {
-      self.init(
-        "Recording — a source stopped", symbol: degraded, tint: .attention, timer: timer,
-        spoken: "Recording \(session.capturingSourcesText); a source stopped\(spokenLength)")
-    } else if session.health == .degraded {
-      let text = Self.lifecycleText(session)
-      self.init(text, symbol: degraded, tint: .attention, timer: timer, spoken: text + spokenLength)
-    } else if session.isRecording {
-      self.init(
-        "Recording", symbol: SymbolResolver.captureSymbol(for: .recording), tint: .recording,
-        timer: timer, spoken: "Recording \(session.capturingSourcesText)\(spokenLength)")
-    } else if let media = session.playableMedia, !media.isPlayable {
-      self.init(media.statusText, symbol: degraded, tint: .attention)
-    } else {
-      let text = Self.lifecycleText(session)
-      let symbol: String =
-        switch session.lifecycle {
-        case .paused: SymbolResolver.pausedCaptureSymbolName
-        case .readyForReview: SymbolResolver.captureSymbol(for: .ready)
-        case .deleted, .interrupted: SymbolResolver.captureSymbol(for: .idle)
-        case .preparing, .recording, .finalizing: SymbolResolver.captureSymbol(for: .starting)
-        }
-      self.init(text, symbol: symbol, timer: timer, spoken: text + spokenLength)
+      return
     }
-  }
+    if session.captureRecoveryIsolated {
+      self.init("Audio couldn't be opened", symbol: recovery, tint: .attention)
+      return
+    }
 
-  private static func lifecycleText(_ session: RuntimeSessionPresentation) -> String {
     switch session.lifecycle {
-    case .preparing, .recording: "Starting…"
-    case .paused: "Paused"
-    case .finalizing: "Saving…"
-    case .interrupted: "Stopped unexpectedly"
-    case .readyForReview: session.recovered ? "Recovered" : "Saved"
-    case .deleted: "Moved to Trash"
+    case .preparing, .finalizing:
+      self.init(
+        session.lifecycle == .preparing ? "Starting…" : "Saving…",
+        symbol: degraded ? warning : starting, tint: degraded ? .attention : .quiet)
+    case .recording:
+      guard let health = session.recordingHealth else {
+        self.init(
+          "Can't confirm recording", symbol: degraded ? warning : starting, tint: .attention)
+        return
+      }
+      let spoken = "Recording \(session.capturingSourcesText)"
+      let length = DurationText.length(seconds: session.elapsedSeconds)
+      switch health {
+      case .healthy:
+        self.init(
+          "Recording", symbol: SymbolResolver.captureSymbol(for: .recording), tint: .recording,
+          timer: session.timerText, spoken: "\(spoken), \(length)")
+      case .degraded:
+        self.init(
+          "Recording — a source stopped", symbol: warning, tint: .attention,
+          timer: session.timerText, spoken: "\(spoken); a source stopped, \(length)")
+      }
+    case .paused:
+      self.init(
+        "Paused", symbol: degraded ? warning : SymbolResolver.pausedCaptureSymbolName,
+        tint: degraded ? .attention : .quiet, timer: session.timerText,
+        spoken: "Paused, \(DurationText.length(seconds: session.elapsedSeconds))")
+    case .interrupted:
+      self.init("Stopped unexpectedly", symbol: recovery, tint: .attention)
+    case .readyForReview:
+      if degraded {
+        self.init("Partly saved", symbol: recovery, tint: .attention)
+      } else if let media = session.playableMedia, !media.isPlayable {
+        self.init(media.statusText, symbol: warning, tint: .attention)
+      } else {
+        self.init(
+          session.recovered ? "Recovered" : "Saved",
+          symbol: SymbolResolver.captureSymbol(for: .ready))
+      }
+    case .deleted:
+      self.init("Moved to Trash", symbol: SymbolResolver.captureSymbol(for: .idle))
     }
   }
 
@@ -166,24 +172,24 @@ struct CaptureStatusPresentation: Equatable, Sendable {
       return
         "Recording stopped unexpectedly, and Open Scribe couldn't open the audio it saved. The files are kept."
     }
+    // A failed source during capture is not a verdict on the saved files.
+    // The live header names the sources and the recorder reports the cause.
+    guard !session.lifecycle.isOpenCapture() else { return nil }
+    let partial = "Part of this recording couldn't be saved. Details lists each source."
+    let stopped = "Recording stopped unexpectedly — the audio up to that point is saved."
     switch session.interruptionReason {
     case .permissionRevoked?:
       return
         "Recording stopped when access to audio was turned off. The audio up to that point is saved."
     case .segmentSealFailed?, .stopWithoutDurableSample?:
-      return "Part of this recording couldn't be saved. Details lists each source."
+      return partial
     case .captureStartFailed?, .firstSampleRejected?:
       return "Recording couldn't start properly. The audio that arrived is saved."
     case .captureFailed?:
-      return session.lifecycle == .readyForReview
-        ? "Part of this recording couldn't be saved. Details lists each source."
-        : "Recording stopped unexpectedly — the audio up to that point is saved."
+      return session.lifecycle == .readyForReview ? partial : stopped
     case nil:
-      if session.lifecycle == .interrupted {
-        return "Recording stopped unexpectedly — the audio up to that point is saved."
-      }
-      return session.health == .degraded
-        ? "Part of this recording couldn't be saved. Details lists each source." : nil
+      if session.lifecycle == .interrupted { return stopped }
+      return session.health == .degraded ? partial : nil
     }
   }
 

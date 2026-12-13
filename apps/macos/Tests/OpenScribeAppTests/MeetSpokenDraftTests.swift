@@ -40,6 +40,11 @@ extension MeetTabRecordingTests {
     guard #available(macOS 26.0, *) else { throw XCTSkip("SpeechAnalyzer requires macOS 26.") }
     let file = URL(fileURLWithPath: path)
     let original = try Data(contentsOf: file)
+    do {
+      _ = try await AppleSavedFileTranscriber.transcribe(
+        file: file, locale: Locale(identifier: "zz-ZZ"))
+      XCTFail("A missing language must not fall back to a different one")
+    } catch AppleSavedFileTranscriber.Failure.languageNotInstalled {}
     let segments = try await AppleSavedFileTranscriber.transcribe(file: file, locale: Locale(identifier: "en-US"))
     XCTAssertFalse(segments.isEmpty)
     XCTAssertTrue(segments.allSatisfy { $0.start >= 0 && $0.end >= $0.start })

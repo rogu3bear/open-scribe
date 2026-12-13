@@ -7,8 +7,8 @@ private final class SnapshotFailureSwitch: @unchecked Sendable {
   private let lock = NSLock()
   private var value = false
 
-  func enable() {
-    lock.withLock { value = true }
+  func setFailure(_ failed: Bool) {
+    lock.withLock { value = failed }
   }
 
   func isEnabled() -> Bool {
@@ -164,13 +164,37 @@ final class FixtureSessionTests: XCTestCase {
     XCTAssertTrue(announcements.update(current: revoked, saved: []).isEmpty)
   }
 
-  func testRuntimeAnnouncementsDoNotPromoteUndurableDegradedRecording() {
-    var announcements = RuntimeCaptureAnnouncements()
-    XCTAssertTrue(
-      announcements.update(
-        current: captureSession(.recording, health: .degraded, durable: false), saved: []
-      ).isEmpty
-    )
+  func testRecordingNeedsDurableMediaAndACapturingSourceOnEverySurface() {
+    for health in [NativeSessionHealth.healthy, .degraded] {
+      for journal in [false, true] {
+        for files in [false, true] {
+          for active in [false, true] {
+            let session = captureSession(
+              .recording, health: health, durable: journal, mediaOpen: files,
+              microphoneFailed: health == .degraded, sourceLifecycle: active ? .capturing : .open)
+            let status = session.captureStatus
+            let menu = MenuBarLabel.presentation(
+              session: session, snapshotStale: false, livePhase: .capturing,
+              liveStatus: "Recording")
+            var announcements = RuntimeCaptureAnnouncements()
+            let spoken = announcements.update(current: session, saved: [])
+            let expected = journal && files && active
+            let context = "\(health) journal=\(journal) files=\(files) active=\(active)"
+            XCTAssertEqual(status.text.hasPrefix("Recording"), expected, context)
+            XCTAssertEqual(status.timer != nil, expected, context)
+            XCTAssertEqual(menu.text.hasPrefix("Recording"), expected, context)
+            XCTAssertEqual(menu.accessibilityText.hasPrefix("Recording"), expected, context)
+            XCTAssertEqual(!spoken.isEmpty, expected, context)
+            let claimsCapture = session.sources.contains { $0.stateText == "Capturing" }
+            XCTAssertEqual(claimsCapture, expected, context)
+            if active && !expected {
+              XCTAssertEqual(session.sources.last?.stateText, "Unconfirmed", context)
+            }
+            XCTAssertNil(session.interruptionText, context)
+          }
+        }
+      }
+    }
   }
 
   func testRecoveryAnnouncementsSeedHistoryAndAnnounceNewPartialRecoveryOnce() {
@@ -189,6 +213,50 @@ final class FixtureSessionTests: XCTestCase {
     var movingRecovery = RuntimeCaptureAnnouncements()
     XCTAssertEqual(movingRecovery.update(current: recovered, saved: []).count, 1)
     XCTAssertTrue(movingRecovery.update(current: nil, saved: [recovered]).isEmpty)
+  }
+
+  func testCopySoFarTellsTheTruthOnPauseAndKeepsBothVoicesAfterSave() async throws {
+    let harness = try PauseHarness()
+    defer { harness.removeFiles() }
+    await harness.controller.start()
+    try await harness.capture()
+    let mic = try XCTUnwrap(harness.captures.microphones.first).writer.authorization
+    let mac = try XCTUnwrap(harness.captures.systems.first).writer.authorization
+    for (source, words) in [(mic, "I can send it."), (mac, "By Friday?")] {
+      let draft = LiveDraftCommitter(
+        preparation: harness.preparation, sessionId: mic.sessionId, trackId: source.trackId,
+        identity: LiveCaptionEngineIdentity(localeIdentifier: "en-US", preset: "fixture"))
+      draft.commit(
+        LiveCaptionPhrase(
+          text: words, startNanoseconds: 0, endNanoseconds: 900_000_000, words: []))
+      await draft.drain()
+      XCTAssertEqual(draft.refusedWindows, 0)
+    }
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    await harness.controller.stop(pausing: true)
+    let paused = try XCTUnwrap(harness.preparation.runtimeLibrarySnapshot().currentSession)
+    let model = TranscriptLibraryModel(managedRoot: harness.root)
+    let note = await model.copyConversation(RuntimeSessionPresentation(native: paused), to: board)
+    XCTAssertEqual(note, "Copied 2 turns · Draft")
+    let text = try XCTUnwrap(board.string(forType: .string))
+    XCTAssertTrue(text.contains("Paused"), text)
+    XCTAssertFalse(text.contains("Recording in progress"), text)
+    XCTAssertTrue(text.contains("Draft transcript"))
+    XCTAssertTrue(text.contains("[0:00]"))
+
+    await harness.controller.stop()
+    await harness.waitForMixdown()
+    let saved = try XCTUnwrap(harness.preparation.runtimeLibrarySnapshot().savedSessions.first)
+    let reopened = TranscriptLibraryModel(managedRoot: harness.root)
+    let copied = await reopened.copyConversation(
+      RuntimeSessionPresentation(native: saved), timestamps: false, to: board)
+    XCTAssertEqual(copied, note)
+    let result = try XCTUnwrap(board.string(forType: .string))
+    XCTAssertTrue(result.contains("You: I can send it."), result)
+    XCTAssertTrue(result.contains("Others: By Friday?"), result)
+    XCTAssertFalse(result.contains("[0:00]"))
+    XCTAssertFalse(result.contains("Paused"))
   }
 
   func testRuntimeStoreDispatchesWithoutViewAndDoesNotAnnounceReadFailures() async {
@@ -214,7 +282,7 @@ final class FixtureSessionTests: XCTestCase {
     )
     await assertEventually { store.currentSession?.isRecording == true }
     XCTAssertEqual(messages, ["Recording Mac microphone."])
-    failure.enable()
+    failure.setFailure(true)
     store.refresh()
     await assertEventually { store.isSnapshotStale }
     XCTAssertNil(store.currentSession)
@@ -1373,14 +1441,20 @@ final class FixtureSessionTests: XCTestCase {
         if failure.isEnabled() { throw CocoaError(.fileReadUnknown) }
         return NativeRuntimeLibrarySnapshot(currentSession: current, savedSessions: [saved])
       },
-      startsPolling: false
+      startsPolling: false, refreshesImmediately: false
     )
+    var updates = 0
+    let observation = store.objectWillChange.sink { updates += 1 }
+    defer { observation.cancel() }
+    store.refresh()
     await assertEventually { store.currentSession?.isRecording == true }
+    XCTAssertEqual(updates, 1, "One successful read should publish once")
 
-    failure.enable()
+    failure.setFailure(true)
     store.refresh()
     await assertEventually { store.isSnapshotStale }
 
+    XCTAssertEqual(updates, 2, "Withdraw the live claim and show the read error together")
     XCTAssertNil(store.currentSession)
     XCTAssertEqual(store.savedSessions.map(\.sessionId), ["session-saved"])
     XCTAssertTrue(store.isSnapshotStale)
@@ -1394,6 +1468,13 @@ final class FixtureSessionTests: XCTestCase {
       ).accessibilityText,
       "Recording status unavailable"
     )
+    failure.setFailure(false)
+    store.refresh()
+    await assertEventually { !store.isSnapshotStale }
+    XCTAssertEqual(updates, 3)
+    XCTAssertNil(store.errorMessage)
+    XCTAssertEqual(store.library.now, store.currentSession)
+    XCTAssertEqual(store.library.saved, store.savedSessions)
   }
 
 

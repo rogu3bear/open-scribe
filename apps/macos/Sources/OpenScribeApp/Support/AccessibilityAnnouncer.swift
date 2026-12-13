@@ -62,12 +62,9 @@ struct RuntimeCaptureAnnouncements {
     let failed = session.sources.filter { $0.lifecycle == .failed }.map(\.name).sorted()
     let failure =
       failed.isEmpty ? "" : " \(ListFormatter.localizedString(byJoining: failed)) failed."
-    let durableCapture =
-      session.lifecycle == .recording
-      && session.journalDurable && session.mediaFilesOpen
     let continuation: String
-    if durableCapture, session.sources.contains(where: { $0.lifecycle == .capturing }) {
-      continuation = " Capture continues on \(capturingSources(in: session))."
+    if session.recordingHealth != nil {
+      continuation = " Capture continues on \(session.capturingSourcesText)."
     } else if session.lifecycle == .paused {
       continuation = " Capture is paused."
     } else {
@@ -83,17 +80,12 @@ struct RuntimeCaptureAnnouncements {
     if session.lifecycle == .paused {
       return "Paused.\(failure) Capture is suspended."
     }
-    guard durableCapture else { return nil }
-    if session.isDegradedRecording {
-      return "Recording — degraded.\(failure)\(continuation)"
+    switch session.recordingHealth {
+    case .degraded: return "Recording — degraded.\(failure)\(continuation)"
+    case .healthy:
+      return "Recording \(session.capturingSourcesText).\(failure)"
+        + (failed.isEmpty ? "" : continuation)
+    case nil: return nil
     }
-    guard session.isRecording else { return nil }
-    return "Recording \(capturingSources(in: session)).\(failure)"
-      + (failed.isEmpty ? "" : continuation)
-  }
-
-  private func capturingSources(in session: RuntimeSessionPresentation) -> String {
-    let names = session.sources.filter { $0.lifecycle == .capturing }.map(\.name).sorted()
-    return names.isEmpty ? "audio" : ListFormatter.localizedString(byJoining: names)
   }
 }
