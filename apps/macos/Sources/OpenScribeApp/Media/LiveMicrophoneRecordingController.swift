@@ -3,15 +3,6 @@ import AppKit
 import Darwin
 import Foundation
 
-enum CaptureStopOrigin: String, Sendable {
-  case user
-  case appTerminate = "app_terminate"
-  case storage
-  case sourceStopped = "source_stopped"
-  case systemSleep = "system_sleep"
-  case proof
-}
-
 /// The recorder's state machine: start, pause, resume and stop a capture span,
 /// accept first samples and source failures, and publish what views show.
 /// Rust owns every durable step. `RecordingSpan` checks its media evidence,

@@ -167,6 +167,16 @@ enum DiagnosticPrivacy {
   }
 }
 
+/// `origin=` values shared by the recorder and the diagnostic filter.
+enum CaptureStopOrigin: String, Sendable {
+  case user
+  case appTerminate = "app_terminate"
+  case storage
+  case sourceStopped = "source_stopped"
+  case systemSleep = "system_sleep"
+  case proof
+}
+
 /// `stage=` values of the CaptureProof category. Proof scripts read
 /// `requested`, `capturing`, `saved` and `failed`.
 enum CaptureProofStage: String, CaseIterable, Sendable {
