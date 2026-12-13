@@ -80,13 +80,13 @@ snapshot 'closed WAL #1?'
 # Hold the writer open with a committed row present only in its WAL.
 (
 	printf '%s\n' "INSERT INTO sessions VALUES ('pending-checkpoint');" '.shell touch evidence/ready'
-	for ((i=0; i<600; i++)); do
+	for ((i = 0; i < 600; i++)); do
 		[[ ! -e evidence/done ]] || exit 0
 		sleep 0.1
 	done
 ) | sqlite3 library/Library.sqlite3 &
 writer=$!
-for ((i=0; i<100; i++)); do
+for ((i = 0; i < 100; i++)); do
 	[[ ! -e evidence/ready ]] || break
 	sleep 0.1
 done
