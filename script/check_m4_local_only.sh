@@ -76,18 +76,12 @@ sandbox-exec -p "$profile" /usr/bin/ruby -rsocket -e '
   puts "IP_DENIAL_CONTROL_GREEN"
 ' || fail "sandbox_profile_did_not_prove_ip_denial"
 
-# Static: no Open Scribe code uses networking. Socket imports may come only
-# from Rust std's precompiled object, which is linked whole.
-owners="$(nm -A "$rust_lib" 2>/dev/null | grep -E ' U _(connect|connectx|getaddrinfo|socket|bind|sendto|sendmsg)$' |
-	awk -F: '{print $2}' | sort -u | grep -v '^std-' || true)"
+# Socket imports may come only from Rust std's precompiled object.
+owners="$(nm -A "$rust_lib" | awk -F: '
+  / U _(connect|connectx|getaddrinfo|socket|bind|sendto|sendmsg)$/ && $2 !~ /^std-/ {print $0}
+  END {if (!NR) exit 1}' | sort -u)" || fail "rust_symbol_inspection_failed"
 [[ -z "$owners" ]] || fail "network_symbols_outside_rust_std:$owners"
-if nm -u "${app}.debug.dylib" "$app" 2>/dev/null | grep -E -q 'URLSession|NSURLConnection|_nw_|CFSocket|CFStream|CFNetwork'; then
-	fail "app_imports_foundation_or_network_networking"
-fi
-if rg -q 'URLSession|NWConnection|NWPathMonitor|import Network|CFSocket|URLRequest|WKWebView' "$repo_root/apps/macos/Sources" ||
-	rg -q 'std::net|TcpStream|TcpListener|UdpSocket|ToSocketAddrs' "$repo_root/crates" --glob '*.rs'; then
-	fail "networking_api_in_source"
-fi
+ruby "$script_dir/check_offline_boundary.rb" "$derived_data" "$app" || fail "network_boundary_changed"
 
 root="$(mktemp -d "$candidate_root/m4-local-only-$mode.XXXXXX")"
 root="$(CDPATH='' cd -- "$root" && pwd -P)"
@@ -178,6 +172,6 @@ printf '%s\n' \
 	"mode=$mode receipt=$receipt" \
 	"report=$(jq -c . "$report")" \
 	"unified_log_lines=$(wc -l <"$root/unified.log" | tr -d ' ') ip_socket_samples=0 retained_images=0" \
-	'proof=exact_candidate_and_input_binding,no_network_symbols_outside_rust_std,no_networking_api_in_source,ip_denied_process,no_ip_socket_in_one_second_samples,synthetic_recording,declaration,recovery,playback_render,validated_mix,isolated_model_copy,transcription,correction,search,exports,package_verification,package_open_in_a_second_library,two_phase_deletion,content_free_stdout_stderr_unified_log' \
+	'proof=exact_candidate_and_input_binding,no_network_symbols_outside_rust_std,reviewed_catalog_downloader_only,zero_download_attempts,ip_denied_process,no_ip_socket_in_one_second_samples,synthetic_recording,declaration,recovery,playback_render,validated_mix,isolated_model_copy,transcription,correction,search,reopen,private_pasteboard,exports,package_verification,package_open_in_a_second_library,two_phase_deletion,content_free_stdout_stderr_unified_log' \
 	'context=omitted_in_synthetic_mode;explicit_live_context_requires_its_own_successful_frame_and_event' \
 	'excludes=signed_sandbox,system_firewall,live_microphone,crash_reports,providers,system_trash,release'

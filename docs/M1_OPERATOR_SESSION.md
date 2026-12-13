@@ -31,6 +31,23 @@ before installation. A failed compatibility check leaves macOS 13 unproved.
 
 ## Evidence capture for every step
 
+Use a fresh, canonical, operator-owned library for each independent scenario.
+Keep the same library through its recovery and relaunches. Launch the recorded
+verification executable with `--m1-operator-root "$LIBRARY"`. It opens the
+interactive recorder with isolated preferences and no capture action. Pairing
+and background transcription stay disabled. For a call use a selected application
+or system audio plus microphone, with a consenting second participant and
+nonprivate test phrases. This route does not qualify an installed extension.
+Keep other Open Scribe instances closed during attended tests.
+
+Set `EVIDENCE="$(dirname "$RECORD")/m1-attended"`. Use paths of the form
+`$EVIDENCE/current/STEP/PHASE` or `$EVIDENCE/macos13/STEP/PHASE`. Create the
+parent directory first. Never reuse a phase directory. In the guest pass
+`--guest-app /absolute/path/OpenScribeApp.app` and a byte-identical copy of
+the record to the snapshot command. It rehashes all three app files before
+and after inspection. Transfer the guest evidence back intact. The host
+verifies the original candidate and its contributor checks at admission.
+
 Create an ignored `artifacts/m1-operator/` notes directory and a new evidence
 directory alongside the candidate, outside its managed media library. Give each
 step an ID from the table below. Write a notes JSON file for each phase:
@@ -55,7 +72,7 @@ ruby script/m1_operator_snapshot.rb \
   --candidate "$RECORD" --library "$LIBRARY" \
   --step microphone-disconnect --phase before \
   --notes "$NOTES/microphone-disconnect.before.json" \
-  --output "$EVIDENCE/microphone-disconnect.before"
+  --output "$EVIDENCE/current/microphone-disconnect/before"
 ```
 
 Repeat with `after` and, when applicable, `recovery`. The snapshot revalidates the
@@ -105,7 +122,41 @@ from a permission change that only takes effect after relaunch.
 | keyboard-controls | Exercise every enabled control in every reachable state | Focus order/restoration, activation, disabled semantics, menu-bar and main-window behavior |
 | voiceover-controls | Traverse/activate every control with VoiceOver | Spoken label/value/state, focus, errors, source/scope descriptions, non-color status |
 | accessibility-settings | Exercise reduced motion, increased contrast and zoom/text scaling | Readable status/focus, logical headings and usable controls |
+| channel-layout | Record mono microphone and stereo computer audio with distinct left and right signals | Check original layout, sealed channels and audible separation on each track and mix |
+| meet-audibility | Have both people speak different phrases before, during and after a physical headset switch | Both still hear the call without echo. Reopen each track and verify the right words on each side of the switch |
+| microphone-only | Select only the microphone, play an unrelated signal, then disconnect the mic | No computer track or replacement conversation. Reopen what survived |
+| restore-paused | Lose the mic, pause and Resume without reconnecting. Pause again and choose Reconnect | Resume alone leaves mic out. Explicit Reconnect resumes the same conversation after a durable sample |
+| restore-replacement | Remove A, cancel B, approve B, substitute C before activation, then explicitly select B again | Compare hardware IDs even for identical names. C stays out. Check keyboard and VoiceOver confirmation, saved choice and audio |
+| restore-twice | Lose and restore twice during continuous remote speech, including return before deliberate retry | No automatic rejoin. Two separate mic gaps, three audible spans, one conversation and continuous other source after reopen |
 | macos13-picker-capture | Boot verified macOS 13 guest with the identical app bytes | Native picker, selected-app isolation, system audio, microphone if guest supports it, permission rows, save/reopen |
+
+### Acceptance mapping and stop conditions
+
+Apply the complete [video-call criteria](product/VIDEO_CALL_RECORDING_ACCEPTANCE_CRITERIA.md)
+and [microphone restoration criteria](product/MICROPHONE_RESTORE_ACCEPTANCE_CRITERIA.md).
+Retain per-case outcomes, including variants, in the relevant row. A missing
+variant keeps its row pending. Collect before and after for all 38 rows.
+Repeat the four permission decisions, four revoke/restore rows and picker
+capture on macOS 13. The other 29 rows run on the current Mac.
+
+| Criteria | Required evidence and responsible person |
+|---|---|
+| Video AC 1–5, 7 | Operator and caller check record-library, meet-audibility, application-scope, microphone-only, picker cancellation and confirmation, channel layout and all physical route, rate and display changes. Listen to original and reopened sources independently. |
+| Video AC 6, 8–10 | Operator exercises missing first samples, both permission lifecycles, interruption, real sleep and the separate two-hour acoustic run. Keep startup failure and recovery outcomes even when no sample exists. |
+| Video AC 11–12 | Operator completes keyboard, VoiceOver and display settings on the recorded build. Keep any release claim separate and bound to its own shipped artifact. |
+| Mic AC 1–12, MR A–C | Check microphone-disconnect, reconnect, all three restore rows and microphone-only. Also test no previous mic sample, no open session, no Reconnect during healthy capture and return without retry. |
+| Mic AC 13–22, MR D–H | Attach failure and race test results to microphone-reconnect. Exercise unavailable, denied, undecided and revoked access, failed seal, low and unknown space, repeated clicks, stop during retry, loss of both sources, timeout and late callbacks after switching sessions. Use isolated fault injection for destructive faults. Verify the visible state against the surviving source. |
+| Mic AC 23–24, MR I–J | Check non-color status, replacement focus and announcements, then reopen and listen to every saved span around each gap. Compare original media digests and timestamps. |
+
+Collect an additional `recovery` phase for microphone-reconnect, microphone-restore,
+system-restore, display-reconnect, real-sleep-wake, interrupted-library,
+record-library, meet-audibility, all three restore rows and macos13-picker-capture.
+Include `review_session_id` in final notes for every playback row. For real-file-import
+include `import_id`, `source_before_sha256`, `source_after_sha256` and `managed_sha256`
+in after notes. Use `native_and_operator` and add `accessibility.txt` and `window.png`
+to each phase of keyboard-controls, voiceover-controls, accessibility-settings,
+application-scope, restore-replacement and macos13-picker-capture. These require
+authorized native inspection and targeted screenshots. Keep all evidence private.
 
 Declared shortcuts to exercise: Command-Shift-R Record; Command-Shift-S Stop;
 Command-Shift-P Pause/Resume; Command-Shift-M Marker; Command-Shift-I Refresh
@@ -197,16 +248,30 @@ cannot qualify the physical AirPods/USB/display matrix. [UTM's macOS backend](ht
 does not provide USB sharing. [Apple's restore-image compatibility requirements](https://developer.apple.com/documentation/virtualization/installing-macos-on-a-virtual-machine)
 and the guest microphone path must be checked before the run.
 
-Keep all injected-failure and live-controls receipts on the same candidate.
-Only after all automated, long-run, current-OS, macOS 13, consumer and human
-receipts exist may the completion owner admit them. The current
-`script/check_m1_complete.sh` checks candidate-bound long-run reports but has
-no completed supported-platform human-matrix admission path and remains
-fail-closed. Implement/verify that remaining consumer against actual evidence
-without dropping any existing requirement before rerunning:
+### Completion review
+
+Only with the operator present and capture approved, run each command separately.
+Use a new evidence directory and preserve failure logs. The forced recovery
+command interrupts its own child. The last command emits audible signals.
 
 ```bash
-./script/check.sh --m1-complete --candidate "$RECORD"
+./script/check.sh --m1-live-controls --candidate "$RECORD"
+./script/check.sh --m1-dual-source-runtime --candidate "$RECORD" >"$EVIDENCE/dual-source.log" 2>&1
+./script/check.sh --m1-forced-termination-recovery --candidate "$RECORD" >"$EVIDENCE/forced-recovery.log" 2>&1
+./script/check.sh --m1-two-hour --candidate "$RECORD" --attended
+```
+
+Generate a new pending checklist after collection. Null hashes mean missing or
+invalid observations. An operator must inspect every phase, playback and log,
+record the actual setup and outcome for every row, mark only accepted rows
+`passed`, and supply `reviewer` and `reviewed_at_utc` in UTC ending in Z.
+Save the finished document as `$EVIDENCE/review.json`. Keep the reviewed SHA-256
+separately and pass that retained value. The digest detects changes and does
+not authenticate a person. Local completion cannot authorize release.
+
+```bash
+./script/check.sh --m1-complete --candidate "$RECORD" --draft-review >"$EVIDENCE/pending.json"
+./script/check.sh --m1-complete --candidate "$RECORD" --review-sha256 "$REVIEW_SHA256"
 ```
 
 Any missing receipt, different candidate, unavailable hardware, inaccessible

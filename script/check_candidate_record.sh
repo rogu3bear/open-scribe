@@ -15,7 +15,7 @@ cd "$fixture"
 git init -q
 printf '/candidate/\n/log\n/script/\n' >.gitignore
 mkdir script
-cp "$script_dir/candidate.sh" "$script_dir/check_m1_complete.sh" "$script_dir/check_m2_complete.sh" \
+cp "$script_dir/candidate.sh" "$script_dir/check_m1_complete.sh" "$script_dir/m1_evidence.rb" "$script_dir/check_m2_complete.sh" \
 	"$script_dir/check_m3_complete.sh" "$script_dir/check_m4_complete.sh" "$script_dir/m1_scenarios.sh" script/
 printf 'committed input\n' >source.txt
 git add .gitignore source.txt
@@ -101,7 +101,7 @@ case_root="$candidate_root/m1-storage-warning.fixture"
 mkdir "$case_root"
 case_log="$case_root/harness.log"
 case_receipt="$candidate_root/m1-injected-storage-warning.json"
-printf 'M1_INJECTED_STORAGE_WARNING_GREEN\ncandidate_record_sha256=%s\n' "$candidate_record_digest" >"$case_log"
+printf 'M1_INJECTED_STORAGE_WARNING_GREEN\ncandidate_record_sha256=%s\nscenario=storage-warning\nproof_root=%s\n' "$candidate_record_digest" "$case_root" >"$case_log"
 jq -n --arg candidate "$candidate_record_digest" --arg root "$case_root" --arg digest "$(candidate_sha256 "$case_log")" \
 	'{schema: 1, candidate_sha256: $candidate, scenario: "storage-warning", proof_root: $root,
 	 log_sha256: $digest, result: "M1_INJECTED_CASE_GREEN"}' >"$case_receipt"
@@ -158,7 +158,7 @@ jq -n --arg speech "$speech_digest" '{
   transcript_segments:1, correction_search_hits:1, package_files:7,
   restored_package_media_files:4, restored_timeline_segments:4,
   deleted_sessions:1, declared_participants:1, speech_input_sha256:$speech,
-  speech_known_answer:true,
+  speech_known_answer:true, catalog_download_attempts:0, review_reopened:true, corrected_copy:true,
   original_speech_untouched:true, model_scope:"isolated_proof_library",
   context_input:"omitted", screen_capture_performed:false,
   screen_recording_permission:"not_requested", context_events_accepted:0,
@@ -197,6 +197,12 @@ jq '.speech_known_answer = false' <<<"$report_contents" >"$local_report"
 jq --arg digest "$(candidate_sha256 "$local_report")" '.report_sha256 = $digest' \
 	<<<"$local_contents" >"$local_receipt"
 check_local_completion ''
+for mutation in 'del(.catalog_download_attempts)' '.catalog_download_attempts = 1' '.review_reopened = false' 'del(.corrected_copy)'; do
+	jq "$mutation" <<<"$report_contents" >"$local_report"
+	jq --arg digest "$(candidate_sha256 "$local_report")" '.report_sha256 = $digest' \
+		<<<"$local_contents" >"$local_receipt"
+	check_local_completion ''
+done
 printf '%s\n' "$report_contents" >"$local_report"
 printf '%s\n' "$local_contents" >"$local_receipt"
 mv "$local_report" "$local_report.saved"
@@ -207,7 +213,7 @@ mv "$local_report.saved" "$local_report"
 mv "$local_receipt" "$local_receipt.saved"
 ln -s "$local_receipt.saved" "$local_receipt"
 check_local_completion ''
-printf '%s\n' 'M4_COMPLETE_RECEIPT_TEST_GREEN cases=11'
+printf '%s\n' 'M4_COMPLETE_RECEIPT_TEST_GREEN cases=13'
 # M2 admits a name only from a receipt bound to this candidate. The five
 # behavior receipts alone stay HOLD while any unqualified source is unbound.
 m2_missing_all='live_draft_transcript,speaker_diarization,in_app_model_download_and_removal,compressed_import_package_restore,two_hour_package_round_trip'

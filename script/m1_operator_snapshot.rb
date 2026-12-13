@@ -10,7 +10,7 @@ require 'time'
 options = {}
 parser = OptionParser.new do |p|
   p.banner = 'Usage: ruby script/m1_operator_snapshot.rb --candidate RECORD --library ROOT --step NAME --phase before|after|recovery --notes JSON --output NEW_DIRECTORY'
-  %w[candidate library step phase notes output].each do |name|
+  %w[candidate library step phase notes output guest-app].each do |name|
     p.on("--#{name} VALUE") { |value| options[name] = value }
   end
   p.on('--help') { puts p; exit }
@@ -53,9 +53,25 @@ begin
   helper = File.join(repo, 'script/candidate.sh')
   # Arguments are data; no paths or notes are interpolated into shell code.
   admission = 'set -euo pipefail; repo_root="$2"; cd "$repo_root"; source "$3"; candidate_load "$1"; candidate_require_checks; candidate_receipt'
-  binding = command!('bash', '-c', admission, 'operator-snapshot', record_path, repo, helper)
   record = JSON.parse(File.read(record_path))
   record_digest = Digest::SHA256.file(record_path).hexdigest
+  bind = lambda do
+    guest = options['guest-app']
+    next command!('bash', '-c', admission, 'operator-snapshot', record_path, repo, helper) unless guest
+    raise 'guest-app requires macOS 13' unless command!('sw_vers', '-productVersion').start_with?('13.')
+    raise 'guest app must be canonical' unless File.realpath(guest) == guest && File.directory?(guest)
+    lines = ["candidate_record_sha256=#{record_digest}"]
+    {'executable'=>'MacOS/OpenScribeApp', 'debug_dylib'=>'MacOS/OpenScribeApp.debug.dylib',
+     'info_plist'=>'Info.plist'}.each do |key, relative|
+      path = "#{guest}/Contents/#{relative}"
+      regular_file!(path)
+      digest = Digest::SHA256.file(path).hexdigest
+      raise "guest #{key} differs" unless File.realpath(path) == path && record.fetch('artifacts').fetch(key)['sha256'] == digest
+      lines << "guest_artifact_sha256=#{digest} #{key}"
+    end
+    lines.join("\n") + "\n"
+  end
+  binding = bind.call
   root = options.fetch('library')
   raise 'library must be an existing canonical directory' unless File.directory?(root) && File.realpath(root) == root
   output = options.fetch('output')
@@ -132,7 +148,7 @@ begin
     end
   end
   # Rebind after reading. A changed candidate never acquires an observation receipt.
-  command!('bash', '-c', admission, 'operator-snapshot', record_path, repo, helper)
+  raise 'candidate binding changed' unless bind.call == binding
   raise 'candidate record changed' unless Digest::SHA256.file(record_path).hexdigest == record_digest
   receipt[:excludes] = %w[atomic_journal_and_projection_snapshot live_media_immutability audible_playback
                           human_matrix_acceptance two_hour_drift m1_completion signing release]

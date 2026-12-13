@@ -11,7 +11,8 @@ cd "$fixture"
 git init -q
 printf '/candidate/\n/library/\n/evidence/\n/notes.json\n/log\n/script/\n' >.gitignore
 mkdir script evidence
-cp "$script_dir/candidate.sh" "$script_dir/m1_operator_snapshot.rb" script/
+cp "$script_dir/candidate.sh" "$script_dir/m1_operator_snapshot.rb" "$script_dir/check_m1_complete.sh" \
+	"$script_dir/m1_scenarios.sh" "$script_dir/m1_evidence.rb" script/
 printf 'committed fixture\n' >source.txt
 git add .gitignore source.txt
 git -c user.name='Operator fixture' -c user.email='fixture@example.invalid' \
@@ -95,3 +96,6 @@ jq -e '(.evidence_errors | length) == 1 and (.media | length) == 0 and .human_ac
 printf '%s\n' 'M1_OPERATOR_SNAPSHOT_TEST_GREEN cases=6' \
 	'proof=inert_snapshot,canonical_journal_retained,existing_evidence_preserved,dirty_source_and_changed_app_rejected_before_write,sealed_media_drift_and_loss_retained_as_failure' \
 	'excludes=app_build,app_runtime,visible_state,human_matrix,two_hour_drift,m1_completion'
+# shellcheck source=script/m1_scenarios.sh
+source "$script_dir/m1_scenarios.sh"
+ruby "$script_dir/m1_evidence_test.rb" "$candidate_record" "${m1_permission_free_cases[@]}" "$m1_attended_case"

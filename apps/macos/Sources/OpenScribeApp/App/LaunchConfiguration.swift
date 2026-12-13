@@ -5,7 +5,7 @@ import Foundation
 /// The only storage/preferences routing decision, made before any native handle.
 /// Proof flags translate here; malformed proof intent never becomes a normal launch.
 struct LaunchConfiguration {
-  enum Mode: Equatable { case normal, scenes, testHost, synthetic, live }
+  enum Mode: Equatable { case normal, scenes, testHost, synthetic, live, operatorSession }
   enum InjectedCase: String {
     case storageWarning = "storage-warning"
     case storageCritical = "storage-critical"
@@ -60,6 +60,7 @@ struct LaunchConfiguration {
   let mediaRoot: URL?
   let preferences: UserDefaults
   var suspendsAutomation: Bool { mode != .normal }
+  var interactiveRecording: Bool { mode == .normal || mode == .operatorSession }
   /// Debug proof, scene and hosted-test launches neither save nor restore
   /// window state. Release builds keep AppKit's restoration.
   var restoresState: Bool { mode == .normal || !Self.developmentBuild }
@@ -83,6 +84,7 @@ struct LaunchConfiguration {
     bundleURL: URL = Bundle.main.bundleURL
   ) throws -> LaunchConfiguration {
     let rootFlags: [String: (Mode, RootAction)] = [
+      "--m1-operator-root": (.operatorSession, .ready(.none)),
       "--m1-injected-proof-root": (.synthetic, .injected),
       "--m1-injected-recovery-root": (.synthetic, .ready(.injectedRecovery)),
       "--foundation-live-recovery-root": (.live, .ready(.liveRecovery)),

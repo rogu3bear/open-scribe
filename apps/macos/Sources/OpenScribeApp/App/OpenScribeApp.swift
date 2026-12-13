@@ -213,7 +213,7 @@ struct OpenScribeApp: App {
     let production = CaptureEnvironment.production(
       managedRoot: managedRoot, isLaunchRecoveryPending: launchHold,
       liveCaptions: LiveCaptionModel(
-        defaults: configuration.preferences, suspended: configuration.suspendsAutomation))
+        defaults: configuration.preferences, suspended: !configuration.interactiveRecording))
     #if DEBUG
       let injectedCapture = M1InjectedCapture(configuration)
       let capture = injectedCapture?.environment(production) ?? production
@@ -221,7 +221,7 @@ struct OpenScribeApp: App {
       let capture = production
     #endif
     let controller = LiveMicrophoneRecordingController(environment: capture,
-      microphoneInputs: configuration.mode == .normal ? .system(defaults: configuration.preferences) : nil)
+      microphoneInputs: configuration.interactiveRecording ? .system(defaults: configuration.preferences) : nil)
     let runtime = RuntimeLibraryStore(managedRoot: managedRoot, isLaunchRecoveryPending: launchHold)
     let importAuthority = ImportedMediaAuthorityAdapter(
       canBeginImport: { controller.canStart },

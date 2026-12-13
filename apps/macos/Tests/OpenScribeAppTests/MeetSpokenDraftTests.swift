@@ -1,6 +1,7 @@
 import AVFoundation
 import Darwin
 import Speech
+import SwiftUI
 import XCTest
 
 @testable import OpenScribeApp
@@ -73,6 +74,9 @@ extension MeetTabRecordingTests {
     let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
     defer { defaults.removePersistentDomain(forName: name) }
     let captions = LiveCaptionModel(defaults: defaults, suspended: false)
+    let host = NSHostingView(rootView: LiveTranscriptColumn(captions: captions))
+    host.frame = NSRect(x: 0, y: 0, width: 680, height: 900)
+    var accessible = Set<String>()
     let injection = SpokenMicrophoneFactory()
     var environment = harness.controller.environment
     environment.captureFactory = { injection.make($0) }
@@ -129,6 +133,14 @@ extension MeetTabRecordingTests {
         microphoneStart: microphoneStart, start: start, mic: mic, wire: wire)
       sequence += 1
       let readable = captions.lines + captions.current.values
+      host.layoutSubtreeIfNeeded()
+      _ = host.accessibilityChildren()
+      host.visitHostedViews { view in
+        guard let field = view as? HostedTextView, let label = field.accessibilityLabel() else { return }
+        XCTAssertTrue(field.isSelectable)
+        XCTAssertTrue(field.accessibilityHelp()?.hasPrefix("At ") == true)
+        accessible.insert(label.lowercased())
+      }
       sawMicrophone = sawMicrophone || readable.contains {
         $0.source == .microphone && $0.speaker == "You" && $0.text.localizedCaseInsensitiveContains("apples")
       }
@@ -138,6 +150,8 @@ extension MeetTabRecordingTests {
     }
     XCTAssertTrue(sawMicrophone, "Microphone words never appeared under You while recording")
     XCTAssertTrue(sawMeet, "Meet words never appeared under Others while recording")
+    XCTAssertTrue(accessible.contains { $0.hasPrefix("you:") && $0.contains("apples") })
+    XCTAssertTrue(accessible.contains { $0.hasPrefix("others:") && $0.contains("harbor") })
     try sendSpokenFixtureMessage(["type": "stop"], wire)
     try await expectSpokenReply("stopped", from: wire)
     try await waitForSpokenFixture("both tracks saved") { recorder.phase == .saved }
@@ -152,6 +166,111 @@ extension MeetTabRecordingTests {
     XCTAssertGreaterThan(remote.endNanoseconds, remote.startNanoseconds)
     XCTAssertEqual(Set(try harness.preparation.playbackTimeline(sessionId: sessionId).map(\.trackId)),
       Set([local.trackId, remote.trackId]))
+    if let path = ProcessInfo.processInfo.environment["OPEN_SCRIBE_WHISPER_MODEL"] {
+      try await verifySpokenReview(harness, sessionId, local.trackId, remote.trackId, path)
+    }
+  }
+
+  private func verifySpokenReview(_ harness: PauseHarness, _ sessionId: String,
+    _ microphone: String, _ meet: String, _ modelPath: String) async throws {
+    let root = harness.root
+    func digests() throws -> [String] {
+      try harness.preparation.playbackTimeline(sessionId: sessionId).map {
+        try $0.media.lease().playbackDescriptor().digestSha256
+      }
+    }
+    let originals = try digests()
+    let speech = SpeechTranscriptionModel(managedRoot: root)
+    await speech.refreshAndWait()
+    let model = try XCTUnwrap(speech.models.first)
+    let installed = await speech.install(model, from: URL(fileURLWithPath: modelPath))
+    XCTAssertTrue(installed)
+    let finished = await speech.transcribe(sessionId: sessionId)
+    XCTAssertTrue(finished)
+    let review = TranscriptLibraryModel(managedRoot: root)
+    await review.load(sessionId: sessionId)
+    XCTAssertEqual(review.availability, .final)
+    XCTAssertTrue(review.segments.allSatisfy { $0.finality == .final })
+    func passage(_ word: String, track: String) throws -> NativeTranscriptSegment {
+      let matches = review.segments.filter {
+        $0.verbatimText.lowercased().replacingOccurrences(of: "harbour", with: "harbor").contains(word)
+      }
+      XCTAssertEqual(Set(matches.map(\.trackId)), [track], "\(review.segments.map(\.verbatimText))")
+      return try XCTUnwrap(matches.first)
+    }
+    let local = try passage("apples", track: microphone)
+    let other = try passage("harbor", track: meet)
+    let assigned = await review.assignSpeaker(sessionId: sessionId, segment: local, assignment: .new(label: "Morgan"))
+    XCTAssertTrue(assigned)
+    let correction = "Orchard verification"
+    let corrected = await review.correct(local, text: correction, in: sessionId)
+    XCTAssertTrue(corrected)
+    let reopened = TranscriptLibraryModel(managedRoot: root)
+    await reopened.load(sessionId: sessionId)
+    let edited = try XCTUnwrap(reopened.segments.first { $0.effectiveText == correction })
+    XCTAssertEqual(edited.speakerLabel, "Morgan")
+    XCTAssertNotNil(edited.namedSpeakerId)
+    XCTAssertTrue(edited.corrected)
+    XCTAssertEqual(edited.verbatimText, local.verbatimText)
+    XCTAssertTrue(reopened.segments.contains(other))
+    await reopened.search("Orchard")
+    XCTAssertEqual(reopened.searchResults.count, 1)
+    let hit = try XCTUnwrap(reopened.searchResults.first)
+    XCTAssertEqual(hit.sessionId, sessionId)
+    XCTAssertEqual(hit.trackId, microphone)
+    XCTAssertEqual(hit.sequence, local.sequence)
+    XCTAssertEqual(hit.revisionId, local.revisionId)
+    XCTAssertEqual(hit.startNanoseconds, local.startNanoseconds)
+
+    let store = try NativeRecordingPreparation.open(managedRoot: root.path)
+    let timeline = try store.playbackTimeline(sessionId: sessionId)
+    for row in [edited, other] {
+      let reader = try TimelinePCMReader(segments: timeline.filter { $0.trackId == row.trackId },
+        startNanoseconds: row.startNanoseconds)
+      defer { reader.close() }
+      XCTAssertLessThanOrEqual(abs(reader.playbackStartNanoseconds - row.startNanoseconds), 21_000)
+      var frames = (row.endNanoseconds - row.startNanoseconds) * 48_000 / 1_000_000_000
+      var audible = false
+      while frames > 0, let buffer = try reader.read(maximumFrames: UInt32(min(frames, 16_384))) {
+        let channel = try XCTUnwrap(buffer.floatChannelData?[0])
+        let samples = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
+        audible = audible || samples.contains { abs($0) > 0.01 }
+        frames -= Int64(buffer.frameLength)
+      }
+      XCTAssertTrue(audible)
+    }
+    let saved = try XCTUnwrap(store.runtimeLibrarySnapshot().savedSessions.first { $0.sessionId == sessionId })
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let note = await reopened.copyConversation(RuntimeSessionPresentation(native: saved), to: board)
+    XCTAssertNotNil(note)
+    let copy = try XCTUnwrap(board.string(forType: .string))
+    let destination = root.appendingPathComponent("review.json")
+    let exported = await reopened.export(format: .transcriptJson, to: destination)
+    XCTAssertTrue(exported)
+    let data = try Data(contentsOf: destination)
+    let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let rows = try XCTUnwrap(json["segments"] as? [[String: Any]])
+    let changed = try XCTUnwrap(rows.first { $0["effective_text"] as? String == correction })
+    XCTAssertEqual(changed["track_id"] as? String, microphone)
+    XCTAssertEqual(changed["verbatim_text"] as? String, local.verbatimText)
+    XCTAssertEqual((changed["speaker"] as? [String: Any])?["label"] as? String, "Morgan")
+    XCTAssertEqual((changed["evidence_ref"] as? [String: Any])?["session_id"] as? String, sessionId)
+    let plain = root.appendingPathComponent("review.txt")
+    let written = await reopened.export(format: .plainText, to: plain)
+    XCTAssertTrue(written)
+    for output in [copy, try String(contentsOf: plain, encoding: .utf8)] {
+      XCTAssertTrue(output.contains(correction) && output.contains("Morgan") && output.contains(other.effectiveText), output)
+      XCTAssertFalse(output.contains("Draft"))
+    }
+    XCTAssertEqual(try digests(), originals)
+    if let path = ProcessInfo.processInfo.environment["OPEN_SCRIBE_REVIEW_EVIDENCE"] {
+      let dir = URL(fileURLWithPath: path, isDirectory: true)
+      try data.write(to: dir.appendingPathComponent("review.json"), options: .withoutOverwriting)
+      try Data(copy.utf8).write(to: dir.appendingPathComponent("copy.txt"), options: .withoutOverwriting)
+      try FileManager.default.copyItem(at: plain, to: dir.appendingPathComponent("review.txt"))
+    }
+    print("SPOKEN_REVIEW session=\(sessionId) microphone=\(microphone) meet=\(meet) audio=\(originals)")
   }
 
   func spokenFixturePacket(_ pcm: Data, _ sequence: Int, _ blockSize: Int) -> Data {

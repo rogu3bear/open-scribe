@@ -176,6 +176,25 @@ final class LaunchConfigurationTests: XCTestCase {
       try FileManager.default.contentsOfDirectory(atPath: normal.path), ["Library.sqlite3"])
   }
 
+  func testOperatorSessionRequiresAnIsolatedVerificationLaunchWithoutCaptureAction() throws {
+    let root = testFixtureDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let normal = root.deletingLastPathComponent().appendingPathComponent("unused-production")
+    let args = ["app", "--m1-operator-root", root.path]
+    let config = try LaunchConfiguration.resolve(arguments: args, environment: [:], normalRoot: normal)
+    XCTAssertEqual(config.mode, .operatorSession)
+    XCTAssertTrue(config.suspendsAutomation && config.interactiveRecording)
+    XCTAssertEqual(config.action, .none)
+    XCTAssertEqual(config.libraryRoot.path, root.path)
+    XCTAssertFalse(config.preferences === UserDefaults.standard)
+    XCTAssertThrowsError(try LaunchConfiguration.resolve(arguments: args, environment: [:], normalRoot: root))
+    XCTAssertThrowsError(try LaunchConfiguration.resolve(arguments: args, environment: [:], normalRoot: normal,
+      verificationBuild: false))
+    XCTAssertThrowsError(try LaunchConfiguration.resolve(arguments: args + ["--local-only-proof-root", root.path],
+      environment: [:], normalRoot: normal))
+  }
+
   func testLocalOnlyProofKeepsSyntheticAndExplicitLiveModesDistinct() throws {
     let directory = testFixtureDirectory.resolvingSymlinksInPath()
       .appendingPathComponent("open-scribe-local-proof-\(UUID().uuidString)")

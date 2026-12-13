@@ -13,6 +13,22 @@ import Foundation
 /// counts only; the harness then searches every diagnostic surface for the
 /// sentinel strings below, which must never appear there.
 enum LocalOnlyWorkflowProof {
+  // This process is dedicated to one proof. Count even a refused attempt
+  // before any transfer plan, partial file or URL loading can be created.
+  @MainActor private static var downloadAttempts = 0
+
+  static func deniesDownloads(_ arguments: [String]) -> Bool {
+    arguments.contains("--local-only-proof-root")
+      || arguments.contains("--local-only-synthetic-proof-root")
+  }
+
+  @MainActor
+  static func permitCatalogDownload() -> Bool {
+    guard deniesDownloads(ProcessInfo.processInfo.arguments) else { return true }
+    downloadAttempts += 1
+    return false
+  }
+
   enum ContextInput: String { case omitted, liveIfAuthorized }
   static let title = "LocalOnlyTitleSentinel7f3a"
   static let participant = "LocalOnlyParticipantSentinel51c2"
@@ -28,7 +44,10 @@ enum LocalOnlyWorkflowProof {
   @MainActor
   static func run(root: URL, contextInput: ContextInput) async {
     do {
-      let report = try await perform(root: root, contextInput: contextInput)
+      guard deniesDownloads(ProcessInfo.processInfo.arguments) else { throw ProofError.step("mode") }
+      var report = try await perform(root: root, contextInput: contextInput)
+      guard downloadAttempts == 0 else { throw ProofError.step("catalog download attempted") }
+      report["catalog_download_attempts"] = downloadAttempts
       try ProofFiles.write(report, name: "local-only-verified.json", root: root)
     } catch {
       // Error descriptions carry step names and platform codes, never content.
@@ -157,11 +176,28 @@ enum LocalOnlyWorkflowProof {
       .localizedCaseInsensitiveContains("recording safe")
     else { throw ProofError.step("speech known answer") }
     report["speech_known_answer"] = true
+    guard await review.assignSpeaker(sessionId: spoken, segment: first, assignment: .new(label: participant))
+    else { throw ProofError.step("speaker") }
     guard await review.correct(first, text: correction) else { throw ProofError.step("correction") }
-    await review.search(correction)
-    report["correction_search_hits"] = review.searchResults.count
+    let reopened = TranscriptLibraryModel(managedRoot: library)
+    await reopened.load(sessionId: spoken)
+    await reopened.search(correction)
+    guard let row = reopened.segments.first, row.speakerLabel == participant, row.namedSpeakerId != nil,
+      row.corrected, row.verbatimText == first.verbatimText, row.effectiveText == correction,
+      let hit = reopened.searchResults.first, hit.sessionId == spoken, hit.revisionId == first.revisionId,
+      hit.sequence == first.sequence, hit.trackId == first.trackId, hit.startNanoseconds == first.startNanoseconds,
+      let saved = try capture.preparation.runtimeLibrarySnapshot().savedSessions.first(where: { $0.sessionId == spoken })
+    else { throw ProofError.step("reopen") }
+    report["review_reopened"] = true
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    guard await reopened.copyConversation(RuntimeSessionPresentation(native: saved), to: board) != nil,
+      let text = board.string(forType: .string), text.contains(participant), text.contains(correction)
+    else { throw ProofError.step("copy") }
+    report["corrected_copy"] = true
+    report["correction_search_hits"] = reopened.searchResults.count
     guard
-      await review.export(
+      await reopened.export(
         format: .transcriptJson, to: exports.appendingPathComponent("transcript.json"))
     else { throw ProofError.step("transcript export") }
 

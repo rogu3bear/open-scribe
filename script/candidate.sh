@@ -197,7 +197,8 @@ candidate_local_only_report_valid() {
       and .restored_package_media_files == 4 and .restored_timeline_segments == 4
       and .deleted_sessions == 1 and .declared_participants == 1
       and .speech_input_sha256 == $speech and .original_speech_untouched == true
-      and .speech_known_answer == true
+      and .speech_known_answer == true and .catalog_download_attempts == 0
+      and .review_reopened == true and .corrected_copy == true
       and .model_scope == "isolated_proof_library"
       and (if $mode == "synthetic" then
         .context_input == "omitted" and .screen_capture_performed == false

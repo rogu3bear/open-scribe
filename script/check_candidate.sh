@@ -31,6 +31,7 @@ source_checks() {
 	bash "$script_dir/check_meet_relay.sh"
 	bash "$script_dir/check_local_install.sh"
 	"$script_dir/check_candidate_record.sh"
+	ruby "$script_dir/check_offline_boundary_test.rb"
 	ruby "$script_dir/retain_candidates_test.rb"
 	ruby "$script_dir/check_macos_build_configuration_test.rb"
 	bash "$script_dir/check_m1_operator_snapshot.sh"

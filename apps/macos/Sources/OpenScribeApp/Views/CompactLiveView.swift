@@ -361,6 +361,7 @@ private struct LivePhraseText: NSViewRepresentable {
     if !field.attributedStringValue.isEqual(to: result) { field.attributedStringValue = result }
     field.setAccessibilityLabel(
       "\(line.speaker): \(line.text)\(line.isFinal ? "" : ". Still listening.")")
+    field.setAccessibilityHelp("At \(transcriptClock(nanoseconds: line.startNanoseconds))")
   }
 
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: HostedTextView, context: Context) -> CGSize? {

@@ -111,6 +111,9 @@ final class SpeechTranscriptionModel: ObservableObject {
   /// A rejected partial stays uninstalled.
   @discardableResult
   func download(_ model: NativeSpeechModel, protocolClasses: [AnyClass] = []) async -> Bool {
+    #if DEBUG
+      guard LocalOnlyWorkflowProof.permitCatalogDownload() else { return false }
+    #endif
     guard let speech, !isInstalling, !isRemoving, !isDownloading else { return false }
     isDownloading = true
     report(nil)

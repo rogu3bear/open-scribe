@@ -19,11 +19,11 @@ private final class SnapshotFailureSwitch: @unchecked Sendable {
 @MainActor
 final class FixtureSessionTests: XCTestCase {
   func testSelectableLivePhraseExposesCurrentLabelWithoutSwiftUIOverrides() throws {
-    func row(_ words: String, final: Bool) -> LiveLineRow {
+    func row(_ words: String, final: Bool, second: Int64 = 0) -> LiveLineRow {
       LiveLineRow(
         line: LiveCaptionLine(
           id: "phrase", source: .microphone, speaker: "You", text: words,
-          startNanoseconds: 0, endNanoseconds: 1_000_000_000, isFinal: final),
+          startNanoseconds: second * 1_000_000_000, endNanoseconds: (second + 1) * 1_000_000_000, isFinal: final),
         startsTurn: !final)
     }
     let host = NSHostingView(rootView: row("In progress", final: false))
@@ -35,10 +35,20 @@ final class FixtureSessionTests: XCTestCase {
       XCTAssertTrue(field.isSelectable)
       XCTAssertFalse(field.isEditable)
       XCTAssertEqual(field.stringValue, final ? "Finished" : "YOU  In progress")
+      XCTAssertEqual(field.accessibilityHelp(), "At \(transcriptClock(nanoseconds: 0))")
       for _ in 0..<32 {
         XCTAssertEqual(field.accessibilityLabel(),
           final ? "You: Finished" : "You: In progress. Still listening.")
       }
+    }
+    for i in 1...100 {
+      let final = i.isMultiple(of: 4)
+      host.rootView = row("Update \(i)", final: final, second: Int64(i))
+      host.layoutSubtreeIfNeeded()
+      _ = host.accessibilityChildren()
+      let field = try XCTUnwrap(host.firstHostedView(of: HostedTextView.self) { _ in true })
+      XCTAssertEqual(field.accessibilityLabel(), "You: Update \(i)" + (final ? "" : ". Still listening."))
+      XCTAssertEqual(field.accessibilityHelp(), "At \(transcriptClock(nanoseconds: Int64(i) * 1_000_000_000))")
     }
   }
 

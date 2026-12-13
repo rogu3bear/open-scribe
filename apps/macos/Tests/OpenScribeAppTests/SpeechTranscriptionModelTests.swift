@@ -128,6 +128,9 @@ final class SpeechTranscriptionModelTests: XCTestCase {
   /// correction, and export stay on this Mac. No speech model is installed,
   /// so transcription does not start and no catalog host is contacted.
   func testADeniedNetworkKeepsTheLocalJourneyOffTheNetworkWithoutAnAccount() async throws {
+    XCTAssertTrue(LocalOnlyWorkflowProof.deniesDownloads(["app", "--local-only-proof-root", "/proof"]))
+    XCTAssertTrue(LocalOnlyWorkflowProof.deniesDownloads(["app", "--local-only-synthetic-proof-root", "/proof"]))
+    XCTAssertFalse(LocalOnlyWorkflowProof.deniesDownloads(["app"]))
     DeniedNetwork.reset()
     XCTAssertTrue(URLProtocol.registerClass(DeniedNetwork.self))
     defer { URLProtocol.unregisterClass(DeniedNetwork.self) }
