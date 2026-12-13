@@ -6,6 +6,7 @@ require 'json'
 require 'open3'
 require 'optparse'
 require 'time'
+require 'tmpdir'
 
 options = {}
 parser = OptionParser.new do |p|
@@ -24,6 +25,35 @@ def command!(*arguments)
   output, error, status = Open3.capture3(*arguments)
   raise "command failed (#{arguments.first}): #{error.strip}" unless status.success?
   output
+end
+
+def backup_projection(database, output)
+  backup = File.join(output, 'projection.sqlite3')
+  # Always try a WAL-aware online backup first. A read-only connection on
+  # macOS can fail on closed WAL databases without their shared-memory files.
+  Dir.mktmpdir('snapshot-', output) do |scratch|
+    temp = File.join(scratch, 'copy.sqlite3')
+    _, error, status = Open3.capture3('sqlite3', '-readonly', database, ".backup #{temp.dump}")
+    unless status.success?
+      # Never ignore a live WAL. Only retry with a stable, isolated copy of
+      # an already checkpointed database. No write access to the source.
+      standalone = lambda do
+        %w[-wal -shm -journal].none? { |ext| File.exist?(database + ext) || File.symlink?(database + ext) }
+      end
+      raise "online backup failed: #{error.strip}" unless standalone.call
+      copy = File.join(scratch, 'closed.sqlite3')
+      FileUtils.copy_file(database, copy)
+      raise 'database changed during snapshot' unless Digest::SHA256.file(copy) == Digest::SHA256.file(database) && standalone.call
+      temp = File.join(scratch, 'retry.sqlite3')
+      command!('sqlite3', copy, ".backup #{temp.dump}")
+    end
+    # Publish a self-contained projection before hashing. Verification never
+    # needs to create sidecars or change a pinned receipt.
+    mode = command!('sqlite3', temp, 'PRAGMA journal_mode=DELETE;').strip
+    raise 'projection requires sidecars' unless mode == 'delete'
+    File.rename(temp, backup)
+  end
+  backup
 end
 
 begin
@@ -97,8 +127,7 @@ begin
   segments = []
   if File.exist?(database)
     regular_file!(database)
-    backup = File.join(output, 'projection.sqlite3')
-    command!('sqlite3', '-readonly', database, ".backup #{backup.dump}")
+    backup = backup_projection(database, output)
     %w[sessions required_sources sources tracks segments session_events markers imports recovery_runs].each do |table|
       body = command!('sqlite3', '-readonly', '-json', backup, "SELECT * FROM #{table};")
       rows = body.strip.empty? ? [] : JSON.parse(body)

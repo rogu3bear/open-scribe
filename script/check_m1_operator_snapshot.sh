@@ -74,6 +74,29 @@ snapshot valid
 jq -e '.result == "OPERATOR_OBSERVATION" and .human_acceptance == false and (.journals | length) == 1 and (.evidence_errors | length) == 0 and .media[0].matches_rust_receipt == true' \
 	evidence/valid/observation.json >/dev/null
 cmp library/Sessions/fixture/recovery.jsonl evidence/valid/journal-0.jsonl
+[[ "$(sqlite3 library/Library.sqlite3 'PRAGMA journal_mode=WAL;')" == wal ]]
+[[ ! -e library/Library.sqlite3-wal ]]
+snapshot 'closed WAL #1?'
+# Hold the writer open with a committed row present only in its WAL.
+(
+	printf '%s\n' "INSERT INTO sessions VALUES ('pending-checkpoint');" '.shell touch evidence/ready'
+	for ((i=0; i<600; i++)); do
+		[[ ! -e evidence/done ]] || exit 0
+		sleep 0.1
+	done
+) | sqlite3 library/Library.sqlite3 &
+writer=$!
+for ((i=0; i<100; i++)); do
+	[[ ! -e evidence/ready ]] || break
+	sleep 0.1
+done
+[[ -e evidence/ready && -s library/Library.sqlite3-wal ]]
+snapshot live
+touch evidence/done
+wait "$writer"
+jq -e '.[0].id == "pending-checkpoint"' evidence/live/sessions.json >/dev/null
+[[ "$(sqlite3 library/Library.sqlite3 'PRAGMA journal_mode;')" == wal ]]
+printf '%s\n' M1_WAL_SNAPSHOTS_GREEN
 original="$(candidate_sha256 evidence/valid/observation.json)"
 if snapshot valid >log 2>&1; then exit 1; fi
 [[ "$(candidate_sha256 evidence/valid/observation.json)" == "$original" ]]

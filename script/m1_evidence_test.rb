@@ -9,6 +9,13 @@ abort 'fixture required' unless File.basename(Dir.pwd).start_with?('open-scribe-
 root = File.dirname(record)
 digest = M1Evidence.sha(record)
 bound = M1Evidence.binding(record, digest)
+['closed WAL #1?', 'live'].each do |name|
+  path = File.join(Dir.pwd, 'evidence', name)
+  platform = M1Evidence.json("#{path}/observation.json").fetch('platform')
+  original = M1Evidence.inventory(path)
+  M1Evidence.observation(path, bound, platform, 'fixture', 'after')
+  abort 'verification changed the snapshot' unless original == M1Evidence.inventory(path)
+end
 dir = "#{root}/m1-attended"
 Dir.mkdir(dir)
 def write(path, data)
