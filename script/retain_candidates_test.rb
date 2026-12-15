@@ -18,12 +18,12 @@ class RetainCandidatesTest < Minitest::Test
     FileUtils.remove_entry_secure(@temporary)
   end
 
-  def candidate(number, name: nil, repository: @repo)
+  def candidate(number, name: nil, repository: @repo, build: "xcode.noindex")
     source = "%040x" % number
     root = File.join(@candidates, name || source)
     FileUtils.mkdir_p(root)
     path = File.join(root, "candidate.json")
-    executable = File.join(root, "xcode/Build/Products/Debug/OpenScribeApp.app/Contents/MacOS/OpenScribeApp")
+    executable = File.join(root, build, "Build/Products/Debug/OpenScribeApp.app/Contents/MacOS/OpenScribeApp")
     File.write(path, JSON.generate(schema: 1, sha: source, repository: repository,
                                   artifacts: {executable: {path: executable}}))
     checks = File.join(root, "checks.json")
@@ -77,6 +77,14 @@ class RetainCandidatesTest < Minitest::Test
     refute File.exist?(held)
     refute File.exist?(running)
     [foreign, orphan, alias_path].each { |item| assert File.exist?(item) }
+  end
+
+  def test_older_candidates_with_the_indexed_build_path_are_still_retired
+    old = candidate(1, build: "xcode")
+    [2, 3].each { |number| candidate(number) }
+
+    prune(candidate(4))
+    refute File.exist?(old)
   end
 
   def test_malformed_release_record_holds_before_any_deletion

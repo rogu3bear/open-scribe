@@ -31,7 +31,7 @@ native_xcode_test() {
 }
 
 run_native_test_suite() {
-	local derived_data="$1" rust_library="$2" suite="$3"
+	local derived_data="$1" rust_library="$2" suite="$3" status=0
 	native_xcode_test \
 		-project apps/macos/OpenScribe.xcodeproj \
 		-scheme OpenScribeApp \
@@ -45,7 +45,9 @@ run_native_test_suite() {
 		OPEN_SCRIBE_VERIFICATION_SUFFIX=.verification \
 		-parallel-testing-enabled NO \
 		test \
-		"-only-testing:OpenScribeAppTests/$suite"
+		"-only-testing:OpenScribeAppTests/$suite" || status=$?
+	"$(dirname -- "${BASH_SOURCE[0]}")/app_copies.sh" forget "$derived_data"
+	return "$status"
 }
 
 # The RAM-disk owner passes its private directory and waits for Xcode before detach.

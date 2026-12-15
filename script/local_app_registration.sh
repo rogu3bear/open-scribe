@@ -2,6 +2,21 @@
 
 bundle_id="app.open-scribe.dev"
 lsregister="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+# macOS registers any app placed under /Applications within seconds, even in a
+# hidden folder, so the staged copy and the previous app it swaps out wait here.
+# This .noindex folder is skipped by Spotlight, never emptied for space, and
+# shares the volume with /Applications, so the swap stays atomic.
+install_stage_root="${install_stage_root:-$HOME/Library/Application Support/Open Scribe Install.noindex}"
+
+stage_parent_for() {
+	local destination_parent="$1"
+	if mkdir -p "$install_stage_root" 2>/dev/null &&
+		[[ "$(stat -f %d "$install_stage_root")" == "$(stat -f %d "$destination_parent")" ]]; then
+		printf '%s\n' "$install_stage_root"
+	else
+		printf '%s\n' "$destination_parent"
+	fi
+}
 
 # The Xcode development build is unsigned. Losing its sandbox here would
 # silently select a different library and orphan the existing Meet pairing.
@@ -68,30 +83,43 @@ registered_copies() {
 
 register_installed_copy() {
 	local installed_app="$1"
-	local copies path
+	local copies path attempt
 	"$lsregister" -f "$installed_app" || return 1
-	copies="$(registered_copies)" || return 1
-	while IFS= read -r path; do
-		[[ -n "$path" && "$path" != "$installed_app" ]] || continue
-		"$lsregister" -u "$path" || return 1
-	done <<<"$copies"
-
-	copies="$(registered_copies)" || return 1
-	if [[ "$copies" != "$installed_app" ]]; then
-		printf 'INSTALL_RED: expected only %s in Launch Services.\nRegistered paths\n%s\n' "$installed_app" "$copies" >&2
-		return 1
-	fi
+	# macOS registers any app that appears under /Applications two to four
+	# seconds later, hidden folders included, so the staging folder holding the
+	# previous app can come back after it is unregistered. Repeat until only the
+	# installed app remains.
+	for attempt in 1 2 3 4 5 6; do
+		copies="$(registered_copies)" || return 1
+		while IFS= read -r path; do
+			[[ -n "$path" && "$path" != "$installed_app" ]] || continue
+			"$lsregister" -u "$path" || return 1
+		done <<<"$copies"
+		sleep 2
+		copies="$(registered_copies)" || return 1
+		[[ "$copies" == "$installed_app" ]] && return 0
+	done
+	printf 'INSTALL_RED: expected only %s in Launch Services after %s attempts.\nRegistered paths\n%s\n' \
+		"$installed_app" "$attempt" "$copies" >&2
+	return 1
 }
 
 install_local_copy() (
-	local source="$1" destination="$2" scripts="$3" stage staged prior_registrations path
+	local source="$1" destination="$2" scripts="$3" stage staged prior_registrations path stage_parent
 	local operation=place keep_backup=false
 	lock_local_installation "$destination" || return 1
 	if [[ -e "$destination" || -L "$destination" ]]; then
 		[[ -d "$destination" && ! -L "$destination" ]] || return 1
+		# A .pkg leaves the app owned by root, and macOS then refuses the swap.
+		if [[ ! -O "$destination" ]]; then
+			printf 'INSTALL_RED: another user owns %s. Run this once, then retry:\n  sudo chown -R "%s":staff "%s"\n' \
+				"$destination" "$(id -un)" "$destination" >&2
+			return 1
+		fi
 		operation=swap
 	fi
-	stage=$(mktemp -d "$(dirname "$destination")/.open-scribe-install.XXXXXX") || return 1
+	stage_parent=$(stage_parent_for "$(dirname "$destination")") || return 1
+	stage=$(mktemp -d "$stage_parent/.open-scribe-install.XXXXXX") || return 1
 	staged="$stage/Open Scribe.app"
 	trap 'if [[ "$keep_backup" == true ]]; then echo "INSTALL_RECOVERY_DIRECTORY $stage" >&2; else rm -rf "$stage"; fi' EXIT
 	ditto "$source" "$staged" || return 1

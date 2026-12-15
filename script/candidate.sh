@@ -2,6 +2,7 @@
 # Shared local build identity. This file is sourced; records are JSON, never
 # executable shell input. A record proves a build, not permission or release.
 repo_root="${repo_root:?source candidate.sh from a bound repository}"
+candidate_script_dir="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 candidate_fail() {
 	printf 'CANDIDATE_RED: %s\n' "$1" >&2
@@ -59,11 +60,20 @@ candidate_check_diff() {
 
 candidate_paths() {
 	candidate_root="$(CDPATH='' cd -- "$(dirname -- "$candidate_record")" && pwd -P)"
-	derived_data="$candidate_root/xcode"
+	# Spotlight skips folders named .noindex, so a candidate kept anywhere never
+	# shows up beside the installed app. Older candidates keep their recorded paths.
+	derived_data="$candidate_root/xcode.noindex"
+	[[ ! -e "$candidate_root/xcode" ]] || derived_data="$candidate_root/xcode"
 	app_bundle="$derived_data/Build/Products/Debug/OpenScribeApp.app"
 	app_binary="$app_bundle/Contents/MacOS/OpenScribeApp"
 	rust_target_dir="$candidate_root/rust"
 	rust_library="$rust_target_dir/aarch64-apple-darwin/debug/libopen_scribe_uniffi.a"
+}
+
+# Building or running a candidate registers it with macOS as an openable app.
+# Clear that on entry, including after a failed run, and again on completion.
+candidate_forget_app() {
+	"$candidate_script_dir/app_copies.sh" forget "$derived_data"
 }
 
 candidate_mark_created() {
@@ -142,6 +152,7 @@ candidate_load() {
 	candidate_lock
 	candidate_record_digest="$(candidate_sha256 "$candidate_record")"
 	candidate_assert
+	candidate_forget_app
 	# Consumed by build_and_run.sh's test-without-building invocation.
 	# shellcheck disable=SC2034
 	xctestrun="$(jq -r '.artifacts.xctestrun.path' "$candidate_record")"
@@ -180,6 +191,7 @@ candidate_has_behavior() {
 
 candidate_receipt() {
 	candidate_assert
+	candidate_forget_app
 	printf 'candidate_record=%s\ncandidate_record_sha256=%s\ncommit=%s\ntree=%s\n' \
 		"$candidate_record" "$candidate_record_digest" "$candidate_sha" "$candidate_tree"
 	jq -r '.artifacts | to_entries[] | "artifact_sha256=\(.value.sha256) \(.key)"' "$candidate_record"

@@ -11,7 +11,7 @@ cd "$fixture"
 git init -q
 printf '/candidate/\n/library/\n/evidence/\n/notes.json\n/log\n/script/\n' >.gitignore
 mkdir script evidence
-cp "$script_dir/candidate.sh" "$script_dir/m1_operator_snapshot.rb" "$script_dir/check_m1_complete.sh" \
+cp "$script_dir/candidate.sh" "$script_dir/app_copies.sh" "$script_dir/m1_operator_snapshot.rb" "$script_dir/check_m1_complete.sh" \
 	"$script_dir/m1_scenarios.sh" "$script_dir/m1_evidence.rb" script/
 printf 'committed fixture\n' >source.txt
 git add .gitignore source.txt

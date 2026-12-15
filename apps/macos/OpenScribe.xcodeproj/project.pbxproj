@@ -1059,6 +1059,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				OPEN_SCRIBE_DEBUG_STORAGE_ROUTING = YES;
+				OPEN_SCRIBE_VERIFICATION_SUFFIX = .debug;
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Support/OpenScribe.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;

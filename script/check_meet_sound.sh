@@ -38,18 +38,21 @@ xcrun swiftc -O -parse-as-library script/benchmark_apple_speech.swift -o "$run/r
 source script/native_test_environment.sh
 native_test_environment
 export TEST_RUNNER_OPEN_SCRIBE_MEET_BRIDGE_DIR="$run"
+derived_data="$build/xcode.noindex"
+[[ ! -e "$build/xcode" ]] || derived_data="$build/xcode"
 native_job=
 stop_native_job() {
 	if [[ -n "$native_job" ]]; then
 		kill "$native_job" 2>/dev/null || true
 		wait "$native_job" 2>/dev/null || true
 	fi
+	script/app_copies.sh forget "$derived_data"
 }
 trap stop_native_job EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 xcodebuild -project apps/macos/OpenScribe.xcodeproj -scheme OpenScribeApp -configuration Debug \
-	-derivedDataPath "$build/xcode" -destination 'platform=macOS,arch=arm64' \
+	-derivedDataPath "$derived_data" -destination 'platform=macOS,arch=arm64' \
 	ARCHS=arm64 ONLY_ACTIVE_ARCH=YES LIBRARY_SEARCH_PATHS="$(dirname "$library")" \
 	MACOSX_DEPLOYMENT_TARGET=13.0 CODE_SIGNING_ALLOWED=NO OPEN_SCRIBE_VERIFICATION_SUFFIX=.verification \
 	-parallel-testing-enabled NO test -only-testing:OpenScribeAppTests/MeetTabRecordingTests/testUnattendedBrowserSoundCheck \

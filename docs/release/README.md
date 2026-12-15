@@ -25,8 +25,10 @@ progress, the signing identity changes, or the library location is uncertain.
    bundle is `app.open-scribe.dev` and `OpenScribeDebugStorageRouting` is
    `NO`. Never install the contributor test host.
 3. Confirm the existing app is idle. Record its path, designated requirement,
-   team, CDHash, entitlements and Meet pairing state. Keep a verified archive
-   of the prior signed bundle outside Launch Services. Confirm a recoverable
+   team, CDHash, entitlements and Meet pairing state. Keep a verified
+   compressed archive of the prior signed bundle, such as
+   `ditto -c -k --keepParent` output. A loose `.app` copy counts as another
+   Open Scribe in step 5. Confirm a recoverable
    library backup before any data migration. Do not move recordings, clear
    privacy grants or log conversation content. If the prior app is unsandboxed
    or its signing requirement differs, leave it installed and plan a separate
@@ -34,11 +36,15 @@ progress, the signing identity changes, or the library location is uncertain.
 4. If paired, quit normally and use the [Meet instructions](../product/MEET_TAB_RECORDING.md)
    to remove the old pairing against the old app before swapping. The relay
    pins the signed app hash. Run `script/install_app.sh /absolute/path/OpenScribeApp.app`.
-   The installer signs a staged copy, verifies its sandbox and hardened runtime,
-   requests normal Quit and checks registration after atomic replacement.
+   The installer signs a staged copy outside `/Applications`, verifies its
+   sandbox and hardened runtime, requests normal Quit and checks registration
+   after atomic replacement.
    Re-pair against the installed app before testing Meet.
 5. Read back the sole registered path, running executable, signature, team,
-   entitlements and signed digest. Verify that the ordinary library opens
+   entitlements and signed digest. `script/app_copies.sh check` must print
+   `APP_COPIES_GREEN`: no other Open Scribe build or bundle is registered with
+   macOS or indexed by Spotlight. Otherwise the deployment does not qualify.
+   Verify that the ordinary library opens
    and the Sources panel opens and closes. Check the Meet listener and new
    crash reports. Keep the [ordinary library](../../SUPPORT.md#storage-and-recovery)
    free of test data.

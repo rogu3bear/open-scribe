@@ -2,7 +2,7 @@
 
 Open Scribe for Meet is a local development extension for desktop Google Chrome on macOS. One-time setup pairs a specific app build and adds a toolbar action. For live words, the Mac needs macOS 26 or later, an installed Apple speech asset for the current language and the live transcript setting enabled.
 
-1. Build an ordinary Open Scribe development app with Meet protocol version 1 and sign it using the repository’s local signing workflow. Open it once. In Open Scribe, choose the microphone to record. Using the same input and headphones as Meet makes the two-person sound check easier.
+1. Build an ordinary Open Scribe development app in the Release configuration with Meet protocol version 1 and sign it using the repository’s local signing workflow. Debug builds use the separate `app.open-scribe.dev.debug` identity and cannot be paired. Open it once. In Open Scribe, choose the microphone to record. Using the same input and headphones as Meet makes the two-person sound check easier.
 2. Run `ruby script/setup_meet_extension.rb --install "/absolute/path/OpenScribeApp.app"`. The app and helper are paired to that build. Keep the paired app in place.
 3. In Chrome, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select `extension/meet` in this checkout. Pin **Open Scribe for Meet** in the Extensions menu.
 4. Join a call and wait for the remote participant’s audio. Click **Record playing Meet audio** in that tab. Open Scribe shows the live conversation. The button reads **REC** when both audio tracks have supplied their first durable samples. Hover over **!** for the reason if recording cannot start.

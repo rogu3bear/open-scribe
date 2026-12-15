@@ -16,6 +16,21 @@ if compatible_local_install "$fixture" "$fixture" "$policy" 2>/dev/null; then ex
 /usr/bin/codesign --force --sign - --entitlements "$policy" "$fixture"
 if verify_local_policy "$fixture" "$policy"; then exit 1; fi
 printf '%s\n' 'LOCAL_SIGNING_POLICY_GREEN'
+# A finished build must leave nothing behind for macOS to offer as Open Scribe.
+build="$(cd "$root" && pwd -P)/xcode.noindex"
+copy="$build/Build/Products/Debug/Copy Fixture.app"
+mkdir -p "$copy/Contents/MacOS"
+cp "$fixture" "$copy/Contents/MacOS/CopyFixture"
+printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<plist version="1.0"><dict>' \
+	'<key>CFBundleIdentifier</key><string>app.open-scribe.dev.fixture</string>' \
+	'<key>CFBundleExecutable</key><string>CopyFixture</string>' \
+	'<key>CFBundlePackageType</key><string>APPL</string></dict></plist>' >"$copy/Contents/Info.plist"
+"$lsregister" -f "$copy"
+grep -Fxq "OTHER_COPY $copy" <<<"$("$repo_scripts/app_copies.sh" check || true)"
+"$repo_scripts/app_copies.sh" forget "$build"
+if grep -Fxq "OTHER_COPY $copy" <<<"$("$repo_scripts/app_copies.sh" check || true)"; then exit 1; fi
+[[ -x "$copy/Contents/MacOS/CopyFixture" ]]
+printf '%s\n' 'APP_COPY_FORGET_GREEN'
 mkdir -p "$root/scripts" "$root/source.app" "$root/Applications"
 destination="$root/Applications/Open Scribe.app"
 mkdir "$destination"
@@ -25,10 +40,12 @@ ln -s "$repo_scripts/replace_local_app.swift" "$root/scripts/replace_local_app.s
 cat >"$root/scripts/sign_local_app.sh" <<'SIGN'
 #!/bin/bash
 [[ "$INSTALL_FIXTURE" != sign ]] || exit 12
+printf "%s\n" "$1" >>"$SIGN_LOG"
 echo signed >"$1/signature"
 SIGN
 chmod +x "$root/scripts/sign_local_app.sh"
-export INSTALL_FIXTURE
+export INSTALL_FIXTURE SIGN_LOG="$root/signed-paths"
+install_stage_root="$root/stage.noindex"
 lsregister=/usr/bin/true
 registered_copies() { echo "$destination"; }
 compatible_local_install() { [[ "$INSTALL_FIXTURE" != legacy ]]; }
@@ -58,6 +75,11 @@ if install_local_copy "$root/source.app" "$first_install" "$root/scripts"; then 
 INSTALL_FIXTURE=success
 install_local_copy "$root/source.app" "$first_install" "$root/scripts"
 [[ $(cat "$first_install/version") == candidate ]]
+# Every install staged outside the destination folder, and none left a stage.
+[[ -s "$SIGN_LOG" ]]
+if grep -v "^$install_stage_root/\.open-scribe-install\.[^/]*/Open Scribe\.app\$" "$SIGN_LOG"; then exit 1; fi
+[[ -z "$(ls -A "$install_stage_root")" ]]
+[[ "$(ls -A "$root/Applications")" == $'.open-scribe-local-install.lock\nFirst.app\nOpen Scribe.app' ]]
 (
 	lock_local_installation "$destination"
 	if (lock_local_installation "$first_install"); then exit 1; fi

@@ -246,7 +246,7 @@ enum DiagnosticsReport {
       "build=\(DiagnosticPrivacy.metadata(build, pattern: "^[0-9]+$"))",
       "os=\(DiagnosticPrivacy.metadata(operatingSystem, pattern: "^Version [0-9]+(?:\\.[0-9]+){1,2}(?: \\(Build [A-Za-z0-9]+\\))?$"))",
       "arch=\(["arm64", "x86_64", "unknown"].contains(architecture) ? architecture : "redacted")",
-      "bundle=\(DiagnosticPrivacy.metadata(bundleIdentifier, pattern: "^app\\.open-scribe(?:\\.dev(?:\\.verification)?)?$"))",
+      "bundle=\(DiagnosticPrivacy.metadata(bundleIdentifier, pattern: "^app\\.open-scribe(?:\\.dev(?:\\.verification|\\.debug)?)?$"))",
       "microphone=\(DiagnosticPrivacy.state(microphone))",
       "screen_capture=\(DiagnosticPrivacy.state(screenCapture))",
       "signature=\(DiagnosticPrivacy.metadata(signature, pattern: "^(unsigned|ad_hoc|unknown|signed team=[A-Z0-9]{10})$"))",

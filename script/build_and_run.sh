@@ -42,10 +42,13 @@ while [[ "$#" -gt 0 ]]; do
 done
 
 cd "$repo_root"
-verification_suffix=""
+# Only the installed Release app is app.open-scribe.dev. A development build
+# with that identity could take its place in Launch Services, privacy settings
+# and the Meet pairing.
+bundle_suffix=".debug"
 case "$mode" in
 --verify | --verify-recording | --m1-live-microphone-proof | --m1-dual-source-runtime-proof | --m1-forced-termination-recovery-proof)
-	verification_suffix=".verification"
+	bundle_suffix=".verification"
 	derived_data="$macos_root/.build/xcode-verification"
 	;;
 esac
@@ -90,6 +93,7 @@ cleanup() {
 		printf 'proof_root_retained=%s\n' "$proof_root" >&2
 	fi
 	if [[ -n "$bindings_tmp" ]]; then rm -rf "$bindings_tmp"; fi
+	"$script_dir/app_copies.sh" forget "$derived_data"
 }
 trap cleanup EXIT
 
@@ -148,8 +152,9 @@ if [[ -z "$candidate_record" ]]; then
 		LIBRARY_SEARCH_PATHS="$(dirname "$rust_library")" \
 		MACOSX_DEPLOYMENT_TARGET=13.0 \
 		CODE_SIGNING_ALLOWED=NO \
-		OPEN_SCRIBE_VERIFICATION_SUFFIX="$verification_suffix" \
+		OPEN_SCRIBE_VERIFICATION_SUFFIX="$bundle_suffix" \
 		build
+	"$script_dir/app_copies.sh" forget "$derived_data"
 fi
 
 # Telemetry follows the exact artifact's identity, including proof builds.
@@ -212,7 +217,7 @@ run)
 			LIBRARY_SEARCH_PATHS="$(dirname "$rust_library")" \
 			MACOSX_DEPLOYMENT_TARGET=13.0 \
 			CODE_SIGNING_ALLOWED=NO \
-			OPEN_SCRIBE_VERIFICATION_SUFFIX="$verification_suffix" \
+			OPEN_SCRIBE_VERIFICATION_SUFFIX="$bundle_suffix" \
 			-parallel-testing-enabled NO \
 			${test_filters[@]+"${test_filters[@]}"} \
 			test
@@ -274,10 +279,12 @@ run)
 	;;
 --logs)
 	launch_app
+	"$script_dir/app_copies.sh" forget "$derived_data"
 	exec /usr/bin/log stream --info --style compact --predicate "process == \"$app_name\""
 	;;
 --telemetry)
 	launch_app
+	"$script_dir/app_copies.sh" forget "$derived_data"
 	exec /usr/bin/log stream --info --style compact --predicate "subsystem == \"$bundle_id\""
 	;;
 --m1-live-microphone-proof | --m1-dual-source-runtime-proof)

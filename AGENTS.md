@@ -24,6 +24,12 @@ their existing owners.
   provider policy and exports. Shared crates must build for `wasm32-unknown-unknown`
   without native dependencies. Keep frame-rate media and pointer samples out
   of ordinary UniFFI callbacks. Keep this interface coarse.
+- `/Applications/Open Scribe.app` is the only copy people should see and the
+  only one with bundle ID `app.open-scribe.dev`; Debug builds are
+  `app.open-scribe.dev.debug`. Put hand-run Xcode builds under
+  `apps/macos/.build` or a folder ending in `.noindex`, then run
+  `script/app_copies.sh forget` on the build. Save old apps as compressed
+  archives, not loose bundles.
 - No Python, FastAPI, React, Tauri, Electron, localhost app server, implicit
   cloud processing or continuous default screenshot retention. Choosing a provider
   never authorizes sharing content.

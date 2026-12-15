@@ -14,7 +14,7 @@ module RetainCandidates
   LOCK = ".open-scribe-candidate.lock"
   BUILD_OWNER = ".open-scribe-candidate-source"
   BUILD_LOGS = %w[source-checks.log build.log].freeze
-  PARTIAL_ENTRIES = [BUILD_OWNER, *BUILD_LOGS, "bindings", "rust", "xcode"].freeze
+  PARTIAL_ENTRIES = [BUILD_OWNER, *BUILD_LOGS, "bindings", "rust", "xcode", "xcode.noindex"].freeze
   CLOSED = %w[closed completed released withdrawn].freeze
   Candidate = Struct.new(:root, :source, :digest, :checked_at)
 
@@ -32,7 +32,9 @@ module RetainCandidates
     return unless document.fetch("schema", nil) == 1 && document["repository"] == repository
     return unless COMMIT.match?(document["sha"].to_s)
     executable = document.dig("artifacts", "executable", "path")
-    return unless executable == File.join(root, "xcode/Build/Products/Debug/OpenScribeApp.app/Contents/MacOS/OpenScribeApp")
+    return unless %w[xcode.noindex xcode].any? do |build|
+      executable == File.join(root, build, "Build/Products/Debug/OpenScribeApp.app/Contents/MacOS/OpenScribeApp")
+    end
 
     digest = Digest::SHA256.hexdigest(bytes)
     Candidate.new(root, document["sha"], digest, checked_at(root, digest))

@@ -15,7 +15,7 @@ cd "$fixture"
 git init -q
 printf '/candidate/\n/log\n/script/\n' >.gitignore
 mkdir script
-cp "$script_dir/candidate.sh" "$script_dir/check_m1_complete.sh" "$script_dir/m1_evidence.rb" "$script_dir/check_m2_complete.sh" \
+cp "$script_dir/candidate.sh" "$script_dir/app_copies.sh" "$script_dir/check_m1_complete.sh" "$script_dir/m1_evidence.rb" "$script_dir/check_m2_complete.sh" \
 	"$script_dir/check_m3_complete.sh" "$script_dir/check_m4_complete.sh" "$script_dir/m1_scenarios.sh" script/
 printf 'committed input\n' >source.txt
 git add .gitignore source.txt
@@ -467,6 +467,15 @@ expect_rejection different-commit candidate_load "$candidate_record"
 printf '{invalid\n' >"$candidate_record"
 expect_rejection malformed-record candidate_load "$candidate_record"
 printf '%s\n' "$record_contents" >"$candidate_record"
+# New candidates stay out of Spotlight; records made before that still resolve.
+(
+	candidate_paths
+	[[ "$derived_data" == "$candidate_root/xcode.noindex" ]]
+	mkdir "$candidate_root/xcode"
+	candidate_paths
+	[[ "$derived_data" == "$candidate_root/xcode" ]]
+	rmdir "$candidate_root/xcode"
+)
 printf '%s\n' 'CANDIDATE_RECEIPT_ADMISSION_TEST_GREEN'
 
 (

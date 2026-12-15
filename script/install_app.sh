@@ -34,4 +34,7 @@ install_local_copy "$source_app" "$destination" "$script_dir"
 
 printf 'INSTALLED %s\n' "$destination"
 printf 'REGISTERED\n%s\n' "$destination"
+if ! copies="$("$script_dir/app_copies.sh" check)"; then
+	printf '%s. The deployment does not qualify while they remain. List them with %s check\n' "${copies##*$'\n'}" "$script_dir/app_copies.sh" >&2
+fi
 open "$destination"

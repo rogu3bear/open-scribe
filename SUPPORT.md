@@ -97,16 +97,18 @@ See [model authority](docs/models/README.md).
 ## Installation, removal and documents
 
 Use [isolated contributor qualification](CONTRIBUTING.md). The local
-`install_app.sh` stages and signs a copy with the local Developer ID, then
-replaces `/Applications/Open Scribe.app`. It restores the previous installation
-if registration fails. It verifies that Launch Services lists it as the only
-copy with bundle ID `app.open-scribe.dev`. Build outputs and backups are
-preserved. The microphone grant survives the next build with the same signing
-identity. Screen Recording can still ask again after the executable changes.
+`install_app.sh` stages and signs a copy outside `/Applications` with the local
+Developer ID, then replaces `/Applications/Open Scribe.app`. It restores the
+previous installation if registration fails. It verifies that Launch Services
+lists it as the only copy with bundle ID `app.open-scribe.dev`, and warns when
+`script/app_copies.sh check` finds any other build or bundle. Build outputs and
+backups are preserved. The microphone grant survives the next build with the
+same signing identity. Screen Recording can still ask again after the executable changes.
 Both scripts request a normal Quit and wait for the recorder to finish saving.
 If the app stays open, the script stops before replacing it or resetting permissions.
 `uninstall_app.sh` clears both grants. An unsigned
-Xcode product named `OpenScribeApp.app` is a different privacy client. Neither
+Xcode product named `OpenScribeApp.app` is a different privacy client; Debug
+builds also use their own bundle ID, `app.open-scribe.dev.debug`. Neither
 tool is a routine source check; invoke one only when intending that effect.
 Uninstall preserves the ordinary library; Trash, backups, exports and original
 imports remain separate.

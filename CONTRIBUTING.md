@@ -77,6 +77,11 @@ permission, hardware, perceptual playback or two-hour synchronization matrix.
 Its candidate record binds SHA, tree, executable, debug dylib, Info.plist, Rust
 library, test executable, test-run description, and build log. A new candidate
 directory is required for a build; existing evidence is never overwritten.
+Builds go in `xcode.noindex`, which Spotlight skips, and are removed from the
+system's list of apps after they build or run. `script/app_copies.sh check` lists
+any copy other than `/Applications/Open Scribe.app`. Only Release builds use
+`app.open-scribe.dev`; Debug builds default to `app.open-scribe.dev.debug` and
+candidates to `app.open-scribe.dev.verification`.
 After the full contributor check, the standard candidate directory keeps one
 build for each of the three most recently checked commits, including the
 current one. Old failed build directories with recognizable candidate records
