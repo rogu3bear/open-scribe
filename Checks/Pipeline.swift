@@ -20,6 +20,7 @@ import Foundation
         let root = URL(filePath: CommandLine.arguments[1])
         let library = Library(root: root)
         try checkNamesAndVoices()
+        checkRecurringVoices()
         try checkCapture(root)
         if ProcessInfo.processInfo.environment["SECOND_VOICE"] == nil {
             try await checkLive(root)
@@ -47,8 +48,11 @@ import Foundation
                 print(m.notes)
             } catch { print("Notes failed:", error.localizedDescription) }
         }
+        let longSample = Array(repeating: parts, count: 8).flatMap { $0 }
+        let repeated = try voices.identify(longSample, audio: audio, count: 0) { _ in }
         if ProcessInfo.processInfo.environment["SECOND_VOICE"] == "Samantha" {
             guard m.voices.count == 1 else { throw Problem("A single voice was split.") }
+            precondition(Set(repeated).count == 1)
             print("SINGLE VOICE PASSED")
             // The same synthetic timbre on opposite channels isolates
             // source separation from the existing pitch and embedding test.
@@ -63,6 +67,7 @@ import Foundation
         }
         guard m.turns.count >= 4, m.voices.count == 2, m.turns[0].voice == m.turns[2].voice,
               m.turns[1].voice == m.turns[3].voice else { throw Problem("Unexpected speaker order.") }
+        precondition(Set(repeated).count == 2)
         m.names[0] = "Taylor"
         m.correct(m.turns[0].id, text: "Revised.", voice: 1)
         try library.save(m)
@@ -102,6 +107,33 @@ import Foundation
     }
 
     @MainActor final class FocusMonitor { var activated = false }
+
+    static func checkRecurringVoices() {
+        // The former farthest-first count fills all eight slots when
+        // pitch changes create distinct variants of two recurring voices.
+        let basis: [[Float]] = (0..<8).map { i in (0..<8).map { $0 == i ? 1 : 0 } }
+        let variants = (0..<80).map { $0 % 8 }
+        let durations = variants.map { _ in 3.0 }
+        let neutral = variants.map { _ in 0 }
+        let vectors = variants.map { basis[$0] }
+        let provisional = Voices.cluster(vectors, count: 0, durations: durations)
+        precondition(Set(provisional).count == 8)
+        let recurring = variants.map { $0 % 2 }
+        let voices = Voices.consolidate(provisional, timbre: recurring.map { basis[$0] },
+                                         sources: neutral, durations: durations)
+        precondition(voices == recurring)
+        precondition(Voices.consolidate(provisional, timbre: vectors, sources: neutral, durations: durations) == variants)
+        let same = variants.map { _ in basis[0] }
+        let sources = recurring.map { $0 == 0 ? 1 : -1 }
+        precondition(Voices.consolidate(provisional, timbre: same, sources: sources, durations: durations) == recurring)
+        precondition(Set(Voices.consolidate(provisional, timbre: same, sources: neutral, durations: durations)).count == 1)
+        var isolated = recurring
+        isolated[0] = 2
+        let reassigned = Voices.consolidate(isolated, timbre: isolated.map { basis[$0] },
+                                            sources: neutral, durations: durations)
+        precondition(Set(reassigned).count == 2 && reassigned.count == isolated.count)
+        print("RECURRING VOICES PASSED · pitch splits, isolated phrase, distinct tracks and eight separate voices")
+    }
 
     static func checkNamesAndVoices() throws {
         var m = Meeting(title: "Synthetic", source: "microphone.caf", language: "en-US")
