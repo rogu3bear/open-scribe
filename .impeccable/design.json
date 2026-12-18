@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T02:04:36.062Z",
+  "title": "Design System: Open Scribe",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Plum"
+      },
+      "ocean": {
+        "role": "secondary",
+        "displayName": "Ocean"
+      },
+      "grove": {
+        "role": "secondary",
+        "displayName": "Grove"
+      },
+      "clay": {
+        "role": "secondary",
+        "displayName": "Clay"
+      },
+      "slate": {
+        "role": "secondary",
+        "displayName": "Slate"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "SF Pro",
+        "purpose": "Meeting headings"
+      },
+      "body": {
+        "displayName": "SF Pro",
+        "purpose": "Spoken words and controls"
+      }
+    },
+    "shadows": [],
+    "motion": [
+      {
+        "name": "Follow playback",
+        "value": "ease-out 220ms",
+        "purpose": "Center the active turn unless reduced motion is requested."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "Minimum Mac window",
+        "value": "920px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Record",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Native SwiftUI bordered prominent button. Starts recording only on request."
+    }
+  ],
+  "narrative": {
+    "northStar": "Native Mac transcript reader",
+    "overview": "Keep each passage close to its speaker and timecode. Let the user collapse the library.",
+    "keyCharacteristics": [
+      "Resizable system sidebar",
+      "Centered reading column",
+      "Numbered speaker labels and tabular times",
+      "Accent for elapsed audio and a neutral remainder"
+    ],
+    "rules": [
+      {
+        "name": "Voice identity",
+        "body": "Keep names and numbers visible. Use a muted companion color only for speaker badges.",
+        "section": "colors"
+      },
+      {
+        "name": "Appearance",
+        "body": "Follow macOS light, dark and Increase Contrast settings. Use semantic text and panel backgrounds, and preserve symbol and text cues for recording, warnings and readiness.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Keep playback available while reading."
+    ],
+    "donts": [
+      "Never present a guessed speaker name as fact."
+    ]
+  }
+}

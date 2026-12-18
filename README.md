@@ -1,0 +1,55 @@
+# Open Scribe
+
+Local meeting transcription for Apple silicon Macs running macOS 26 or later.
+
+## Start
+
+Unzip `dist/Open Scribe.zip` and open **Open Scribe.app**. The local build is ad hoc signed and has no notarization ticket. This rebuild uses bundle ID `app.open-scribe.studio` and its own library. It does not migrate older Open Scribe data.
+
+1. Open **Settings**. Choose the language spoken in the meeting. Install the speech language from Apple if needed. English (US) is the default. Choose automatic speaker grouping or specify a count from one to eight.
+2. Ask participants before recording. The default **Automatic (mic + Mac)** records both sources separately and turns down a much quieter source in the live and saved mix. It uses the default microphone and falls back to microphone only if Mac capture cannot start. Choose **Microphone only** to exclude computer sounds, or **Microphone + Mac audio** to keep both levels unchanged and require Mac capture to start. Mac audio can include other apps and notifications. Headphones reduce echo. The capture code subscribes to audio only. Mac audio requires macOS Screen & System Audio Recording access. Recording starts only on request.
+3. Choose **Stop and transcribe**. For an existing recording, choose **Import recording** or drop one local file onto the window. Open Scribe copies the original and uses the first decodable audio track. Live text is a rolling draft from the installed speech model. Open Scribe transcribes the complete audio and assigns speakers after you stop or import.
+4. Play a timecode or drag across the waveform. Select a speaker name to rename all their turns. A question mark marks a possible name from an English introduction. Check the spelling and choose **Save** to use it in the transcript and exports. Select a pencil to edit words or assign a turn to another speaker. Change the speaker count and choose **Transcribe again** to replace a transcript. This discards manual corrections and generated notes on success. Personal notes are retained.
+5. Use **Notes** to add personal notes or generate a draft with Apple Intelligence. Verify generated claims, assignments and timestamps against the recording. Export plain text, Markdown with notes, or SRT subtitles. **Export → Show audio in Finder** reveals the saved source folder.
+
+The waveform in the Mac menu bar lets you choose the source, start or stop a recording and reopen the window. Closing the window leaves the menu available. Choose **Quit Open Scribe** to exit. The recording view shows recent signal on each source. Quiet sources are still captured.
+
+Use ⌘N to prepare a new meeting, ⌘O to import, ⇧⌘R or **Recording → Start Recording** to start, ⇧⌘. to stop, ⇧⌘P to toggle playback, and ⌘F to find words in a transcript. Escape clears the word filter.
+
+Choose **View → Color Theme** or **Settings → Accent color**. Plum is the default. Ocean, Grove, Clay and Slate are also available. Open Scribe remembers your choice on this Mac and follows the system light or dark appearance. Speaker numbers stay consistent when you change accents.
+
+## What stays local
+
+The library lives at `~/Library/Application Support/Open Scribe Studio/Meetings/`. Each meeting has a UUID folder with `meeting.json`, the original file or microphone track, optional Mac track, and a mono playback mix. Source audio stays available if transcription or notes fail. A failed or interrupted session may need a manual retry. The app does not guarantee crash recovery. Moving a meeting to Trash includes the local copy of imported media. The external original is unchanged.
+
+The app has no account, upload service or meeting bot. Apple language downloads are explicit. The speaker models ship with the app. The build script downloads them only when the local cache is missing or fails a checksum. Apple Intelligence requires the on-device system model to be enabled and available. A model error leaves the transcript and personal notes intact.
+
+Apple Speech provides time-indexed text. Open Scribe compares Core ML voice embeddings and pitch within each meeting. It favors longer samples and checks microphone and Mac activity for speaker changes when both tracks are available. The app stores labels and corrections, not a cross-meeting voice database. Grouping is approximate. Short phrases, noisy rooms, similar voices, multiple voices in one phrase and overlapping speech may need manual correction. A requested speaker count cannot create more speakers than usable phrases. Other languages have not been assessed.
+
+## Build and check
+
+Use Xcode 26 or newer with a Swift 6.2 or newer compiler. The build tested here used Xcode 27.3 and Swift 6.4.4. The following commands are for the development Mac with Disk Guard.
+
+```sh
+disk-guard run --budget-gb 0.7 --volume "$PWD" -- Scripts/build.sh
+build-scratch --gb 0.15 -- /bin/bash "$PWD/Scripts/pipeline.sh"
+disk-guard run --budget-gb 0.25 --volume "$PWD" -- Scripts/render.sh
+build-scratch --gb 0.2 -- /bin/zsh -ec '
+  src="$BUILD_SOURCE_DIR"
+  cd "$(mktemp -d "$PWD/reader-check.XXXXXX")"
+  xcrun swiftc -swift-version 6 -target arm64-apple-macos26.0 -O -parse-as-library "$src"/Sources/*.swift "$src/Checks/ReaderPerformance.swift" -o perf
+  ./perf "$PWD/Library"
+'
+```
+
+On Macs without these host launchers, run the scripts directly. Run the pipeline in a disposable directory using its absolute script path. It uses FFmpeg, the Samantha and Daniel system voices, installed US English speech, and the bundled models. Set `SECOND_VOICE=Karen` for a second pair or `SECOND_VOICE=Samantha` for a single-speaker control. The optional model result is reported separately from the transcription checks. The render check uses invisible windows and synthetic content. Neither test needs live devices.
+
+### Verification limits
+
+The reader check uses a fresh synthetic library and invisible windows. It measures loading, offscreen scroll and layout steps, and repeated filtering versus cached reads. These timings exclude live audio and onscreen frame presentation. The render check also verifies both editor accessibility labels on the native text areas.
+
+The synthetic fixtures exercised transcription, speaker grouping, persistence, editing, seeking, cancellation and a two-source audio mix. Apple Intelligence generated notes in early runs, then returned a model service error on repeat trials. These checks use synthetic sample buffers for microphone and Mac audio and verify that live text arrives before stop. They do not exercise a live call, hardware recording, permission prompts, foreground launch, full-length meetings or notarized installation.
+
+### Model credits
+
+Open Scribe bundles the unmodified FBank and Embedding Core ML conversions of pyannote Community-1 by Fluid Inference. [Pinned release and provenance](https://huggingface.co/FluidInference/speaker-diarization-coreml/tree/7eab74f3463c736418d0eb10296261ae581146c9). The [attribution notice](https://huggingface.co/FluidInference/speaker-diarization-coreml/blob/7eab74f3463c736418d0eb10296261ae581146c9/NOTICE.md) and [license](https://huggingface.co/FluidInference/speaker-diarization-coreml/blob/7eab74f3463c736418d0eb10296261ae581146c9/LICENSE) are included under Contents/Resources/Models. [Apple Speech](https://developer.apple.com/documentation/speech/speechtranscriber) and [SystemLanguageModel](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel) are supplied by macOS.

@@ -1,0 +1,144 @@
+import AVFoundation
+import Foundation
+
+/// A bounded decoder for the first audio track in a sound or movie file.
+private final class Decoder {
+    private let reader: AVAssetReader
+    private let output: AVAssetReaderTrackOutput
+    private var pending = [Float]()
+    private var cursor = 0
+
+    init(_ url: URL) async throws {
+        let asset = AVURLAsset(url: url)
+        guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
+            throw Problem("This file has no readable audio track.")
+        }
+        reader = try AVAssetReader(asset: asset)
+        output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16_000,
+            AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
+        ])
+        guard reader.canAdd(output) else { throw Problem("This recording cannot be decoded.") }
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? Problem("Could not open the audio.") }
+    }
+
+    func read(_ count: Int) throws -> [Float] {
+        var result = [Float]()
+        while result.count < count {
+            if cursor == pending.count {
+                guard let sample = output.copyNextSampleBuffer() else {
+                    guard reader.status == .completed else { throw reader.error ?? Problem("Audio decoding stopped.") }
+                    break
+                }
+                guard let data = sample.dataBuffer else { throw Problem("Missing audio samples.") }
+                let size = CMBlockBufferGetDataLength(data)
+                guard size > 0 && size % 4 == 0 else { throw Problem("Unexpected sample size.") }
+                pending = Array(repeating: 0, count: size / 4)
+                let status = pending.withUnsafeMutableBytes {
+                    CMBlockBufferCopyDataBytes(data, atOffset: 0, dataLength: size, destination: $0.baseAddress!)
+                }
+                guard status == noErr else { throw Problem("Could not read audio.") }
+                cursor = 0
+            }
+            let n = min(count - result.count, pending.count - cursor)
+            result.append(contentsOf: pending[cursor..<(cursor + n)])
+            cursor += n
+        }
+        return result
+    }
+}
+
+struct SourceMap: Sendable {
+    // One vote per 50 ms. Silence and overlap have no vote.
+    var votes = [Int8]()
+    func dominant(start from: Double, end to: Double) -> Int {
+        guard !votes.isEmpty, to > from else { return 0 }
+        let start = max(0, Int(from * 20))
+        let end = min(votes.count, Int(ceil(to * 20)))
+        guard end > start else { return 0 }
+        let score = votes[start..<end].reduce(0) { $0 + Int($1) }
+        return abs(score) * 2 > end - start ? score.signum() : 0
+    }
+}
+
+enum Audio {
+    static func power(_ samples: ArraySlice<Float>) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        return sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count))
+    }
+
+    static func gains(_ a: ArraySlice<Float>, _ b: ArraySlice<Float>, automatic: Bool)
+        -> (mic: Float, mac: Float, vote: Int8) {
+        let x = power(a), y = power(b)
+        // Require a 12 dB lead for attribution. Duck only a much quieter
+        // background track. Never discard a quiet solo source or equal speech.
+        let vote: Int8 = max(x,y) < 0.001 ? 0 : x > 4*y ? 1 : y > 4*x ? -1 : 0
+        guard automatic else { return (1, 1, vote) }
+        return (y > max(0.003, 8*x) ? 0.1 : 1, x > max(0.003, 8*y) ? 0.1 : 1, vote)
+    }
+
+    static let rate = 16_000.0
+    static func prepare(_ meeting: Meeting, library: Library) async throws -> Meeting {
+        try await render(meeting, library: library).0
+    }
+
+    static func render(_ meeting: Meeting, library: Library) async throws -> (Meeting, SourceMap) {
+        var map = SourceMap()
+        let fm = FileManager.default
+        let source = library.file(meeting, meeting.source)
+        let macURL = library.file(meeting, "mac.caf")
+        let primary = try await Decoder(source)
+        var mac: Decoder?
+        if fm.fileExists(atPath: macURL.path) {
+            mac = try await Decoder(macURL)
+        }
+        let temp = library.file(meeting, "render-\(UUID().uuidString).caf")
+        defer { try? fm.removeItem(at: temp) }
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
+        var file: AVAudioFile? = try AVAudioFile(forWriting: temp, settings: format.settings)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000)!
+        var total = 0
+        var peaks = [Float]()
+        while true {
+            try Task.checkCancellation()
+            let a = try autoreleasepool { try primary.read(16_000) }
+            let b = try autoreleasepool { try mac?.read(16_000) ?? [] }
+            let length = max(a.count, b.count)
+            if length == 0 { break }
+            buffer.frameLength = AVAudioFrameCount(length)
+            let out = buffer.floatChannelData![0]
+            for start in stride(from: 0, to: length, by: 800) {
+                let end = min(start + 800, length)
+                let gains = gains(a[min(start,a.count)..<min(end,a.count)],
+                                  b[min(start,b.count)..<min(end,b.count)], automatic: meeting.automaticMix == true)
+                if mac != nil { map.votes.append(gains.vote) }
+                var peak: Float = 0
+                for i in start..<end {
+                    let x = (i < a.count ? a[i] * gains.mic : 0) + (i < b.count ? b[i] * gains.mac : 0)
+                    out[i] = x.isFinite ? min(1, max(-1, x)) : 0
+                    peak = max(peak, abs(out[i]))
+                }
+                peaks.append(peak)
+            }
+            try file?.write(from: buffer)
+            total += length
+        }
+        file = nil
+        guard total > 0 else { throw Problem("No recorded audio was found.") }
+        let target = library.file(meeting, "playback.caf")
+        if fm.fileExists(atPath: target.path) {
+            _ = try fm.replaceItemAt(target, withItemAt: temp)
+        } else {
+            try fm.moveItem(at: temp, to: target)
+        }
+        var prepared = meeting
+        prepared.duration = Double(total) / rate
+        let step = max(1, (peaks.count + 799) / 800)
+        prepared.levels = stride(from: 0, to: peaks.count, by: step).map {
+            peaks[$0..<min(peaks.count, $0 + step)].max() ?? 0
+        }
+        return (prepared, map)
+    }
+}

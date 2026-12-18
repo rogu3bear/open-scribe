@@ -1,0 +1,230 @@
+import AVFoundation
+import AppKit
+import Speech
+import Foundation
+
+@main struct PipelineCheck {
+    static func main() async {
+        do { try await check() }
+        catch { print("Failed:", error.localizedDescription); exit(1) }
+    }
+    @MainActor static func check() async throws {
+        let monitor = FocusMonitor()
+        let observer = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+            object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { monitor.activated = true }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        let root = URL(filePath: CommandLine.arguments[1])
+        let library = Library(root: root)
+        try checkNamesAndVoices()
+        try checkCapture(root)
+        if ProcessInfo.processInfo.environment["SECOND_VOICE"] == nil {
+            try await checkLive(root)
+        }
+        var m = Meeting(title: "Planning session", source: "original.m4a", language: "en-US")
+        try library.save(m)
+        try FileManager.default.copyItem(at: root.appending(path: "meeting.m4a"), to: library.file(m, m.source))
+        m = try await Audio.prepare(m, library: library)
+        let audio = library.audio(m)
+        print("Decoded", m.duration, m.levels.count)
+        print("Languages:", await SpeechTranscriber.installedLocales, Intelligence.availability ?? "AI ready")
+        let parts = try await Intelligence.phrases(audio: audio, language: m.language) { print($0) }
+        let voices = try Voices(models: URL(filePath: CommandLine.arguments[2]))
+        let file = try AVAudioFile(forReading: audio)
+        let embeddings = try parts.map { try voices.embedding($0, file: file) }
+        for (i, part) in parts.enumerated() {
+            print(part.start, part.end, part.text, embeddings.map { String(format: "%.2f", Voices.cosine(embeddings[i], $0)) })
+        }
+        m.turns = try voices.label(parts, audio: audio, count: 0) { _ in }
+        print(m.transcript)
+        print("Notes availability", Intelligence.availability ?? "available")
+        if Intelligence.availability == nil {
+            do {
+                m.notes = try await Intelligence.notes(m) { print($0) }
+                print(m.notes)
+            } catch { print("Notes failed:", error.localizedDescription) }
+        }
+        if ProcessInfo.processInfo.environment["SECOND_VOICE"] == "Samantha" {
+            guard m.voices.count == 1 else { throw Problem("A single voice was split.") }
+            print("SINGLE VOICE PASSED")
+            // The same synthetic timbre on opposite channels isolates
+            // source separation from the existing pitch and embedding test.
+            var map = SourceMap(votes: Array(repeating: 0, count: Int(ceil(m.duration * 20))))
+            for (index, part) in parts.enumerated() {
+                for frame in Int(part.start * 20)..<Int(part.end * 20) { map.votes[frame] = index % 2 == 0 ? 1 : -1 }
+            }
+            let split = try voices.label(parts, audio: audio, count: 0, sources: map) { _ in }
+            guard split.map(\.voice) == [0, 1, 0, 1] else { throw Problem("Source separation failed.") }
+            print("MATCHING TIMBRE ON ALTERNATING TRACKS PASSED")
+            return
+        }
+        guard m.turns.count >= 4, m.voices.count == 2, m.turns[0].voice == m.turns[2].voice,
+              m.turns[1].voice == m.turns[3].voice else { throw Problem("Unexpected speaker order.") }
+        m.names[0] = "Taylor"
+        m.correct(m.turns[0].id, text: "Revised.", voice: 1)
+        try library.save(m)
+        let saved = try library.load().meetings[0]
+        precondition(saved.turns == m.turns && saved.notes.isEmpty && saved.markdown.contains("Taylor") &&
+                     saved.subtitles.contains("-->") && saved.turns[0].original != nil)
+        let player = try AVAudioPlayer(contentsOf: audio)
+        precondition(abs(player.duration - m.duration) < 0.1)
+        print("PIPELINE PASSED")
+        if ProcessInfo.processInfo.environment["SECOND_VOICE"] == nil {
+            let local = Library(root: root.appending(path: "Workspace"))
+            let studio = Studio(library: local, models: URL(filePath: CommandLine.arguments[2]))
+            let source = root.appending(path: "meeting.m4a")
+            let input = try Data(contentsOf: source)
+            studio.bringIn(source)
+            while studio.busy { try await Task.sleep(for: .milliseconds(100)) }
+            guard let item = studio.selected, item.turns.count >= 4, item.voices.count == 2,
+                  studio.issue == nil else { throw Problem(studio.issue ?? "Import failed.") }
+            studio.seek(item.turns[1].start)
+            precondition(abs(studio.playhead - item.turns[1].start) < 0.05)
+            studio.stopPlayback()
+            studio.update { $0.names[0] = "Morgan"; $0.personalNotes = "Review the budget." }
+            studio.update { $0.correct(item.turns[0].id, text: "Updated.", voice: 1) }
+            let reopened = Studio(library: local, models: studio.models)
+            guard let saved = reopened.selected, saved.turns[0].voice == 1,
+                  saved.transcript.contains("Morgan"), saved.subtitles.contains("Updated."), saved.markdown.contains("Review the budget."),
+                  try Data(contentsOf: source) == input else { throw Problem("Reopen failed.") }
+            reopened.process()
+            reopened.cancel()
+            while reopened.busy { try await Task.sleep(for: .milliseconds(100)) }
+            precondition(reopened.selected?.turns == saved.turns)
+            print("WORKSPACE PASSED · import, seek, corrections, reopen, cancel, original retained")
+            try await checkMix(library)
+        }
+        guard !monitor.activated && !NSApp.isActive else { throw Problem("Check process became active.") }
+        print("TEST PROCESS STAYED INACTIVE")
+    }
+
+    @MainActor final class FocusMonitor { var activated = false }
+
+    static func checkNamesAndVoices() throws {
+        var m = Meeting(title: "Synthetic", source: "microphone.caf", language: "en-US")
+        m.turns = [
+            Turn(start: 0, end: 2, voice: 0, text: "Hi, I’m Ada. Can you hear me?"),
+            Turn(start: 2, end: 4, voice: 1, text: "My name is Jo García from sales."),
+            Turn(start: 4, end: 5, voice: 2, text: "Thanks, Ada. I'm ready.")
+        ]
+        precondition(m.suggestedNames == [0:"Ada", 1:"Jo García"] && m.names.isEmpty && m.transcript.contains("Speaker 1:"))
+        m.turns[2].text = "I'm Ada."
+        precondition(m.suggestedNames[0] == nil && m.suggestedNames[2] == nil)
+        m.names[1] = "Joseph"
+        precondition(m.suggestedNames.isEmpty)
+        let phrase = Phrase(start: 0, end: 4.45, text: "We need another")
+        precondition(!phrase.shouldSplit(before: 4.46, through: 4.8, switched: false))
+        precondition(phrase.shouldSplit(before: 4.46, through: 4.8, switched: true))
+        precondition(phrase.shouldSplit(before: 5.1, through: 5.4, switched: false))
+        var clause = Phrase(start: 3.84, end: 8.46, text: "We can discuss it now,")
+        precondition(!clause.shouldSplit(before: 8.46, through: 9.36, switched: false))
+        precondition(clause.shouldSplit(before: 8.46, through: 9.36, switched: true))
+        clause.text = "Can we discuss it now?"
+        precondition(clause.shouldSplit(before: 8.46, through: 9.36, switched: false))
+        let vectors: [[Float]] = [[0,0,1], [1,0,0], [0,1,0], [1,0,0], [0,1,0]]
+        let labels = Voices.cluster(vectors, count: 0, durations: [0.2, 2, 3, 2, 3])
+        precondition(Set(labels).count == 2 && labels[1] == labels[3] && labels[2] == labels[4])
+        let loud: [Float] = [0.4], quiet: [Float] = [0.001]
+        precondition(Audio.gains(loud[...], quiet[...], automatic: true).mac < 1)
+        precondition(Audio.gains(quiet[...], loud[...], automatic: true).mic < 1)
+        precondition(Audio.gains(loud[...], loud[...], automatic: true).vote == 0)
+        precondition(Audio.gains(quiet[...], loud[...], automatic: false).mic == 1)
+        print("NAMES, SHORT REPLY AND AUTOMATIC SOURCE CHECKS PASSED")
+    }
+
+    static func checkCapture(_ root: URL) throws {
+        let queue = DispatchQueue(label: "synthetic.capture")
+        let mixer = LiveMixer()
+        for mac in [false, true] {
+            let track = Track(folder: root, mac: mac, queue: queue, mixer: mixer) { _ in }
+            let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000,
+                                       channels: mac ? 2 : 1, interleaved: !mac)!
+            let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!
+            pcm.frameLength = 4800
+            for channel in 0..<Int(format.channelCount) {
+                for i in 0..<4800 { pcm.floatChannelData![channel][i] = 0.1 * sin(Float(i) / 8) }
+            }
+            var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48000),
+                                            presentationTimeStamp: CMTime(seconds: 1, preferredTimescale: 48000),
+                                            decodeTimeStamp: .invalid)
+            var sample: CMSampleBuffer?
+            let status = CMSampleBufferCreate(allocator: nil, dataBuffer: nil, dataReady: true,
+                makeDataReadyCallback: nil, refcon: nil, formatDescription: format.formatDescription,
+                sampleCount: 4800, sampleTimingEntryCount: 1, sampleTimingArray: &timing,
+                sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sample)
+            guard status == noErr, let sample,
+                CMSampleBufferSetDataBufferFromAudioBufferList(sample, blockBufferAllocator: nil,
+                    blockBufferMemoryAllocator: nil, flags: 0, bufferList: pcm.audioBufferList) == noErr
+            else { throw Problem("Synthetic capture sample failed.") }
+            try queue.sync {
+                track.begin(1)
+                track.write(sample)
+                guard track.power > 0 && track.end() else { throw Problem("Track did not capture audio.") }
+            }
+            let saved = try AVAudioFile(forReading: track.url)
+            guard saved.length == 4800, saved.processingFormat.channelCount == format.channelCount
+            else { throw Problem("Incorrect original audio format.") }
+        }
+        print("CAPTURE PASSED · mono microphone and stereo Mac sample buffers")
+    }
+
+    static func checkLive(_ root: URL) async throws {
+        let data = try Data(contentsOf: root.appending(path: "meeting.pcm"))
+        let samples = data.withUnsafeBytes { bytes in
+            stride(from: 0, to: bytes.count, by: 4).map {
+                Float(bytes.loadUnaligned(fromByteOffset: $0, as: Int16.self)) / 32768
+            }
+        }
+        let mixer = LiveMixer()
+        let events = AsyncStream.makeStream(of: String.self)
+        let task = Task { [stream = mixer.blocks.stream] in
+            try await LiveSpeech.listen(stream, language: "en-US", automatic: true) {
+                events.continuation.yield($0)
+            }
+        }
+        for start in stride(from: 0, to: samples.count, by: 4800) {
+            let chunk = Array(samples[start..<min(samples.count, start + 4800)])
+            mixer.add(chunk, at: start, mac: start >= 4 * 48000)
+            try await Task.sleep(for: .milliseconds(60))
+        }
+        events.continuation.finish()
+        var drafts = [String]()
+        for await draft in events.stream { drafts.append(draft.lowercased()) }
+        mixer.blocks.continuation.finish()
+        try await task.value
+        guard drafts.contains(where: { $0.contains("budget") }),
+              drafts.contains(where: { $0.contains("friday") }) else {
+            throw Problem("Missing live speech before stop: " + (drafts.last ?? "none"))
+        }
+        print("LIVE PREVIEW PASSED ·", drafts.count, "updates before stop, mic and Mac text")
+    }
+
+    static func checkMix(_ library: Library) async throws {
+        let meeting = Meeting(title: "Stereo mix", source: "microphone.caf", language: "en-US")
+        try library.save(meeting)
+        for (name, channels) in [("microphone.caf", 1), ("mac.caf", 2)] {
+            let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: AVAudioChannelCount(channels))!
+            let output = try AVAudioFile(forWriting: library.file(meeting, name), settings: format.settings)
+            let samples = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 48000)!
+            samples.frameLength = samples.frameCapacity
+            for channel in 0..<channels {
+                for frame in 0..<48000 {
+                    let active = (frame < 24000) == (channels == 1)
+                    samples.floatChannelData![channel][frame] = active ? 0.25 * sin(Float(frame) / 10) : 0
+                }
+            }
+            try output.write(from: samples)
+        }
+        let (mix, map) = try await Audio.render(meeting, library: library)
+        precondition(map.dominant(start: 0, end: 0.45) == 1)
+        precondition(map.dominant(start: 0.55, end: 1) == -1)
+        precondition(map.dominant(start: 0, end: 1) == 0)
+        guard abs(mix.duration - 1) < 0.01, mix.levels.first ?? 0 > 0.1, mix.levels.last ?? 0 > 0.1 else {
+            throw Problem("One source is missing from the mix.")
+        }
+        print("BOTH SYNTHETIC SOURCES PRESENT")
+    }
+}
