@@ -30,6 +30,8 @@ final class Voices {
         weights.dataPointer.assumingMemoryBound(to: Float.self).initialize(repeating: 1, count: weights.count)
     }
 
+    private static let pitchBins = Array(stride(from: 65.0, through: 350.0, by: 10.0))
+
     func embedding(_ phrase: Phrase, file: AVAudioFile) throws -> [Float] {
         let input = try MLMultiArray(shape: [1,1,160000], dataType: .float32)
         let rate = file.processingFormat.sampleRate
@@ -61,12 +63,12 @@ final class Voices {
         var featuresVector = Self.unit((0..<vector.count).map { vector[$0].floatValue })
         let pitch = Self.fundamental(samples, length)
         if let pitch {
-            for center in stride(from: 65.0, through: 350.0, by: 10.0) {
+            for center in Self.pitchBins {
                 let distance = log(center / pitch) / 0.15
                 featuresVector.append(Float(0.43 * exp(-0.5 * distance * distance)))
             }
         } else {
-            featuresVector += [Float](repeating: 0, count: 29)
+            featuresVector += [Float](repeating: 0, count: Self.pitchBins.count)
         }
         return Self.unit(featuresVector)
     }
@@ -133,6 +135,10 @@ final class Voices {
             if !changed { break }
             centers = sums.map(unit)
         }
+        return inSpeakingOrder(assignment)
+    }
+
+    private static func inSpeakingOrder(_ assignment: [Int]) -> [Int] {
         var order = [Int:Int]()
         return assignment.map { id in
             if order[id] == nil { order[id] = order.count }
@@ -140,22 +146,93 @@ final class Voices {
         }
     }
 
-    func label(_ phrases: [Phrase], audio: URL, count: Int, sources: SourceMap = SourceMap(), progress: @Sendable (String) -> Void) throws -> [Turn] {
+    // Pitch helps seed a short conversation but can split one recurring
+    // voice by intonation. Validate provisional groups against timbre alone.
+    static func consolidate(_ initial: [Int], timbre: [[Float]], sources: [Int], durations: [Double]) -> [Int] {
+        let reliable = initial.indices.filter { durations[$0] >= 1.5 }
+        // Leave short meetings alone until there is enough speech to check
+        // even eight groups against three independent samples apiece.
+        guard reliable.count >= 24 else { return initial }
+        let minimum = min(6, max(3, Int(ceil(Double(reliable.count) / 100))))
+        let groups = Dictionary(grouping: reliable) { initial[$0] }
+
+        func profile(_ members: [Int]) -> [Float]? {
+            guard members.count >= minimum else { return nil }
+            var sum = [Float](repeating: 0, count: timbre[0].count)
+            var source: Float = 0
+            for i in members {
+                source += Float(sources[i])
+                for j in sum.indices { sum[j] += timbre[i][j] }
+            }
+            // For unit vectors, subtract self-matches from the squared sum
+            // to get mean pair similarity without a quadratic comparison.
+            let n = Float(members.count)
+            guard (cosine(sum, sum) - n) / (n * (n - 1)) >= 0.30 else { return nil }
+            return unit(unit(sum) + [0.45 * source / n])
+        }
+
+        var members = [[Int]]()
+        var centers = [[Float]]()
+        for group in groups.sorted(by: { $0.key < $1.key }) {
+            if let center = profile(group.value) {
+                members.append(group.value)
+                centers.append(center)
+            }
+        }
+        guard !centers.isEmpty else { return initial }
+        while centers.count > 1 {
+            var best: Float = 0.78
+            var pair: (Int, Int)?
+            for i in centers.indices {
+                for j in 0..<i {
+                    let score = cosine(centers[i], centers[j])
+                    if score > best { best = score; pair = (j, i) }
+                }
+            }
+            guard let (i, j) = pair else { break }
+            let combined = members[i] + members[j]
+            guard let merged = profile(combined) else { break }
+            members[i] = combined
+            centers[i] = merged
+            members.remove(at: j)
+            centers.remove(at: j)
+        }
+        // Assign every passage, including short replies, to a supported voice.
+        return inSpeakingOrder(initial.indices.map { i in
+            let sample = unit(timbre[i] + [0.45 * Float(sources[i])])
+            let scores = centers.map { cosine(sample, $0) }
+            return scores.indices.max { scores[$0] < scores[$1] }!
+        })
+    }
+
+    func identify(_ phrases: [Phrase], audio: URL, count: Int, sources: SourceMap = SourceMap(), progress: @Sendable (String) -> Void) throws -> [Int] {
         let file = try AVAudioFile(forReading: audio)
         var embeddings = [[Float]]()
+        var timbre = [[Float]]()
+        var origins = [Int]()
         for (i, phrase) in phrases.enumerated() {
             try Task.checkCancellation()
             progress("Comparing voices · \(i + 1) of \(phrases.count)")
             var vector = try autoreleasepool { try embedding(phrase, file: file) }
-            // Opposite tracks are evidence of different people. Unknown or
-            // overlapping passages still match by voice, including on imports.
+            let origin = sources.dominant(start: phrase.start, end: phrase.end)
+            if count == 0 {
+                timbre.append(Self.unit(Array(vector.dropLast(Self.pitchBins.count))))
+                origins.append(origin)
+            }
             if !sources.votes.isEmpty {
-                vector.append(0.58 * Float(sources.dominant(start: phrase.start, end: phrase.end)))
+                vector.append(0.58 * Float(origin))
                 vector = Self.unit(vector)
             }
             embeddings.append(vector)
         }
-        let labels = Self.cluster(embeddings, count: count, durations: phrases.map { $0.end - $0.start })
+        let durations = phrases.map { $0.end - $0.start }
+        let labels = Self.cluster(embeddings, count: count, durations: durations)
+        guard count == 0 else { return labels }
+        return Self.consolidate(labels, timbre: timbre, sources: origins, durations: durations)
+    }
+
+    func label(_ phrases: [Phrase], audio: URL, count: Int, sources: SourceMap = SourceMap(), progress: @Sendable (String) -> Void) throws -> [Turn] {
+        let labels = try identify(phrases, audio: audio, count: count, sources: sources, progress: progress)
         var turns = [Turn]()
         for (part, label) in zip(phrases, labels) {
             if let last = turns.last, last.voice == label, part.start - last.end < 1.6,
