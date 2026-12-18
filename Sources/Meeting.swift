@@ -101,6 +101,13 @@ struct Library: Sendable {
                                                 attributes: [.posixPermissions: 0o700])
         try JSONEncoder().encode(m).write(to: file(m,"meeting.json"), options: .atomic)
     }
+    // A retry may change both turn boundaries and speaker numbers. Keep the
+    // exact previous document instead of guessing how old edits map to new turns.
+    func archiveTranscript(_ meeting: Meeting) throws {
+        guard !meeting.turns.isEmpty else { return }
+        let previous = file(meeting, "previous-\(UUID().uuidString).json")
+        try FileManager.default.copyItem(at: file(meeting, "meeting.json"), to: previous)
+    }
     func load() throws -> (meetings: [Meeting], unreadable: Int) {
         let fm = FileManager.default
         try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])

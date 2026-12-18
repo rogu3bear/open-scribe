@@ -76,7 +76,7 @@ struct EditSheet: View {
                 Text("Transcribe recording").font(.title2.weight(.semibold))
                 preferences
                 if studio.selected?.turns.isEmpty == false {
-                    Text("A successful run replaces the transcript, speaker edits and notes. The original audio stays intact.")
+                    Text("A successful run replaces the transcript, speaker edits and generated notes. A copy of the previous version stays with the original audio.")
                 }
                 actions("Transcribe", disabled: studio.busy) { studio.process() }
             case .title:

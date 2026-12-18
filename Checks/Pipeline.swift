@@ -20,6 +20,8 @@ import Foundation
         let root = URL(filePath: CommandLine.arguments[1])
         let library = Library(root: root)
         try checkNamesAndVoices()
+        checkInterruptions()
+        try await checkStereo(library)
         checkRecurringVoices()
         try checkCapture(root)
         if ProcessInfo.processInfo.environment["SECOND_VOICE"] == nil {
@@ -99,6 +101,21 @@ import Foundation
             reopened.cancel()
             while reopened.busy { try await Task.sleep(for: .milliseconds(100)) }
             precondition(reopened.selected?.turns == saved.turns)
+            let folder = local.folder(saved)
+            func backups() throws -> [URL] {
+                try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+                    .filter { $0.lastPathComponent.hasPrefix("previous-") }
+            }
+            let cancelled = try backups()
+            precondition(cancelled.isEmpty)
+            let prior = try Data(contentsOf: local.file(saved, "meeting.json"))
+            reopened.process()
+            while reopened.busy { try await Task.sleep(for: .milliseconds(100)) }
+            let copies = try backups()
+            guard copies.count == 1, try Data(contentsOf: copies[0]) == prior,
+                  reopened.issue == nil, reopened.selected?.personalNotes == saved.personalNotes,
+                  try Data(contentsOf: source) == input else { throw Problem("Retry preservation failed.") }
+            print("RETRY PASSED · prior corrected transcript archived, personal notes and original retained")
             print("WORKSPACE PASSED · import, seek, corrections, reopen, cancel, original retained")
             try await checkMix(library)
         }
@@ -107,6 +124,61 @@ import Foundation
     }
 
     @MainActor final class FocusMonitor { var activated = false }
+
+    static func checkInterruptions() {
+        let clause = Phrase(start: 0, end: 1.2, text: "I was going to")
+        precondition(clause.shouldSplit(before: 1.46, through: 1.8, switched: false))
+        precondition(clause.shouldSplit(before: 1.2, through: 1.6, switched: true))
+        precondition(!clause.shouldSplit(before: 1.28, through: 1.7, switched: false))
+        let cutoff = Phrase(start: 0, end: 0.8, text: "Before you—")
+        precondition(cutoff.shouldSplit(before: 0.8, through: 1.2, switched: false))
+        let question = Phrase(start: 0, end: 0.42, text: "Right?")
+        precondition(question.shouldSplit(before: 0.48, through: 0.8, switched: false))
+
+        let votes = SourceMap(votes: [1,1,1,1,0,0,0,0,1,1,1,1])
+        precondition(votes.dominant(start: 0.2, end: 0.4) == 1)
+        let handoff = SourceMap(votes: [1,1,1,1,0,0,0,0,-1,-1,-1,-1])
+        precondition(handoff.dominant(start: 0.2, end: 0.4) == 0)
+        precondition(handoff.dominant(start: 0, end: 0.6) == 0)
+        precondition(SourceMap(votes: [0,1,0]).dominant(start: 0, end: 0.15) == 0)
+        let overlap = SourceMap(votes: [1,1,1,0,0,0,0,-1])
+        precondition(overlap.dominant(start: 0, end: 0.4) == 0)
+        let delayed = SourceMap(votes: [0,0,0,0,0,-1,-1,-1])
+        precondition(delayed.dominant(start: 0, end: 0.4) == -1)
+
+        let labels = [0,1,0,1,0,1,0,1]
+        let duration = [2.0,2,2,2,2,2,0.4,0.6]
+        let corrected = Voices.resolveReplies(labels, sources: [1,-1,1,-1,1,-1,-1,1], durations: duration)
+        precondition(corrected == [0,1,0,1,0,1,1,0])
+        for shared in [0,1] {
+            let ambiguous = Array(repeating: shared, count: labels.count)
+            precondition(Voices.resolveReplies(labels, sources: ambiguous, durations: duration) == labels)
+        }
+        print("INTERRUPTIONS PASSED · brief reply, overlap, pause, shared channel and isolated click")
+    }
+
+    static func checkStereo(_ library: Library) async throws {
+        for separated in [false,true] {
+            let meeting = Meeting(title: "Synthetic stereo", source: "original.caf", language: "en-US")
+            try library.save(meeting)
+            let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 2)!
+            let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 192000)!
+            pcm.frameLength = pcm.frameCapacity
+            for i in 0..<Int(pcm.frameLength) {
+                let value = Float(0.25) * sin(Float(i) / 10)
+                pcm.floatChannelData![0][i] = separated && i >= 96000 ? 0 : value
+                pcm.floatChannelData![1][i] = separated && i < 96000 ? 0 : value
+            }
+            let url = library.file(meeting, meeting.source)
+            try AVAudioFile(forWriting: url, settings: format.settings).write(from: pcm)
+            let (mix, map) = try await Audio.render(meeting, library: library)
+            precondition(abs(mix.duration - 4) < 0.01)
+            precondition(map.dominant(start: 0.5, end: 1.5) == (separated ? 1 : 0))
+            precondition(map.dominant(start: 2.5, end: 3.5) == (separated ? -1 : 0))
+            precondition(mix.levels.allSatisfy { $0 > 0.1 })
+        }
+        print("STEREO PASSED · independent channels and mirrored channels")
+    }
 
     static func checkRecurringVoices() {
         // The former farthest-first count fills all eight slots when
