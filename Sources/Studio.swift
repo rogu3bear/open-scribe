@@ -306,9 +306,11 @@ import UniformTypeIdentifiers
                     m.notes = try await Intelligence.notes(m, progress: report)
                 } else {
                     var map = SourceMap()
-                    if FileManager.default.fileExists(atPath: library.file(m, "mac.caf").path) || m.levels.isEmpty || !FileManager.default.fileExists(atPath: library.file(m, "playback.caf").path) {
+                    // Rebuild the source map from the original channels, even
+                    // when the cached mono playback file is available.
+                    if FileManager.default.fileExists(atPath: library.file(m, m.source).path) {
                         (m, map) = try await Audio.render(m, library: library)
-                        try save(m)
+                        if original.turns.isEmpty { try save(m) }
                     }
                     let url = library.audio(m)
                     report("Transcribing on this Mac…")
@@ -329,6 +331,7 @@ import UniformTypeIdentifiers
                     m.language = locale
                 }
                 try Task.checkCancellation()
+                if !notesOnly { try library.archiveTranscript(original) }
                 try save(m)
             } catch {
                 if !Task.isCancelled {

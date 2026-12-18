@@ -10,8 +10,12 @@ struct Phrase: Sendable {
         // Keep a continuous sentence together within the model's ten-second window.
         let pause = next - end
         let duration = finish - start
+        // A short pause or completed question is a candidate boundary.
+        // Adjacent phrases with the same voice reunite in label().
+        let terminal = text.last.map { ".!?。！？…—".contains($0) } == true
         return switched || pause > 0.48 || duration > 9 ||
-            (duration > 4.5 && (pause > 0.18 || text.last.map { ".!?。！？".contains($0) } == true))
+            (end - start >= 0.35 && (terminal || pause >= 0.24)) ||
+            (duration > 4.5 && pause > 0.18)
     }
 }
 
@@ -154,7 +158,12 @@ final class Voices {
         // even eight groups against three independent samples apiece.
         guard reliable.count >= 24 else { return initial }
         let minimum = min(6, max(3, Int(ceil(Double(reliable.count) / 100))))
-        let groups = Dictionary(grouping: reliable) { initial[$0] }
+        // When most speech is isolated, train on clear passages only.
+        // An interruption with two active voices must not become a third speaker.
+        let isolated = reliable.filter { sources[$0] != 0 }
+        let separated = isolated.count * 4 >= reliable.count * 3 &&
+            isolated.contains { sources[$0] == 1 } && isolated.contains { sources[$0] == -1 }
+        let groups = Dictionary(grouping: separated ? isolated : reliable) { initial[$0] }
 
         func profile(_ members: [Int]) -> [Float]? {
             guard members.count >= minimum else { return nil }
@@ -228,7 +237,28 @@ final class Voices {
         let durations = phrases.map { $0.end - $0.start }
         let labels = Self.cluster(embeddings, count: count, durations: durations)
         guard count == 0 else { return labels }
-        return Self.consolidate(labels, timbre: timbre, sources: origins, durations: durations)
+        let supported = Self.consolidate(labels, timbre: timbre, sources: origins, durations: durations)
+        for i in phrases.indices where origins[i] == 0 {
+            origins[i] = sources.replySource(start: phrases[i].start, end: phrases[i].end)
+        }
+        return Self.resolveReplies(supported, sources: origins, durations: durations)
+    }
+
+    // Short replies carry too little voice information on their own.
+    // Trust a channel only when longer passages consistently identify its speaker.
+    static func resolveReplies(_ labels: [Int], sources: [Int], durations: [Double]) -> [Int] {
+        var resolved = labels
+        for side in [-1, 1] {
+            let evidence = labels.indices.filter { sources[$0] == side && durations[$0] >= 1.5 }
+            guard evidence.count >= 3 else { continue }
+            let counts = Dictionary(grouping: evidence) { labels[$0] }
+            guard let best = counts.max(by: { $0.value.count < $1.value.count }),
+                  best.value.count * 10 >= evidence.count * 9 else { continue }
+            for i in labels.indices where sources[i] == side && durations[i] < 1.5 {
+                resolved[i] = best.key
+            }
+        }
+        return inSpeakingOrder(resolved)
     }
 
     func label(_ phrases: [Phrase], audio: URL, count: Int, sources: SourceMap = SourceMap(), progress: @Sendable (String) -> Void) throws -> [Turn] {

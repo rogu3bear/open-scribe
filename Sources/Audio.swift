@@ -8,15 +8,23 @@ private final class Decoder {
     private var pending = [Float]()
     private var cursor = 0
 
-    init(_ url: URL) async throws {
+    let channels: Int
+
+    init(_ url: URL, inspectStereo: Bool = false) async throws {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw Problem("This file has no readable audio track.")
         }
+        if inspectStereo, let format = try await track.load(.formatDescriptions).first,
+           format.audioStreamBasicDescription?.mChannelsPerFrame == 2 {
+            channels = 2
+        } else {
+            channels = 1
+        }
         reader = try AVAssetReader(asset: asset)
         output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16_000,
-            AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+            AVNumberOfChannelsKey: channels, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
             AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
         ])
         guard reader.canAdd(output) else { throw Problem("This recording cannot be decoded.") }
@@ -51,15 +59,58 @@ private final class Decoder {
 }
 
 struct SourceMap: Sendable {
-    // One vote per 50 ms. Silence and overlap have no vote.
+    // One vote per 50 ms. Ignore quiet background and overlapping sound.
     var votes = [Int8]()
+
+    mutating func finishStereoImport() {
+        // A stereo soundtrack is not necessarily two isolated speakers.
+        // Require repeated, sustained activity on both sides.
+        for side: Int8 in [-1, 1] {
+            var run = 0, active = 0
+            for vote in votes {
+                run = vote == side ? run + 1 : 0
+                if run >= 4 { active += 1 }
+            }
+            if active < 20 { votes.removeAll(); return }
+        }
+    }
+
+    // Speech timestamps can precede a very short reply. Look just past
+    // its end only for attribution, never to move a word boundary.
+    func replySource(start from: Double, end to: Double) -> Int {
+        guard to > from, to - from < 1, !votes.isEmpty else { return 0 }
+        let start = max(0, Int(from * 20))
+        let end = min(votes.count, Int(ceil((to + 0.4) * 20)))
+        guard start < end else { return 0 }
+        let active = votes[start..<end].filter { $0 != 0 }
+        guard active.count >= 3, let first = active.first,
+              active.allSatisfy({ $0 == first }) else { return 0 }
+        return Int(first)
+    }
+
     func dominant(start from: Double, end to: Double) -> Int {
         guard !votes.isEmpty, to > from else { return 0 }
         let start = max(0, Int(from * 20))
         let end = min(votes.count, Int(ceil(to * 20)))
         guard end > start else { return 0 }
-        let score = votes[start..<end].reduce(0) { $0 + Int($1) }
-        return abs(score) * 2 > end - start ? score.signum() : 0
+        var left = 0, right = 0
+        for vote in votes[start..<end] {
+            if vote > 0 { left += 1 }
+            if vote < 0 { right += 1 }
+        }
+        // A short word may be timed just before the sound. Bridge silence
+        // only if both sides agree and neither contains a contrary vote.
+        if left + right == 0, to - from < 1.5 {
+            let before = votes[max(0, start - 12)..<start].filter { $0 != 0 }
+            let after = votes[end..<min(votes.count, end + 12)].filter { $0 != 0 }
+            if before.count >= 3, after.count >= 3, let side = before.first,
+               before.allSatisfy({ $0 == side }), after.allSatisfy({ $0 == side }) { return Int(side) }
+        }
+        // Word times can include a leading pause. Count only decisive frames,
+        // and avoid switching on a click or a single loud frame.
+        let lead = max(left, right)
+        guard lead >= 3, min(left, right) == 0 || lead * 2 > end - start else { return 0 }
+        return left > right ? 1 : -1
     }
 }
 
@@ -74,7 +125,7 @@ enum Audio {
         let x = power(a), y = power(b)
         // Require a 12 dB lead for attribution. Duck only a much quieter
         // background track. Never discard a quiet solo source or equal speech.
-        let vote: Int8 = max(x,y) < 0.001 ? 0 : x > 4*y ? 1 : y > 4*x ? -1 : 0
+        let vote: Int8 = max(x,y) < 0.005 ? 0 : x > 4*y ? 1 : y > 4*x ? -1 : 0
         guard automatic else { return (1, 1, vote) }
         return (y > max(0.003, 8*x) ? 0.1 : 1, x > max(0.003, 8*y) ? 0.1 : 1, vote)
     }
@@ -89,9 +140,10 @@ enum Audio {
         let fm = FileManager.default
         let source = library.file(meeting, meeting.source)
         let macURL = library.file(meeting, "mac.caf")
-        let primary = try await Decoder(source)
+        let hasMac = fm.fileExists(atPath: macURL.path)
+        let primary = try await Decoder(source, inspectStereo: !hasMac && meeting.source.hasPrefix("original."))
         var mac: Decoder?
-        if fm.fileExists(atPath: macURL.path) {
+        if hasMac {
             mac = try await Decoder(macURL)
         }
         let temp = library.file(meeting, "render-\(UUID().uuidString).caf")
@@ -103,8 +155,16 @@ enum Audio {
         var peaks = [Float]()
         while true {
             try Task.checkCancellation()
-            let a = try autoreleasepool { try primary.read(16_000) }
-            let b = try autoreleasepool { try mac?.read(16_000) ?? [] }
+            let raw = try autoreleasepool { try primary.read(16_000 * primary.channels) }
+            let a, b: [Float]
+            if primary.channels == 2 {
+                guard raw.count.isMultiple(of: 2) else { throw Problem("Incomplete stereo frame.") }
+                a = stride(from: 0, to: raw.count, by: 2).map { raw[$0] }
+                b = stride(from: 1, to: raw.count, by: 2).map { raw[$0] }
+            } else {
+                a = raw
+                b = try autoreleasepool { try mac?.read(16_000) ?? [] }
+            }
             let length = max(a.count, b.count)
             if length == 0 { break }
             buffer.frameLength = AVAudioFrameCount(length)
@@ -113,11 +173,11 @@ enum Audio {
                 let end = min(start + 800, length)
                 let gains = gains(a[min(start,a.count)..<min(end,a.count)],
                                   b[min(start,b.count)..<min(end,b.count)], automatic: meeting.automaticMix == true)
-                if mac != nil { map.votes.append(gains.vote) }
+                if mac != nil || primary.channels == 2 { map.votes.append(gains.vote) }
                 var peak: Float = 0
                 for i in start..<end {
                     let x = (i < a.count ? a[i] * gains.mic : 0) + (i < b.count ? b[i] * gains.mac : 0)
-                    out[i] = x.isFinite ? min(1, max(-1, x)) : 0
+                    out[i] = x.isFinite ? min(1, max(-1, x / Float(primary.channels))) : 0
                     peak = max(peak, abs(out[i]))
                 }
                 peaks.append(peak)
@@ -126,6 +186,7 @@ enum Audio {
             total += length
         }
         file = nil
+        if primary.channels == 2 { map.finishStereoImport() }
         guard total > 0 else { throw Problem("No recorded audio was found.") }
         let target = library.file(meeting, "playback.caf")
         if fm.fileExists(atPath: target.path) {
