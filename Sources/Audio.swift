@@ -61,6 +61,28 @@ private final class Decoder {
 struct SourceMap: Sendable {
     // One vote per 50 ms. Ignore quiet background and overlapping sound.
     var votes = [Int8]()
+    var peaks = [Float]()
+
+    // Some word time ranges include the silence before the word. Look for
+    // a quarter second of quiet followed by a clear onset in that range.
+    func wordOnset(start: Double, end: Double) -> Double {
+        guard end - start >= 0.5, !peaks.isEmpty else { return start }
+        let first = max(0, Int(ceil(start * 20)))
+        let limit = min(peaks.count, Int(end * 20))
+        guard first < limit else { return start }
+        var quiet = 0
+        for i in first..<limit {
+            if peaks[i] < 0.005 {
+                quiet += 1
+            } else if quiet >= 5 {
+                return Double(i) / 20
+            } else {
+                quiet = 0
+                if i - first >= 4 { break }
+            }
+        }
+        return start
+    }
 
     mutating func finishStereoImport() {
         // A stereo soundtrack is not necessarily two isolated speakers.
@@ -186,6 +208,7 @@ enum Audio {
             total += length
         }
         file = nil
+        map.peaks = peaks
         if primary.channels == 2 { map.finishStereoImport() }
         guard total > 0 else { throw Problem("No recorded audio was found.") }
         let target = library.file(meeting, "playback.caf")

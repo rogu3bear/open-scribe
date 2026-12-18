@@ -21,6 +21,7 @@ import Foundation
         let library = Library(root: root)
         try checkNamesAndVoices()
         checkInterruptions()
+        checkSharedChannel()
         try await checkStereo(library)
         checkRecurringVoices()
         try checkCapture(root)
@@ -30,11 +31,24 @@ import Foundation
         var m = Meeting(title: "Planning session", source: "original.m4a", language: "en-US")
         try library.save(m)
         try FileManager.default.copyItem(at: root.appending(path: "meeting.m4a"), to: library.file(m, m.source))
-        m = try await Audio.prepare(m, library: library)
+        let (prepared, signal) = try await Audio.render(m, library: library)
+        m = prepared
         let audio = library.audio(m)
         print("Decoded", m.duration, m.levels.count)
         print("Languages:", await SpeechTranscriber.installedLocales, Intelligence.availability ?? "AI ready")
         let parts = try await Intelligence.phrases(audio: audio, language: m.language) { print($0) }
+        // Simulate timing that assigns the existing inter-utterance silence
+        // to the next word. The control has no source switch or punctuation.
+        if ProcessInfo.processInfo.environment["SECOND_VOICE"] == nil {
+            guard parts.count >= 2 else { throw Problem("Missing synthetic reply.") }
+            let first = Phrase(start: parts[0].start, end: parts[0].end, text: "before the reply")
+            let finish = parts[1].start + 0.4
+            let onset = signal.wordOnset(start: first.end, end: finish)
+            precondition(!first.shouldSplit(before: first.end, through: finish, switched: false))
+            precondition(first.shouldSplit(before: onset, through: finish, switched: false))
+            precondition(abs(onset - parts[1].start) < 0.2)
+            print("HIDDEN PAUSE PASSED · mono speech with delayed reply")
+        }
         let voices = try Voices(models: URL(filePath: CommandLine.arguments[2]))
         let file = try AVAudioFile(forReading: audio)
         let embeddings = try parts.map { try voices.embedding($0, file: file) }
@@ -158,6 +172,30 @@ import Foundation
             precondition(Voices.resolveReplies(labels, sources: ambiguous, durations: duration) == labels)
         }
         print("INTERRUPTIONS PASSED · brief reply, overlap, pause, shared channel and isolated click")
+    }
+
+    static func checkSharedChannel() {
+        let quiet = Array(repeating: Float(0), count: 6)
+        let voiced = Array(repeating: Float(0.4), count: 8)
+        let delayed = SourceMap(peaks: quiet + voiced)
+        precondition(delayed.wordOnset(start: 0, end: 0.7) == 0.3)
+        precondition(SourceMap(peaks: voiced + quiet + voiced).wordOnset(start: 0, end: 1.1) == 0)
+        precondition(SourceMap(peaks: quiet + quiet).wordOnset(start: 0, end: 0.6) == 0)
+        precondition(delayed.wordOnset(start: 0, end: 0.2) == 0)
+
+        // Same channel, same flanking speaker. A tie alone is insufficient:
+        // require a local acoustic match and preserve clear interruptions.
+        func middle(score: Float, match: Float, source: Int = 1, gap: Double = 0.1) -> Int {
+            let samples: [[Float]] = [[1,0], [match,sqrt(1-match*match)], [1,0]]
+            return Voices.assign([[0.8,0.1],[0.4,score],[0.9,0.2]], samples: samples,
+                                 sources: [1,source,1], durations: [2,0.6,2], gaps: [0,gap,0.1])[1]
+        }
+        precondition(middle(score: 0.45, match: 0.7) == 0)
+        precondition(middle(score: 0.45, match: 0.2) == 1)
+        precondition(middle(score: 0.65, match: 0.7) == 1)
+        precondition(middle(score: 0.45, match: 0.7, source: -1) == 1)
+        precondition(middle(score: 0.45, match: 0.7, gap: 1) == 1)
+        print("SHARED CHANNEL PASSED · delayed onset, weak match, clear interruption and source change")
     }
 
     static func checkStereo(_ library: Library) async throws {
