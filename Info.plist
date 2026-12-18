@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>CFBundleIdentifier</key><string>app.open-scribe.studio</string>
+    <key>CFBundleExecutable</key><string>OpenScribe</string>
+    <key>CFBundleName</key><string>Open Scribe</string>
+    <key>CFBundleDisplayName</key><string>Open Scribe</string>
+    <key>CFBundleShortVersionString</key><string>1.0.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleIconFile</key><string>OpenScribe</string>
+    <key>LSMinimumSystemVersion</key><string>26.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSMicrophoneUsageDescription</key><string>Record your meeting through the microphone when you start recording.</string>
+    <key>NSAudioCaptureUsageDescription</key><string>Record other participants and sounds from your Mac when you include Mac audio.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>Show live captions and transcribe saved meetings on this Mac.</string>
+</dict></plist>

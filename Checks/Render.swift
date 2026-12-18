@@ -1,0 +1,285 @@
+import AppKit
+import SwiftUI
+
+@main struct RenderCheck {
+    // Resolve the app's actual colors in the requested appearance, then composite
+    // the translucent layers in display order before computing relative luminance.
+    @MainActor static func checkContrast() throws -> String {
+        var report = ["theme,scheme,increased,role,ratio,minimum"]
+        for theme in ScribeTheme.allCases {
+            for dark in [false, true] {
+                for increased in [false, true] {
+                    let name: NSAppearance.Name = increased
+                        ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
+                        : (dark ? .darkAqua : .aqua)
+                    let palette = Palette(theme: theme, dark: dark, highContrast: increased)
+                    var env = EnvironmentValues()
+                    env.colorScheme = dark ? .dark : .light
+                    let appearance = NSAppearance(named: name)!
+                    func over(_ color: Color, _ base: SIMD3<Double>) -> SIMD3<Double> {
+                        var value = Color.Resolved(red: 0, green: 0, blue: 0)
+                        appearance.performAsCurrentDrawingAppearance { value = color.resolve(in: env) }
+                        let rgb = SIMD3(Double(value.red), Double(value.green), Double(value.blue))
+                        return base + (rgb - base) * Double(value.opacity)
+                    }
+                    func luminance(_ rgb: SIMD3<Double>) -> Double {
+                        func linear(_ x: Double) -> Double {
+                            x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+                        }
+                        return linear(rgb.x)*0.2126 + linear(rgb.y)*0.7152 + linear(rgb.z)*0.0722
+                    }
+                    func check(_ role: String, _ color: Color, _ surface: SIMD3<Double>, _ floor: Double = 4.5) throws {
+                        let a = luminance(over(color, surface)), b = luminance(surface)
+                        let ratio = (max(a,b) + 0.05) / (min(a,b) + 0.05)
+                        let line = "\(theme.rawValue),\(dark ? "dark" : "light"),\(increased),\(role),\(ratio),\(floor)"
+                        guard ratio >= floor else { throw Problem("Contrast below threshold: " + line) }
+                        report.append(line)
+                    }
+                    let paper = over(palette.paper, .zero)
+                    let panel = over(palette.panel, paper)
+                    let active = over(palette.activeFill, paper)
+                    try check("transcript", palette.ink, paper)
+                    try check("active text", palette.ink, active)
+                    try check("search match", palette.ink, over(palette.searchFill, paper))
+                    try check("active search match", palette.ink, over(palette.searchFill, active))
+                    try check("timecode", palette.quiet, active)
+                    try check("metadata", palette.quiet, paper)
+                    try check("panel text", palette.quiet, panel)
+                    try check("sidebar selection", palette.ink, over(Color(nsColor: .unemphasizedSelectedContentBackgroundColor), panel))
+                    try check("warning panel", palette.status(.systemOrange), panel, 3)
+                    try check("follow", palette.accent, panel)
+                    try check("action", palette.accent, paper)
+                    try check("recording", palette.status(.systemRed), paper)
+                    try check("ready", palette.status(.systemGreen), panel)
+                    try check("warning", palette.status(.systemOrange), paper)
+                    for i in 0...2 {
+                        try check("badge \(i)", palette.voice(i), over(palette.badgeFill, active))
+                    }
+                    try check("playback", palette.accent, panel, 3)
+                    try check("unplayed", palette.waveRemainder, panel, 3)
+                    try check("indicator", palette.accent, active, 3)
+                }
+            }
+        }
+        return report.joined(separator: "\n") + "\n"
+    }
+
+    @MainActor static func main() throws {
+        let initial = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        let output = URL(fileURLWithPath: CommandLine.arguments[1])
+        try checkContrast().write(to: output.appending(path: "contrast.csv"), atomically: true, encoding: .utf8)
+        let library = Library(root: output.appending(path: "PreviewLibrary"))
+        let studio = Studio(library: library)
+        studio.language = "en-US"
+        studio.languages = ["en-US"]
+        studio.installed = ["en-US"]
+        let suite = "OpenScribe.Render." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var theme = ScribeTheme.plum
+        var appearance = ColorScheme.light
+        func render(_ name: String, _ width: CGFloat = 1160, _ height: CGFloat = 760) throws {
+            let frame = NSRect(x: 0, y: 0, width: width, height: height)
+            defaults.set(theme.rawValue, forKey: "scribeTheme")
+            NSApp.appearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)
+            let view = Workspace(studio: studio).defaultAppStorage(defaults)
+                .environment(\.colorScheme, appearance)
+            let host = NSHostingController(rootView: view)
+            let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: true)
+            window.appearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)
+            window.toolbar = NSToolbar()
+            window.toolbarStyle = .unified
+            window.isReleasedWhenClosed = false
+            window.contentViewController = host
+            window.setFrame(frame, display: false)
+            let hosted = host.view
+            hosted.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.18))
+            hosted.layoutSubtreeIfNeeded()
+            let content = hosted.superview ?? hosted
+            content.wantsLayer = true
+            content.layoutSubtreeIfNeeded()
+            var rows: [NSTableRowView] = []
+            func populate(_ view: NSView) {
+                if let field = view as? NSSearchField {
+                    precondition(hosted.bounds.contains(field.convert(field.bounds, to: hosted)),
+                                 "Search field outside the window in \(name)")
+                }
+                if let table = view as? NSTableView {
+                    for i in 0..<table.numberOfRows {
+                        guard let row = table.rowView(atRow: i, makeIfNecessary: true) else { continue }
+                        row.layoutSubtreeIfNeeded()
+                        row.displayIfNeeded()
+                        rows.append(row)
+                    }
+                }
+                view.subviews.forEach(populate)
+            }
+            populate(content)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw Problem("No bitmap") }
+            window.appearance?.performAsCurrentDrawingAppearance {
+                content.cacheDisplay(in: content.bounds, to: rep)
+                if let graphics = NSGraphicsContext(bitmapImageRep: rep) {
+                    let ctx = graphics.cgContext
+                    // Offscreen AppKit omits the list's independently composited row layers.
+                    for row in rows {
+                        // A hidden window has no backdrop for the system selection material.
+                        if row.isSelected {
+                            ctx.setFillColor(NSColor.unemphasizedSelectedContentBackgroundColor.cgColor)
+                            let rect = row.convert(row.bounds, to: nil).insetBy(dx: 10, dy: 0)
+                            ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 8, cornerHeight: 8, transform: nil))
+                            ctx.fillPath()
+                        }
+                        let item = row.view(atColumn: 0) as? NSView ?? row
+                        if let cell = item.bitmapImageRepForCachingDisplay(in: item.bounds) {
+                            item.cacheDisplay(in: item.bounds, to: cell)
+                            if let image = cell.cgImage {
+                                ctx.draw(image, in: item.convert(item.bounds, to: nil))
+                            }
+                        }
+                    }
+                    ctx.setBlendMode(.destinationOver)
+                    ctx.setFillColor(NSColor.windowBackgroundColor.cgColor)
+                    ctx.fill(content.bounds)
+                }
+            }
+            precondition(!window.isVisible)
+            try rep.representation(using: .png, properties: [:])!.write(to: output.appending(path: name + ".png"))
+            window.contentView = nil
+        }
+        try render("start")
+        try render("compact", 920, 640)
+        appearance = .dark
+        studio.source = .both
+        studio.people = 3
+        try render("mac-audio-dark", 920, 640)
+        studio.source = .microphone
+        studio.people = 0
+        try render("start-dark", 920, 640)
+        studio.issue = "The selected recording could not be opened. Choose another file."
+        try render("error-dark", 920, 640)
+        studio.issue = nil
+        appearance = .light
+        var meeting = Meeting(title: "Studio planning", source: "original.m4a", language: "en-US")
+        meeting.duration = 134
+        meeting.levels = (0..<420).map { i in Float(abs(sin(Double(i) * 0.17) * cos(Double(i)*0.74))) }
+        meeting.turns = [
+            Turn(start: 0, end: 9, voice: 0, text: "Can we walk through the installation before the print proofs arrive on Thursday? I want to leave time for changes."),
+            Turn(start: 10, end: 18, voice: 1, text: "Yes. The gallery is free after lunch. I’ll bring the paper samples and the first set of labels."),
+            Turn(start: 20, end: 32, voice: 2, text: "I’ll take a look at the lighting. The smaller pieces need a softer light, especially near the windows."),
+            Turn(start: 37, end: 48, voice: 0, text: "Great. Let’s meet at two by the front desk. We can start with the west wall and go from there."),
+            Turn(start: 49, end: 62, voice: 1, text: "I’ll add that to the calendar. Should I invite the rest of the team?"),
+            Turn(start: 63, end: 68, voice: 2, text: "Yes, the installers will need the final measurements.")
+        ]
+        meeting.names = [0:"Ada", 1:"Robin", 2:"Jules"]
+        studio.meetings = [meeting, Meeting(title: "Editorial check-in", source: "microphone.caf", language: "en-US", duration: 320),
+                           Meeting(title: "Sample · Exhibition logistics", source: "microphone.caf", language: "en-US", duration: 950)]
+        studio.selectedID = meeting.id
+        studio.playhead = 22
+        func checkEditor(_ item: Editor, label: String) {
+            let sheet = EditSheet(studio: studio, item: item)
+                .defaultAppStorage(defaults).environment(\.colorScheme, appearance)
+            let host = NSHostingController(rootView: sheet)
+            let window = NSWindow(contentViewController: host)
+            window.appearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)
+            host.view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            func inspect(_ view: NSView) -> Bool {
+                if let node = view as? NSTextView {
+                    return node.accessibilityRole() == .textArea && node.accessibilityLabel() == label && node.isEditable
+                }
+                return view.subviews.contains { inspect($0) }
+            }
+            precondition(inspect(host.view), "Missing editable text area: \(label)")
+            print("Verified AXTextArea", appearance, label)
+            precondition(!window.isVisible)
+            window.contentView = nil
+        }
+        studio.meetings[0].names[0] = nil
+        studio.meetings[0].turns[0].text = "Hi, I’m Ada. " + meeting.turns[0].text
+        precondition(studio.suggestions[0] == "Ada")
+        try render("suggestion")
+        studio.meetings[0] = meeting
+        try render("reader")
+        try render("reader-compact", 920, 640)
+        for scheme in [ColorScheme.light, .dark] {
+            appearance = scheme
+            let mode = scheme == .dark ? "dark" : "light"
+            checkEditor(.personalNotes, label: "Personal meeting notes")
+            checkEditor(.line(meeting.turns[1]), label: "Transcript text at 00:10")
+            studio.meetings[0].names[1] = "Alexandra Rodríguez-Winterbottom"
+            studio.meetings[0].title = "Exhibition planning and accessibility review for the winter photography installation"
+            studio.speakerFilter = 1
+            studio.meetings[0].duration = 3912
+            studio.speed = 1.25
+            try render("stress-\(mode)", 920, 640)
+            try render("wide-\(mode)", 1480, 900)
+            studio.speakerFilter = nil
+            studio.meetings[0] = meeting
+            studio.find = "the"
+            studio.speed = 1.25
+            try render("find-\(mode)", 920, 640)
+            studio.find = "missing words"
+            studio.speakerFilter = 1
+            try render("empty-\(mode)", 920, 640)
+            studio.find = ""
+            studio.speakerFilter = nil
+            studio.speed = 1
+            studio.notesPage = true
+            studio.meetings[0].personalNotes = "Meet at the front desk at two. Start with the west wall."
+            try render("personal-\(mode)")
+            studio.notesPage = false
+            studio.meetings[0].turns = []
+            try render("audio-\(mode)", 920, 640)
+            studio.meetings[0] = meeting
+        }
+        for choice in ScribeTheme.allCases {
+            theme = choice
+            for scheme in [ColorScheme.light, .dark] {
+                appearance = scheme
+                try render("\(choice.rawValue)-\(scheme == .dark ? "dark" : "light")", 920, 640)
+            }
+        }
+        theme = .ocean
+        appearance = .dark
+        try render("wide", 1480, 900)
+        let saved = studio.meetings[0]
+        studio.meetings[0].names[1] = "Alexandra Rodríguez-Winterbottom"
+        studio.meetings[0].title = "Exhibition planning and accessibility review for the winter photography installation"
+        try render("long", 920, 640)
+        studio.meetings[0] = saved
+        studio.notesPage = true
+        try render("notes")
+        studio.source = .automatic
+        studio.receivingMic = true
+        studio.liveText = meeting.turns.prefix(3).map(\.text).joined(separator: " ")
+        studio.recording = true
+        studio.elapsed = 82
+        studio.meter = Array(meeting.levels.prefix(100))
+        try render("recording")
+        studio.macStatus = "Mac audio unavailable. Recording microphone only."
+        try render("recording-compact", 920, 640)
+        let board = NSImage(size: NSSize(width: 1000, height: 5 * 380 + 20))
+        board.lockFocus()
+        NSColor(white: 0.93, alpha: 1).setFill()
+        NSRect(origin: .zero, size: board.size).fill()
+        for (i, choice) in ScribeTheme.allCases.enumerated() {
+            let y = CGFloat(4 - i) * 380 + 20
+            (choice.rawValue as NSString).draw(at: CGPoint(x: 24, y: y + 326),
+                withAttributes: [.font: NSFont.systemFont(ofSize: 21, weight: .semibold),
+                                 .foregroundColor: NSColor.black])
+            for (column, mode) in ["light","dark"].enumerated() {
+                let file = output.appending(path: "\(choice.rawValue)-\(mode).png")
+                guard let shot = NSImage(contentsOf: file) else { throw Problem("Missing render") }
+                shot.draw(in: NSRect(x: 24 + column * 492, y: Int(y), width: 460, height: 320))
+            }
+        }
+        board.unlockFocus()
+        let bitmap = NSBitmapImageRep(data: board.tiffRepresentation!)!
+        try bitmap.representation(using: .png, properties: [:])!.write(to: output.appending(path: "themes.png"))
+        print("Invisible windows only. Frontmost application unchanged:", initial == NSWorkspace.shared.frontmostApplication?.processIdentifier)
+    }
+}

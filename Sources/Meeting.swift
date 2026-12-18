@@ -1,0 +1,125 @@
+import Foundation
+
+struct Problem: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+func clockText(_ time: Double) -> String {
+    let s = max(0, Int(time.isFinite ? time : 0))
+    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                     : String(format: "%02d:%02d", s / 60, s % 60)
+}
+
+struct Turn: Codable, Identifiable, Equatable, Sendable {
+    var id = UUID()
+    var start: Double
+    var end: Double
+    var voice: Int
+    var text: String
+    var original: String?
+}
+
+struct Meeting: Codable, Identifiable, Sendable {
+    var id = UUID()
+    var title: String
+    var date = Date()
+    var source: String
+    var language: String
+    var automaticMix: Bool?
+    var duration = 0.0
+    var levels: [Float] = []
+    var turns: [Turn] = []
+    var names: [Int: String] = [:]
+    var notes = ""
+    var personalNotes: String?
+    var warning = ""
+    var voices: [Int] { Set(turns.map(\.voice)).sorted() }
+    func name(_ id: Int) -> String { names[id] ?? "Speaker \(id + 1)" }
+    // Only direct English introductions. Suggestions are derived, never saved
+    // or exported until a person confirms the spelling and attribution.
+    var suggestedNames: [Int: String] {
+        guard language.hasPrefix("en"), names.count < voices.count else { return [:] }
+        let intro = #/(?:^|[.!?]\s+)(?i:(?:(?:hi|hello|hey)(?: everyone| there)?[,!.]?\s+)?(?:my name(?: is|['’]s)|i['’]m|i am|this is|you can call me))\s+(\p{Lu}[\p{L}’'-]+(?:\s+\p{Lu}[\p{L}’'-]+){0,2})(?=$|[,.!?]|\s+(?i:from|with|and|here|speaking|on)\b)/#
+        var found = [Int: Set<String>]()
+        for turn in turns where names[turn.voice] == nil {
+            for match in turn.text.matches(of: intro) {
+                let value = String(match.1)
+                guard !["I", "OK", "Here", "Ready", "Sorry", "Good", "Fine", "Great", "Back", "Going", "Not", "The"].contains(value) else { continue }
+                found[turn.voice, default: []].insert(value)
+            }
+        }
+        let unique = found.compactMapValues { $0.count == 1 ? $0.first : nil }
+        return unique.filter { id, value in
+            !names.values.contains(value) && !unique.contains { $0.key != id && $0.value == value }
+        }
+    }
+
+    var transcript: String {
+        turns.map { "[\(clockText($0.start))] \(name($0.voice)): \($0.text)" }.joined(separator: "\n\n")
+    }
+    var markdown: String {
+        "# \(title)\n\n\(date.formatted())\n\n" +
+        (personalNotes.map { "## My notes\n\n" + $0 + "\n\n" } ?? "") +
+        (notes.isEmpty ? "" : "## Generated notes · Review before sharing\n\n\(notes)\n\n") +
+        "## Transcript\n\n" + transcript
+    }
+    var subtitles: String {
+        func stamp(_ t: Double) -> String {
+            let ms = Int((max(t, 0) * 1000).rounded())
+            return String(format: "%02d:%02d:%02d,%03d", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000)
+        }
+        return turns.enumerated().map { i, t in
+            "\(i + 1)\n\(stamp(t.start)) --> \(stamp(t.end))\n\(name(t.voice)): \(t.text.replacingOccurrences(of: "\n", with: " "))\n"
+        }.joined(separator: "\n")
+    }
+    mutating func correct(_ id: UUID, text: String, voice: Int) {
+        guard let index = turns.firstIndex(where: { $0.id == id }) else { return }
+        if text != turns[index].text && turns[index].original == nil {
+            turns[index].original = turns[index].text
+        }
+        turns[index].voice = voice
+        turns[index].text = text
+        notes = ""
+    }
+}
+
+struct Library: Sendable {
+    let root: URL
+    init(root: URL = URL.applicationSupportDirectory.appending(path: "Open Scribe Studio/Meetings")) {
+        self.root = root
+    }
+    func folder(_ m: Meeting) -> URL { root.appending(path: m.id.uuidString, directoryHint: .isDirectory) }
+    func file(_ m: Meeting, _ name: String) -> URL { folder(m).appending(path: name) }
+    func audio(_ m: Meeting) -> URL {
+        let mix = file(m, "playback.caf")
+        return FileManager.default.fileExists(atPath: mix.path) ? mix : file(m, m.source)
+    }
+    func save(_ m: Meeting) throws {
+        try FileManager.default.createDirectory(at: folder(m), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try JSONEncoder().encode(m).write(to: file(m,"meeting.json"), options: .atomic)
+    }
+    func load() throws -> (meetings: [Meeting], unreadable: Int) {
+        let fm = FileManager.default
+        try fm.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var unreadable = 0
+        var list: [Meeting] = []
+        for dir in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isSymbolicLinkKey]) {
+            guard let id = UUID(uuidString: dir.lastPathComponent) else { continue }
+            do {
+                guard try dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+                    throw Problem("Redirected folder")
+                }
+                let m = try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: dir.appending(path: "meeting.json")))
+                guard m.id == id, m.source == "microphone.caf" ||
+                        (m.source.hasPrefix("original.") && !m.source.contains("/")) else {
+                    throw Problem("Invalid source")
+                }
+                list.append(m)
+            } catch { unreadable += 1 }
+        }
+        return (list.sorted { $0.date > $1.date }, unreadable)
+    }
+}
