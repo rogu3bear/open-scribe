@@ -152,7 +152,7 @@ final class Voices {
 
     // Pitch helps seed a short conversation but can split one recurring
     // voice by intonation. Validate provisional groups against timbre alone.
-    static func consolidate(_ initial: [Int], timbre: [[Float]], sources: [Int], durations: [Double]) -> [Int] {
+    static func consolidate(_ initial: [Int], timbre: [[Float]], sources: [Int], durations: [Double], gaps: [Double] = []) -> [Int] {
         let reliable = initial.indices.filter { durations[$0] >= 1.5 }
         // Leave short meetings alone until there is enough speech to check
         // even eight groups against three independent samples apiece.
@@ -207,11 +207,27 @@ final class Voices {
             centers.remove(at: j)
         }
         // Assign every passage, including short replies, to a supported voice.
-        return inSpeakingOrder(initial.indices.map { i in
-            let sample = unit(timbre[i] + [0.45 * Float(sources[i])])
-            let scores = centers.map { cosine(sample, $0) }
-            return scores.indices.max { scores[$0] < scores[$1] }!
-        })
+        let samples = initial.indices.map { unit(timbre[$0] + [0.45 * Float(sources[$0])]) }
+        let scores = samples.map { sample in centers.map { cosine(sample, $0) } }
+        return inSpeakingOrder(assign(scores, samples: samples, sources: sources, durations: durations, gaps: gaps))
+    }
+
+    static func assign(_ scores: [[Float]], samples: [[Float]], sources: [Int], durations: [Double], gaps: [Double]) -> [Int] {
+        let best = scores.map { row in row.indices.max { row[$0] < row[$1] }! }
+        guard gaps.count == scores.count, best.count >= 3 else { return best }
+        // Break close ties only with agreement on both sides. Read the
+        // original winners so one correction cannot propagate to the next.
+        var result = best
+        for i in 1..<(best.count - 1) where durations[i] < 1 {
+            let neighbor = best[i - 1]
+            guard neighbor == best[i + 1], neighbor != best[i],
+                  (0...0.24).contains(gaps[i]), (0...0.24).contains(gaps[i + 1]),
+                  sources[i - 1] == sources[i], sources[i] == sources[i + 1],
+                  scores[i][best[i]] - scores[i][neighbor] < 0.10 else { continue }
+            let local = max(cosine(samples[i], samples[i - 1]), cosine(samples[i], samples[i + 1]))
+            if local > scores[i][best[i]] { result[i] = neighbor }
+        }
+        return result
     }
 
     func identify(_ phrases: [Phrase], audio: URL, count: Int, sources: SourceMap = SourceMap(), progress: @Sendable (String) -> Void) throws -> [Int] {
@@ -237,7 +253,8 @@ final class Voices {
         let durations = phrases.map { $0.end - $0.start }
         let labels = Self.cluster(embeddings, count: count, durations: durations)
         guard count == 0 else { return labels }
-        let supported = Self.consolidate(labels, timbre: timbre, sources: origins, durations: durations)
+        let gaps = phrases.indices.map { $0 == 0 ? 0 : phrases[$0].start - phrases[$0 - 1].end }
+        let supported = Self.consolidate(labels, timbre: timbre, sources: origins, durations: durations, gaps: gaps)
         for i in phrases.indices where origins[i] == 0 {
             origins[i] = sources.replySource(start: phrases[i].start, end: phrases[i].end)
         }

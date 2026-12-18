@@ -40,8 +40,8 @@ enum Intelligence {
                         if active != nil { active?.text += part } else { untimed += part }
                         continue
                     }
-                    let start = max(0, time.start.seconds)
                     let end = min(time.end.seconds, duration)
+                    let start = sources.wordOnset(start: max(0, time.start.seconds), end: end)
                     let source = sources.dominant(start: start, end: end)
                     let switched = source != 0 && lastSource == -source
                     if let current = active, current.shouldSplit(before: start, through: end, switched: switched) {
