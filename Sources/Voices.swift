@@ -158,7 +158,12 @@ final class Voices {
         // even eight groups against three independent samples apiece.
         guard reliable.count >= 24 else { return initial }
         let minimum = min(6, max(3, Int(ceil(Double(reliable.count) / 100))))
-        let groups = Dictionary(grouping: reliable) { initial[$0] }
+        // When most speech is isolated, train on clear passages only.
+        // An interruption with two active voices must not become a third speaker.
+        let isolated = reliable.filter { sources[$0] != 0 }
+        let separated = isolated.count * 4 >= reliable.count * 3 &&
+            isolated.contains { sources[$0] == 1 } && isolated.contains { sources[$0] == -1 }
+        let groups = Dictionary(grouping: separated ? isolated : reliable) { initial[$0] }
 
         func profile(_ members: [Int]) -> [Float]? {
             guard members.count >= minimum else { return nil }
@@ -233,6 +238,9 @@ final class Voices {
         let labels = Self.cluster(embeddings, count: count, durations: durations)
         guard count == 0 else { return labels }
         let supported = Self.consolidate(labels, timbre: timbre, sources: origins, durations: durations)
+        for i in phrases.indices where origins[i] == 0 {
+            origins[i] = sources.replySource(start: phrases[i].start, end: phrases[i].end)
+        }
         return Self.resolveReplies(supported, sources: origins, durations: durations)
     }
 

@@ -75,6 +75,19 @@ struct SourceMap: Sendable {
         }
     }
 
+    // Speech timestamps can precede a very short reply. Look just past
+    // its end only for attribution, never to move a word boundary.
+    func replySource(start from: Double, end to: Double) -> Int {
+        guard to > from, to - from < 1, !votes.isEmpty else { return 0 }
+        let start = max(0, Int(from * 20))
+        let end = min(votes.count, Int(ceil((to + 0.4) * 20)))
+        guard start < end else { return 0 }
+        let active = votes[start..<end].filter { $0 != 0 }
+        guard active.count >= 3, let first = active.first,
+              active.allSatisfy({ $0 == first }) else { return 0 }
+        return Int(first)
+    }
+
     func dominant(start from: Double, end to: Double) -> Int {
         guard !votes.isEmpty, to > from else { return 0 }
         let start = max(0, Int(from * 20))

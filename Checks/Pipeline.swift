@@ -145,6 +145,9 @@ import Foundation
         precondition(overlap.dominant(start: 0, end: 0.4) == 0)
         let delayed = SourceMap(votes: [0,0,0,0,0,-1,-1,-1])
         precondition(delayed.dominant(start: 0, end: 0.4) == -1)
+        precondition(delayed.dominant(start: 0, end: 0.2) == 0)
+        precondition(delayed.replySource(start: 0, end: 0.2) == -1)
+        precondition(handoff.replySource(start: 0, end: 0.2) == 0)
 
         let labels = [0,1,0,1,0,1,0,1]
         let duration = [2.0,2,2,2,2,2,0.4,0.6]
@@ -199,6 +202,11 @@ import Foundation
         let sources = recurring.map { $0 == 0 ? 1 : -1 }
         precondition(Voices.consolidate(provisional, timbre: same, sources: sources, durations: durations) == recurring)
         precondition(Set(Voices.consolidate(provisional, timbre: same, sources: neutral, durations: durations)).count == 1)
+        let overlap = Array(repeating: 2, count: 10)
+        let combined = Voices.consolidate(recurring + overlap, timbre: (recurring + overlap).map { basis[$0] },
+                                           sources: sources + Array(repeating: 0, count: overlap.count),
+                                           durations: durations + Array(repeating: 2, count: overlap.count))
+        precondition(Set(combined).count == 2 && Array(combined.prefix(recurring.count)) == recurring)
         var isolated = recurring
         isolated[0] = 2
         let reassigned = Voices.consolidate(isolated, timbre: isolated.map { basis[$0] },
