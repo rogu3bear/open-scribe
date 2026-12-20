@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import AVFoundation
 
 enum Editor: Identifiable {
     case settings, title, name(Int), line(Turn), confirmDelete, retry, personalNotes
@@ -241,6 +242,10 @@ private struct StartPage: View {
                         }.labelsHidden().fixedSize()
                     }
                     GridRow {
+                        Text("Microphone")
+                        MicrophoneChoice(studio: studio)
+                    }
+                    GridRow {
                         Text("Transcription")
                         Button { editor = .settings } label: {
                             HStack(spacing: 7) {
@@ -257,7 +262,8 @@ private struct StartPage: View {
                         Label("Start recording", systemImage: "record.circle")
                             .font(.system(size: 14, weight: .semibold)).frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).controlSize(.extraLarge)
-                    Text(studio.source != .microphone ? "Mac audio can include other apps. Wear headphones and ask everyone first." : "Let everyone know before you start recording.")
+                    Text(studio.source == .microphone ? "Let everyone know before you start recording." :
+                        "Mac audio can include other apps. Ask everyone before recording.")
                         .font(.callout).multilineTextAlignment(.center).foregroundStyle(palette.quiet)
                         .fixedSize(horizontal: false, vertical: true)
                 }.padding(.top, 6)
@@ -276,6 +282,36 @@ private struct StartPage: View {
     }
 }
 
+struct MicrophoneChoice: View {
+    @Bindable var studio: Studio
+
+    var body: some View {
+        Group {
+            if let system = studio.microphones.system, system.bluetooth, let builtIn = studio.microphones.builtIn {
+                Picker("Microphone", selection: $studio.useSystemMic) {
+                    Text("Automatic · " + builtIn.name).tag(false)
+                    Text("System · " + system.name).tag(true)
+                }
+                .labelsHidden()
+                .help("The built-in microphone keeps Bluetooth headphones in listening mode when possible.")
+            } else {
+                Text(studio.input?.name ?? "No microphone connected")
+                    .lineLimit(1).truncationMode(.middle)
+            }
+        }
+        .onAppear { studio.refreshInputs() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            studio.refreshInputs()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasConnectedNotification)) { _ in
+            studio.refreshInputs()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVCaptureDevice.wasDisconnectedNotification)) { _ in
+            studio.refreshInputs()
+        }
+    }
+}
+
 private struct Recording: View {
     @Environment(\.palette) private var palette
     @Bindable var studio: Studio
@@ -288,7 +324,14 @@ private struct Recording: View {
             SoundStrip(values: studio.meter).accessibilityHidden(true).frame(height: 56)
             if studio.recording {
                 HStack(spacing: 20) {
-                    Label(studio.receivingMic ? "Microphone active" : "Microphone quiet", systemImage: "mic.fill")
+                    let input = studio.input?.name ?? "Microphone"
+                    if studio.micReady {
+                        Label(input + (studio.receivingMic ? " active" : " ready"), systemImage: "mic.fill")
+                            .lineLimit(1).truncationMode(.middle)
+                    } else {
+                        Label("Waiting for " + input + "…", systemImage: "mic.slash")
+                            .foregroundStyle(palette.status(.systemOrange))
+                    }
                     if studio.source != .microphone && studio.macStatus.isEmpty {
                         Label(studio.receivingMacAudio ? "Mac audio active" : "Mac audio quiet",
                               systemImage: studio.receivingMacAudio ? "speaker.wave.2.fill" : "speaker.slash")

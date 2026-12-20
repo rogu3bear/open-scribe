@@ -4,13 +4,17 @@ Local meeting transcription for Apple silicon Macs running macOS 26 or later.
 
 ## Start
 
-Unzip `dist/Open Scribe.zip` and open **Open Scribe.app**. The local build is ad hoc signed and has no notarization ticket. This rebuild uses bundle ID `app.open-scribe.studio` and its own library. It does not migrate older Open Scribe data.
+Unzip `dist/Open Scribe.zip` and open **Open Scribe.app**. Local builds use ad hoc signing by default. The local upgrade procedure below uses a selected Developer ID. Neither path submits an app for notarization. This rebuild uses bundle ID `app.open-scribe.studio` and its own library. It does not migrate older Open Scribe data.
 
 1. Open **Settings**. Choose the language spoken in the meeting. Install the speech language from Apple if needed. English (US) is the default. Choose automatic speaker grouping or specify a count from one to eight.
-2. Ask participants before recording. The default **Automatic (mic + Mac)** records both sources separately and turns down a much quieter source in the live and saved mix. It uses the default microphone and falls back to microphone only if Mac capture cannot start. Choose **Microphone only** to exclude computer sounds, or **Microphone + Mac audio** to keep both levels unchanged and require Mac capture to start. Mac audio can include other apps and notifications. Headphones reduce echo. The capture code subscribes to audio only. Mac audio requires macOS Screen & System Audio Recording access. Recording starts only on request.
+2. Ask participants before recording. **Automatic (mic + Mac)** saves each source separately. It gently raises quiet voices, reduces a delayed copy of Mac sound in the microphone and limits peaks. If Mac capture cannot start, a warning tells you that only the microphone is recording. **Microphone only** excludes Mac audio. **Microphone + Mac audio** requires Mac capture at startup and skips automatic leveling and echo reduction. Mac sound can include other apps and notifications. The app requests audio only, through macOS Screen & System Audio Recording access.
 3. Choose **Stop and transcribe**. For an existing recording, choose **Import recording** or drop one local file onto the window. Open Scribe copies the original and uses the first decodable audio track. Live text is a rolling draft from the installed speech model. Open Scribe transcribes the complete audio and assigns speakers after you stop or import.
 4. Play a timecode or drag across the waveform. Select a speaker name to rename all their turns. A question mark marks a possible name from an English introduction. Check the spelling and choose **Save** to use it in the transcript and exports. Select a pencil to edit words or assign a turn to another speaker. Change the speaker count and choose **Transcribe again** to replace a transcript. Before replacing a transcript, Open Scribe saves the previous version with its corrections and generated notes as a `previous-*.json` file in the meeting folder. Personal notes remain in the new version.
 5. Use **Notes** to add personal notes or generate a draft with Apple Intelligence. Verify generated claims, assignments and timestamps against the recording. Export plain text, Markdown with notes, or SRT subtitles. **Export → Show audio in Finder** reveals the saved source folder.
+
+Check the microphone name before starting. When the system input is a Bluetooth headset, Open Scribe prefers an available built-in microphone so it can leave the headset in listening mode. Choose **System** to use the Bluetooth microphone instead. The override lasts for this app session. Other inputs follow the system selection at the start of each recording. Open Scribe keeps that microphone for the recording and never changes system defaults. If the input disconnects, check the saved recording and start a new one with a working input. Other apps using a headset microphone can still affect its sound.
+
+If you see **Waiting for** the microphone, recording has started but the mic has yet to deliver a signal. Wait for **ready** or **active** before speaking. If it stays silent, check the selected input and mute setting.
 
 The waveform in the Mac menu bar lets you choose the source, start or stop a recording and reopen the window. Closing the window leaves the menu available. Choose **Quit Open Scribe** to exit. The recording view shows recent signal on each source. Quiet sources are still captured.
 
@@ -20,7 +24,7 @@ Choose **View → Color Theme** or **Settings → Accent color**. Plum is the de
 
 ## What stays local
 
-The library lives at `~/Library/Application Support/Open Scribe Studio/Meetings/`. Each meeting has a UUID folder with `meeting.json`, the original file or microphone track, optional Mac track, and a mono playback mix. Source audio stays available if transcription or notes fail. A failed or interrupted session may need a manual retry. The app does not guarantee crash recovery. Moving a meeting to Trash includes the local copy of imported media. The external original is unchanged.
+The library lives at `~/Library/Application Support/Open Scribe Studio/Meetings/`. Each meeting has a UUID folder with `meeting.json`, the original file or microphone track, optional Mac track, and a 16 kHz mono copy for speech analysis. For recordings made with Automatic or both sources, first playback prepares a separate 48 kHz listening copy from the original tracks. It keeps stereo Mac sound and uses about 690 MB per hour in stereo or 345 MB per hour in mono. This works for older Studio recordings and leaves saved edits intact. If the copy cannot be created, Open Scribe tries the existing audio. Imported recordings play from the original when supported. Source audio stays available if transcription or notes fail. A failed or interrupted session may need a manual retry. The app does not guarantee crash recovery. Moving a meeting to Trash includes the local copy of imported media. The external original is unchanged.
 
 The app has no account, upload service or meeting bot. Apple language downloads are explicit. The speaker models ship with the app. The build script downloads them only when the local cache is missing or fails a checksum. Apple Intelligence requires the on-device system model to be enabled and available. A model error leaves the transcript and personal notes intact.
 
@@ -28,21 +32,25 @@ Apple Speech provides time-indexed text. Open Scribe compares Core ML voice embe
 
 ## Build and check
 
-Use Xcode 26 or newer with a Swift 6.2 or newer compiler. The build tested here used Xcode 27.3 and Swift 6.4.4. The following commands are for the development Mac with Disk Guard.
+Use Xcode 26 or newer with a Swift 6.2 or newer compiler. The build tested here used Xcode 27.3 and Swift 6.4.4. On the development Mac, run `Scripts/verify.sh` on a clean commit. This uses Disk Guard and build-scratch to package the app, render the interface, check audio and run the three synthetic speech configurations and the reader performance check. Each run keeps its package, checksum, revision and logs under `.build/landing/`.
+
+### Upgrade the local app
+
+For a stable signing identity, set `OPEN_SCRIBE_SIGN_ID` to the fingerprint of the approved Developer ID Application identity from `security find-identity -v -p codesigning` before verification. Keep using the same team, bundle ID and path. macOS may request microphone and system audio access again when switching from ad hoc signing.
 
 ```sh
-disk-guard run --budget-gb 0.7 --volume "$PWD" -- Scripts/build.sh
-build-scratch --gb 0.15 -- /bin/bash "$PWD/Scripts/pipeline.sh"
-disk-guard run --budget-gb 0.25 --volume "$PWD" -- Scripts/render.sh
-build-scratch --gb 0.2 -- /bin/zsh -ec '
-  src="$BUILD_SOURCE_DIR"
-  cd "$(mktemp -d "$PWD/reader-check.XXXXXX")"
-  xcrun swiftc -swift-version 6 -target arm64-apple-macos26.0 -O -parse-as-library "$src"/Sources/*.swift "$src/Checks/ReaderPerformance.swift" -o perf
-  ./perf "$PWD/Library"
-'
+Scripts/verify.sh
+# Set run to the passing directory printed by verify.sh.
+disk-guard run --budget-gb 0.15 --volume "$PWD" -- python3 Scripts/install-local.py "$run"
+# Finish the meeting, save changes and quit Open Scribe before applying.
+disk-guard run --budget-gb 0.15 --volume "$PWD" -- python3 Scripts/install-local.py "$run" --install
 ```
 
-On Macs without these host launchers, run the scripts directly. Run the pipeline in a disposable directory using its absolute script path. It uses FFmpeg, the Samantha and Daniel system voices, installed US English speech, and the bundled models. Set `SECOND_VOICE=Karen` for a second pair or `SECOND_VOICE=Samantha` for a single-speaker control. The optional model result is reported separately from the transcription checks. The render check uses invisible windows and synthetic content. Neither test needs live devices.
+The installer checks the passing revision, package digest, identity and build number. It upgrades an existing `/Applications/Open Scribe.app` only when the app is closed. It verifies a restore of the previous app before swapping bundles and prints the path to `Rollback.zip`. For recovery, quit the app, verify the rollback with `shasum -a 256 -c SHA256SUMS` in its directory, and restore that bundle to the same Applications path. The installer leaves the meeting library and privacy settings alone.
+
+### Individual checks
+
+On Macs without these host launchers, use `Scripts/build.sh`, `Scripts/render.sh`, `Scripts/audio-check.sh` and `Scripts/pipeline.sh` individually. Run the pipeline in a disposable directory using its absolute script path. It uses FFmpeg, the Samantha and Daniel system voices, installed US English speech, and the bundled models. Set `SECOND_VOICE=Karen` for a second pair or `SECOND_VOICE=Samantha` for a single-speaker control. The optional model result is reported separately from the transcription checks. The render check uses invisible windows and synthetic content. Neither test needs live devices.
 
 ### Verification limits
 

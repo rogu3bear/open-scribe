@@ -10,7 +10,7 @@ private final class Decoder {
 
     let channels: Int
 
-    init(_ url: URL, inspectStereo: Bool = false) async throws {
+    init(_ url: URL, inspectStereo: Bool = false, rate: Int = 16_000) async throws {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw Problem("This file has no readable audio track.")
@@ -23,7 +23,7 @@ private final class Decoder {
         }
         reader = try AVAssetReader(asset: asset)
         output = AVAssetReaderTrackOutput(track: track, outputSettings: [
-            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 16_000,
+            AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: rate,
             AVNumberOfChannelsKey: channels, AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
             AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
         ])
@@ -142,87 +142,121 @@ enum Audio {
         return sqrt(samples.reduce(0) { $0 + $1 * $1 } / Float(samples.count))
     }
 
-    static func gains(_ a: ArraySlice<Float>, _ b: ArraySlice<Float>, automatic: Bool)
-        -> (mic: Float, mac: Float, vote: Int8) {
-        let x = power(a), y = power(b)
-        // Require a 12 dB lead for attribution. Duck only a much quieter
-        // background track. Never discard a quiet solo source or equal speech.
-        let vote: Int8 = max(x,y) < 0.005 ? 0 : x > 4*y ? 1 : y > 4*x ? -1 : 0
-        guard automatic else { return (1, 1, vote) }
-        return (y > max(0.003, 8*x) ? 0.1 : 1, x > max(0.003, 8*y) ? 0.1 : 1, vote)
-    }
-
-    static let rate = 16_000.0
-    static func prepare(_ meeting: Meeting, library: Library) async throws -> Meeting {
-        try await render(meeting, library: library).0
-    }
-
-    static func render(_ meeting: Meeting, library: Library) async throws -> (Meeting, SourceMap) {
-        var map = SourceMap()
+    // Only derived files are published. A playback upgrade never touches
+    // the speech file, saved turns, names, personal notes or originals.
+    static func render(_ meeting: Meeting, library: Library, listeningOnly: Bool = false) async throws -> (Meeting, SourceMap) {
         let fm = FileManager.default
         let source = library.file(meeting, meeting.source)
         let macURL = library.file(meeting, "mac.caf")
-        let hasMac = fm.fileExists(atPath: macURL.path)
-        let primary = try await Decoder(source, inspectStereo: !hasMac && meeting.source.hasPrefix("original."))
+        let macOnly = meeting.source == "mac.caf"
+        let recorded = meeting.source == "microphone.caf" || macOnly
+        let hasMac = recorded && fm.fileExists(atPath: macURL.path)
+        let primary = try await macOnly ? nil : Decoder(source, inspectStereo: !recorded, rate: recorded ? 48_000 : 16_000)
+        let primaryChannels = primary?.channels ?? 1
         var mac: Decoder?
-        if hasMac {
-            mac = try await Decoder(macURL)
-        }
-        let temp = library.file(meeting, "render-\(UUID().uuidString).caf")
-        defer { try? fm.removeItem(at: temp) }
-        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 1)!
-        var file: AVAudioFile? = try AVAudioFile(forWriting: temp, settings: format.settings)
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000)!
-        var total = 0
-        var peaks = [Float]()
+        if hasMac { mac = try await Decoder(macURL, inspectStereo: true, rate: 48_000) }
+        let speech = try listeningOnly ? nil : DerivedAudio(library.file(meeting, "playback.caf"), rate: 16_000, channels: 1)
+        let listening = try listeningOnly && library.needsListeningMix(meeting)
+            ? DerivedAudio(library.listeningMix(meeting), rate: 48_000, channels: hasMac ? 2 : 1) : nil
+        var mixer = MeetingMix(automatic: meeting.automaticMix == true)
+        var map = SourceMap()
+        var duration = 0
         while true {
             try Task.checkCancellation()
-            let raw = try autoreleasepool { try primary.read(16_000 * primary.channels) }
-            let a, b: [Float]
-            if primary.channels == 2 {
-                guard raw.count.isMultiple(of: 2) else { throw Problem("Incomplete stereo frame.") }
-                a = stride(from: 0, to: raw.count, by: 2).map { raw[$0] }
-                b = stride(from: 1, to: raw.count, by: 2).map { raw[$0] }
-            } else {
-                a = raw
-                b = try autoreleasepool { try mac?.read(16_000) ?? [] }
-            }
-            let length = max(a.count, b.count)
-            if length == 0 { break }
-            buffer.frameLength = AVAudioFrameCount(length)
-            let out = buffer.floatChannelData![0]
-            for start in stride(from: 0, to: length, by: 800) {
-                let end = min(start + 800, length)
-                let gains = gains(a[min(start,a.count)..<min(end,a.count)],
-                                  b[min(start,b.count)..<min(end,b.count)], automatic: meeting.automaticMix == true)
-                if mac != nil || primary.channels == 2 { map.votes.append(gains.vote) }
-                var peak: Float = 0
-                for i in start..<end {
-                    let x = (i < a.count ? a[i] * gains.mic : 0) + (i < b.count ? b[i] * gains.mac : 0)
-                    out[i] = x.isFinite ? min(1, max(-1, x / Float(primary.channels))) : 0
-                    peak = max(peak, abs(out[i]))
+            let frames = recorded ? MeetingMix.frames : 800
+            let raw = try autoreleasepool { try primary?.read(frames * primaryChannels) ?? [] }
+            let mono: [Float]
+            if recorded {
+                let other = try autoreleasepool { try mac?.read(frames * (mac?.channels ?? 1)) ?? [] }
+                let (left, right) = try split(other, channels: mac?.channels ?? 1)
+                let n = max(raw.count, left.count)
+                if n == 0 { break }
+                func padded(_ input: [Float]) -> [Float] {
+                    input.count == n ? input : input + [Float](repeating: 0, count: n - input.count)
                 }
-                peaks.append(peak)
+                let output = mixer.process(mic: padded(raw), left: padded(left), right: padded(right))
+                try listening?.write(output.left, output.right)
+                mono = output.speech
+                if hasMac { map.votes.append(output.vote) }
+                duration += n
+            } else {
+                if raw.isEmpty { break }
+                if primaryChannels == 2 {
+                    let (left, right) = try split(raw, channels: 2)
+                    map.votes.append(MeetingMix.vote(power(left[...]), power(right[...])))
+                    mono = zip(left, right).map { ($0 + $1) * 0.5 }
+                } else {
+                    mono = raw
+                }
+                duration += mono.count * 3
             }
-            try file?.write(from: buffer)
-            total += length
+            try speech?.write(mono)
+            map.peaks.append(mono.reduce(Float.zero) { max($0, abs($1)) })
         }
-        file = nil
-        map.peaks = peaks
-        if primary.channels == 2 { map.finishStereoImport() }
-        guard total > 0 else { throw Problem("No recorded audio was found.") }
-        let target = library.file(meeting, "playback.caf")
-        if fm.fileExists(atPath: target.path) {
-            _ = try fm.replaceItemAt(target, withItemAt: temp)
-        } else {
-            try fm.moveItem(at: temp, to: target)
-        }
+        guard duration > 0 else { throw Problem("No recorded audio was found.") }
+        try Task.checkCancellation()
+        if primaryChannels == 2 { map.finishStereoImport() }
+        try listening?.publish()
+        try speech?.publish()
         var prepared = meeting
-        prepared.duration = Double(total) / rate
-        let step = max(1, (peaks.count + 799) / 800)
-        prepared.levels = stride(from: 0, to: peaks.count, by: step).map {
-            peaks[$0..<min(peaks.count, $0 + step)].max() ?? 0
+        prepared.duration = Double(duration) / 48_000
+        let step = max(1, (map.peaks.count + 799) / 800)
+        prepared.levels = stride(from: 0, to: map.peaks.count, by: step).map {
+            map.peaks[$0..<min(map.peaks.count, $0 + step)].max() ?? 0
         }
         return (prepared, map)
+    }
+
+    private static func split(_ samples: [Float], channels: Int) throws -> ([Float],[Float]) {
+        guard channels == 2 else { return (samples, samples) }
+        guard samples.count.isMultiple(of: 2) else { throw Problem("Incomplete stereo frame.") }
+        let indices = stride(from: 0, to: samples.count, by: 2)
+        return (indices.map { samples[$0] }, indices.map { samples[$0+1] })
+    }
+}
+
+private final class DerivedAudio {
+    let destination, temp: URL
+    private let buffer: AVAudioPCMBuffer
+    private var file: AVAudioFile?
+
+    init(_ destination: URL, rate: Double, channels: AVAudioChannelCount) throws {
+        self.destination = destination
+        temp = destination.deletingLastPathComponent().appending(path: "render-\(UUID().uuidString).caf")
+        let format = AVAudioFormat(standardFormatWithSampleRate: rate, channels: channels)!
+        buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(MeetingMix.frames))!
+        var settings = format.settings
+        settings[AVLinearPCMIsNonInterleaved] = false
+        if rate == 48_000 {
+            settings[AVLinearPCMBitDepthKey] = 16
+            settings[AVLinearPCMIsFloatKey] = false
+        }
+        file = try AVAudioFile(forWriting: temp, settings: settings)
+    }
+
+    deinit { try? FileManager.default.removeItem(at: temp) }
+
+    func write(_ first: [Float], _ second: [Float]? = nil) throws {
+        buffer.frameLength = AVAudioFrameCount(first.count)
+        let channels = buffer.floatChannelData!
+        first.withUnsafeBufferPointer { channels[0].update(from: $0.baseAddress!, count: $0.count) }
+        if let second, buffer.format.channelCount == 2 {
+            second.withUnsafeBufferPointer { channels[1].update(from: $0.baseAddress!, count: $0.count) }
+        }
+        try file?.write(from: buffer)
+    }
+
+    func publish() throws {
+        file?.close()
+        file = nil
+        let fm = FileManager.default
+        if fm.fileExists(atPath: destination.path) {
+            guard try destination.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true else {
+                throw Problem("The playback destination is unavailable.")
+            }
+            _ = try fm.replaceItemAt(destination, withItemAt: temp)
+        } else {
+            try fm.moveItem(at: temp, to: destination)
+        }
     }
 }

@@ -255,12 +255,14 @@ import SwiftUI
         try render("notes")
         studio.source = .automatic
         studio.receivingMic = true
+        studio.micReady = true
         studio.liveText = meeting.turns.prefix(3).map(\.text).joined(separator: " ")
         studio.recording = true
         studio.elapsed = 82
         studio.meter = Array(meeting.levels.prefix(100))
         try render("recording")
-        studio.macStatus = "Mac audio unavailable. Recording microphone only."
+        studio.micReady = false
+        studio.macStatus = "Recording microphone only. Check Screen & System Audio Recording access for Mac audio."
         try render("recording-compact", 920, 640)
         let board = NSImage(size: NSSize(width: 1000, height: 5 * 380 + 20))
         board.lockFocus()

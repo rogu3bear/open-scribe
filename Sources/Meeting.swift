@@ -92,7 +92,31 @@ struct Library: Sendable {
     }
     func folder(_ m: Meeting) -> URL { root.appending(path: m.id.uuidString, directoryHint: .isDirectory) }
     func file(_ m: Meeting, _ name: String) -> URL { folder(m).appending(path: name) }
+    func listeningMix(_ m: Meeting) -> URL { file(m, "listening-v1.caf") }
+
+    func hasListeningMix(_ m: Meeting) -> Bool {
+        let attributes = try? listeningMix(m).resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        return attributes?.isRegularFile == true && (attributes?.fileSize ?? 0) > 0
+    }
+
+    func needsListeningMix(_ m: Meeting) -> Bool {
+        let fm = FileManager.default
+        return m.source == "microphone.caf" && !hasListeningMix(m)
+            && (m.automaticMix == true || fm.fileExists(atPath: file(m, "mac.caf").path))
+            && fm.fileExists(atPath: file(m, m.source).path)
+    }
+
     func audio(_ m: Meeting) -> URL {
+        let fm = FileManager.default
+        if hasListeningMix(m) { return listeningMix(m) }
+        let original = file(m, m.source)
+        if m.source == "mac.caf" || (!fm.fileExists(atPath: file(m, "mac.caf").path) && fm.fileExists(atPath: original.path)) {
+            return original
+        }
+        return speech(m)
+    }
+
+    func speech(_ m: Meeting) -> URL {
         let mix = file(m, "playback.caf")
         return FileManager.default.fileExists(atPath: mix.path) ? mix : file(m, m.source)
     }
@@ -120,7 +144,7 @@ struct Library: Sendable {
                     throw Problem("Redirected folder")
                 }
                 let m = try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: dir.appending(path: "meeting.json")))
-                guard m.id == id, m.source == "microphone.caf" ||
+                guard m.id == id, m.source == "microphone.caf" || m.source == "mac.caf" ||
                         (m.source.hasPrefix("original.") && !m.source.contains("/")) else {
                     throw Problem("Invalid source")
                 }

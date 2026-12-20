@@ -97,6 +97,7 @@ private struct RecordingMenu: View {
     var body: some View {
         if studio.recording {
             Button("Stop and Transcribe · " + clockText(studio.elapsed)) { studio.stop() }
+            if let input = studio.input { Text(studio.micReady ? input.name : "Waiting for " + input.name + "…") }
             if !studio.macStatus.isEmpty { Text(studio.macStatus) }
         } else if studio.locked {
             Text(studio.starting ? "Preparing audio…" : studio.work)
@@ -105,6 +106,7 @@ private struct RecordingMenu: View {
             Picker("Audio source", selection: $studio.source) {
                 ForEach(AudioSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.disabled(studio.editing)
+            MicrophoneChoice(studio: studio).disabled(studio.editing)
             if let issue = studio.issue { Text(issue) }
         }
         Divider()
