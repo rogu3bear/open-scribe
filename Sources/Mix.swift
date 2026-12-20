@@ -85,7 +85,7 @@ struct MeetingMix {
 
 // Search the last 200 ms of speaker output for a matching microphone
 // waveform. Correlation is normalized at each lag, independent of gain.
-private struct EchoReference {
+struct EchoReference {
     private var history = [Float](repeating: 0, count: 9600)
 
     private func reduce(_ samples: [Float]) -> [Float] {
@@ -95,7 +95,7 @@ private struct EchoReference {
         return result
     }
 
-    mutating func subtract(mic: [Float], mac: [Float]) -> [Float] {
+    mutating func subtract(mic: [Float], mac: [Float], comparing: Bool = false) -> [Float] {
         let raw = history + mac
         defer { history = Array(raw.suffix(history.count)) }
         guard mic.count >= 960, vDSP.maximumMagnitude(mic) > 0.001,
@@ -114,7 +114,7 @@ private struct EchoReference {
                 let old = reference[i-1], new = reference[i+input.count-1]
                 sum += new * new - old * old
             }
-            guard sum > max(energy * 0.4, 0.0005) else { continue }
+            guard sum > (comparing ? 0.00001 : max(energy * 0.4, 0.0005)) else { continue }
             let confidence = abs(dots[i]) / sqrt(sum * energy)
             if confidence > best { best = confidence; start = i * 6 }
         }
@@ -129,13 +129,13 @@ private struct EchoReference {
         for i in max(0,start-5)...min(history.count,start+5) {
             let chunk = raw[i..<(i + mic.count)]
             let power = vDSP.sumOfSquares(chunk)
-            guard power > 0.001, power >= 0.5 * micEnergy else { continue }
+            guard power > 0.001, comparing || power >= 0.5 * micEnergy else { continue }
             let dot = vDSP.dot(mic, chunk)
             let score = abs(dot) / sqrt(power * micEnergy)
             if score > best {
                 best = score
                 position = i
-                gain = min(1, max(-1, dot / power))
+                gain = comparing ? dot / power : min(1, max(-1, dot / power))
             }
         }
         guard best > 0.60 else { return mic }

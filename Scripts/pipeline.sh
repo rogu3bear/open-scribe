@@ -11,7 +11,7 @@ for name in one two three four; do
     ffmpeg -loglevel error -i "$name.aiff" -ar 48000 -ac 2 -af apad=pad_dur=0.9 -f s16le - >>meeting.pcm
 done
 ffmpeg -loglevel error -ar 48000 -ac 2 -f s16le -i meeting.pcm -c:a aac meeting.m4a
-xcrun swiftc -swift-version 6 -target arm64-apple-macos26.0 -parse-as-library "$src"/Sources/{Meeting,Audio,Mix,Voices,Intelligence,Studio,Capture,Track,Live}.swift "$src"/Checks/Pipeline.swift -o pipeline
+xcrun swiftc -swift-version 6 -target arm64-apple-macos26.0 -parse-as-library "$src"/Sources/{Meeting,Audio,Mix,Voices,Intelligence,Studio,Capture,Track,Routing,Live}.swift "$src"/Checks/Pipeline.swift -o pipeline
 ./pipeline "$scratch" "$src/.build/Models" -language en-US
 cd ..
 rm -rf "$scratch"

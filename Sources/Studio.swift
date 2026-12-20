@@ -70,13 +70,23 @@ import UniformTypeIdentifiers
     var people = 0
     var source: AudioSource = .automatic
     var microphones = Microphones(system: nil, builtIn: nil)
-    var useSystemMic = false
-    var input: Microphones.Input? { microphones.selected(useSystem: useSystemMic) }
+    var pinnedInput: Microphones.Input?
+    var input: Microphones.Input? {
+        if let pinnedInput { return pinnedInput }
+        return microphones.selected(useSystem: false)
+    }
+    var compareInputs: Bool { source == .automatic && pinnedInput == nil }
 
     func refreshInputs() {
         guard !locked else { return }
         let available = Microphones.current()
-        if available != microphones { microphones = available }
+        if available != microphones {
+            microphones = available
+            if let pinnedInput, let same = (available.eligible + [available.system].compactMap { $0 })
+                .first(where: { $0.id == pinnedInput.id && $0.transport == pinnedInput.transport }) {
+                self.pinnedInput = same
+            }
+        }
     }
     var liveText = ""
     var editing = false
@@ -166,7 +176,7 @@ import UniformTypeIdentifiers
         signal = RecordingStatus()
         liveText = ""
         issue = nil
-        let capture = Capture()
+        let capture = Capture(automatic: compareInputs ? AutomaticInputs() : nil)
         Task { [self] in
             do {
                 try save(m)

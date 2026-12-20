@@ -23,9 +23,16 @@ final class LiveMixer {
     private var last = -1
     private var mix = MeetingMix(automatic: true)
 
-    func begin(automatic: Bool) { mix = MeetingMix(automatic: automatic) }
+    private var delay = 3
+    // The router may still supply up to five earlier speech blocks during
+    // a confirmed outage. Only hold preview while that decision is pending.
+    var awaitingMicrophone: Int?
+    func begin(automatic: Bool, comparing: Bool = false) {
+        mix = MeetingMix(automatic: automatic)
+        delay = comparing ? 7 : 3
+    }
 
-    // Called only on the shared capture queue. Leave 150 ms for the other source.
+    // Called only on the shared capture queue. Allow extra time for input comparison.
     func add(_ samples: [Float], at offset: Int, mac: Bool, right: [Float]? = nil) {
         var i = 0
         while i < samples.count {
@@ -39,7 +46,8 @@ final class LiveMixer {
                 } else {
                     pending[index, default: LiveBlock()].mic[start..<start+n] = samples[i..<i+n]
                 }
-                if index > last + 3 { flush(through: index - 3) }
+                let through = max(index - delay - 6, min(index - delay, (awaitingMicrophone ?? index) - 1))
+                if through > last { flush(through: through) }
             }
             i += n
         }

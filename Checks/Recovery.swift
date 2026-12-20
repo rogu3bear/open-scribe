@@ -4,7 +4,7 @@ import Synchronization
 
 // Only the device and host clock are synthetic. Use the actual delegates,
 // watchdog, file writers, Stop/Quit path, meeting store and playback renderer.
-private actor TestMicrophone: MicrophoneSource {
+actor TestMicrophone: MicrophoneSource {
     private(set) var attempts = [Microphones.Input]()
     private(set) var feed: MicrophoneFeed?
     private var unavailable = false
@@ -30,7 +30,7 @@ private actor TestMicrophone: MicrophoneSource {
     func stop() { active = false }
 }
 
-private final class TestClock: Sendable {
+final class TestClock: Sendable {
     let time = Mutex(100.0)
 }
 

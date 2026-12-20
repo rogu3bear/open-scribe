@@ -263,6 +263,7 @@ private struct StartPage: View {
                             .font(.system(size: 14, weight: .semibold)).frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).controlSize(.extraLarge)
                     Text(studio.source == .microphone ? "Let everyone know before you start recording." :
+                        studio.compareInputs ? "Automatic compares local mics and records Mac audio. Ask everyone before recording." :
                         "Mac audio can include other apps. Ask everyone before recording.")
                         .font(.callout).multilineTextAlignment(.center).foregroundStyle(palette.quiet)
                         .fixedSize(horizontal: false, vertical: true)
@@ -286,19 +287,24 @@ struct MicrophoneChoice: View {
     @Bindable var studio: Studio
 
     var body: some View {
-        Group {
-            if let system = studio.microphones.system, system.bluetooth, let builtIn = studio.microphones.builtIn {
-                Picker("Microphone", selection: $studio.useSystemMic) {
-                    Text("Automatic · " + builtIn.name).tag(false)
-                    Text("System · " + system.name).tag(true)
-                }
-                .labelsHidden()
-                .help("The built-in microphone keeps Bluetooth headphones in listening mode when possible.")
-            } else {
-                Text(studio.input?.name ?? "No microphone connected")
-                    .lineLimit(1).truncationMode(.middle)
+        let options = studio.microphones.eligible
+        let system = studio.microphones.system
+        let initial = options.first?.name ?? "No local mic"
+        let automatic = studio.source == .automatic ? "Automatic" : "Preferred"
+        Picker("Microphone", selection: $studio.pinnedInput) {
+            Text(automatic + " · " + initial).tag(nil as Microphones.Input?)
+            ForEach(options, id: \.id) { input in
+                Text("Only · " + input.name).tag(Optional(input))
+            }
+            if let system, system.bluetooth {
+                Text("System · " + system.name).tag(Optional(system))
+            }
+            if let pinned = studio.pinnedInput, !options.contains(pinned), pinned != system {
+                Text("Disconnected · " + pinned.name).tag(Optional(pinned))
             }
         }
+        .labelsHidden()
+        .help("Automatic compares matching speech on local microphones during recording. Choose a specific microphone to keep it fixed.")
         .onAppear { studio.refreshInputs() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             studio.refreshInputs()
@@ -326,7 +332,7 @@ private struct Recording: View {
             if studio.recording {
                 let signal = studio.signal
                 VStack(spacing: 6) {
-                    let alert = signal.mic.lost || signal.mic == .waiting
+                    let alert = signal.mic.lost || signal.mic == .waiting || signal.muted
                     Label(studio.micLabel, systemImage: alert ? "mic.slash" : "mic.fill")
                         .foregroundStyle(alert ? palette.status(.systemOrange) : palette.ink)
                         .lineLimit(1).truncationMode(.middle)

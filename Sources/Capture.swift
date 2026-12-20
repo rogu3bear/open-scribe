@@ -4,30 +4,74 @@ import CoreAudio
 
 // Choose a device only for this session. Never change the system input or output.
 struct Microphones: Equatable, Sendable {
-    struct Input: Equatable, Sendable {
+    struct Input: Hashable, Sendable {
         let id, name: String
         let transport: UInt32
+        var hardware: AudioDeviceID = 0
         var bluetooth: Bool {
             transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+        }
+        var local: Bool {
+            guard transport == kAudioDeviceTransportTypeBuiltIn || transport == kAudioDeviceTransportTypeUSB else { return false }
+            let label = (name + " " + id).lowercased()
+            return !["loopback", "loop back", "aggregate", "blackhole", "virtual", "continuity", "iphone", "ipad",
+                     "airplay", "remote", "multi-output", "soundflower"].contains { label.contains($0) }
+        }
+
+        // Read-only HAL queries. A process mute or a device mute must not
+        // turn a quiet primary into an excuse to listen to another input.
+        var muted: Bool {
+            func flag(_ object: AudioObjectID, _ property: AudioObjectPropertySelector,
+                      _ scope: AudioObjectPropertyScope, channel: UInt32 = 0) -> Bool {
+                var address = AudioObjectPropertyAddress(mSelector: property, mScope: scope, mElement: channel)
+                var size: UInt32 = 4, value: UInt32 = 0
+                return AudioObjectHasProperty(object, &address)
+                    && AudioObjectGetPropertyData(object, &address, 0, nil, &size, &value) == noErr && value != 0
+            }
+            guard hardware != 0 else { return false }
+            return flag(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessInputMute, kAudioObjectPropertyScopeGlobal)
+                || flag(hardware, kAudioDevicePropertyProcessMute, kAudioObjectPropertyScopeGlobal)
+                || flag(hardware, kAudioDevicePropertyProcessMute, kAudioObjectPropertyScopeInput)
+                || (0...2).contains { flag(hardware, kAudioDevicePropertyMute, kAudioObjectPropertyScopeInput, channel: $0) }
         }
     }
     let system: Input?
     let builtIn: Input?
+    var attached: [Input] = []
+
+    var eligible: [Input] {
+        var ids = Set<String>()
+        return ([system, builtIn].compactMap { $0 } + attached).filter { $0.local && ids.insert($0.id).inserted }
+    }
 
     func selected(useSystem: Bool) -> Input? {
-        if !useSystem, system?.bluetooth == true, let builtIn { return builtIn }
-        return system ?? builtIn
+        if useSystem, let system, system.bluetooth || system.local { return system }
+        return eligible.first
     }
 
     static func current() -> Microphones {
         func input(_ device: AVCaptureDevice) -> Input? {
-            guard device.isConnected, !device.isSuspended else { return nil }
-            return Input(id: device.uniqueID, name: device.localizedName, transport: UInt32(bitPattern: device.transportType))
+            guard device.isConnected, !device.isSuspended, !device.isContinuityCamera else { return nil }
+            var key = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+                                                mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+            var uid: CFString = device.uniqueID as CFString
+            var size: UInt32 = 4, id: AudioDeviceID = 0
+            let status = withUnsafePointer(to: &uid) {
+                AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &key,
+                                           UInt32(MemoryLayout<CFString>.size), $0, &size, &id)
+            }
+            var transport: UInt32 = 0
+            key.mSelector = kAudioDevicePropertyTransportType
+            guard status == noErr, id != 0,
+                  AudioObjectGetPropertyData(id, &key, 0, nil, &size, &transport) == noErr,
+                  transport == UInt32(bitPattern: device.transportType) else { return nil }
+            return Input(id: device.uniqueID, name: device.localizedName, transport: transport, hardware: id)
         }
         let system = AVCaptureDevice.default(for: .audio).flatMap(input)
         let devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified)
-        let builtIn = devices.devices.compactMap(input).first { $0.transport == kAudioDeviceTransportTypeBuiltIn }
-        return Microphones(system: system, builtIn: builtIn)
+        let attached = devices.devices.compactMap(input).filter(\.local)
+        let builtIn = attached.first { $0.transport == kAudioDeviceTransportTypeBuiltIn }
+        return Microphones(system: system, builtIn: builtIn, attached: attached)
     }
 }
 
@@ -38,14 +82,16 @@ protocol MicrophoneSource: Sendable {
 
 // Serialize blocking AVFoundation calls away from the UI and the file writers.
 // A reopened session gets a new delegate but writes to the original Track.
-private actor Microphone: MicrophoneSource {
+actor Microphone: MicrophoneSource {
     private var session: AVCaptureSession?
     private var delegate: MicrophoneFeed?
 
     func start(_ feed: MicrophoneFeed, input route: Microphones.Input) throws {
         try Task.checkCancellation()
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-              let device = AVCaptureDevice(uniqueID: route.id), device.isConnected, !device.isSuspended else {
+              let device = AVCaptureDevice(uniqueID: route.id), device.isConnected, !device.isSuspended,
+              !device.isContinuityCamera, route.transport == UInt32(bitPattern: device.transportType),
+              route.local || route.bluetooth else {
             throw Problem("The selected microphone is unavailable. Check the input and microphone access.")
         }
         let session = AVCaptureSession()
@@ -80,12 +126,16 @@ private actor Microphone: MicrophoneSource {
 struct RecordingStatus: Equatable {
     var mic: InputState = .waiting
     var mac: InputState = .off
+    var device: String?
+    var muted = false
     var power: Float = 0
     var shouldStop = false
     var noAudio: Bool { mic.lost && mac.lost }
 
-    func micLabel(_ input: String) -> String {
-        switch mic {
+    func micLabel(_ name: String) -> String {
+        let input = device ?? name
+        if muted { return input + " muted" }
+        return switch mic {
         case .missing: "Reconnecting to " + input + "…"
         case .storage: "Cannot save microphone audio"
         case .recovered: input + " reconnected"
@@ -140,6 +190,7 @@ struct RecordingResult {
 
 @MainActor final class Capture {
     private let queue = DispatchQueue(label: "app.openscribe.audio")
+    private let automatic: AutomaticInputs?
     private let microphone: any MicrophoneSource
     private let clock: @Sendable () -> Double
     private let mixer = LiveMixer()
@@ -155,7 +206,9 @@ struct RecordingResult {
     private var result: RecordingResult?
     var duration: Double { clock() - started }
 
-    init(microphone: any MicrophoneSource = Microphone(), clock: @escaping @Sendable () -> Double = { Track.now }) {
+    init(microphone: any MicrophoneSource = Microphone(), automatic: AutomaticInputs? = nil,
+         clock: @escaping @Sendable () -> Double = { Track.now }) {
+        self.automatic = automatic
         self.microphone = microphone
         self.clock = clock
     }
@@ -211,10 +264,15 @@ struct RecordingResult {
         track = mac
         self.input = input
         requestedMac = source != .microphone
-        try await microphone.start(queue.sync { sink.newFeed() }, input: input)
+        if let automatic {
+            try await automatic.open(input, output: sink, mac: mac, clock: clock)
+        } else {
+            try await microphone.start(queue.sync { sink.newFeed() }, input: input)
+        }
         started = clock()
+        automatic?.begin(started)
         queue.sync {
-            mixer.begin(automatic: source == .automatic)
+            mixer.begin(automatic: source == .automatic, comparing: automatic != nil)
             sink.begin(started)
             mac?.begin(started)
         }
@@ -223,7 +281,8 @@ struct RecordingResult {
     func poll() -> RecordingStatus {
         guard result == nil, let mic, let input else { return RecordingStatus(shouldStop: true) }
         let now = clock()
-        let status = queue.sync {
+        automatic?.poll(at: now)
+        var status = queue.sync {
             let local = mic.state(at: now)
             let remote = track?.state(at: now) ?? (requestedMac ? .unavailable : .off)
             let last = max(mic.lastBuffer, track?.lastBuffer ?? started)
@@ -231,6 +290,12 @@ struct RecordingResult {
             // disconnected mic a bounded chance to return even on its own.
             let stop = local.lost && remote.lost && (local == .storage || now - last >= 15)
             return RecordingStatus(mic: local, mac: remote, power: max(mic.power, track?.power ?? 0), shouldStop: stop)
+        }
+        if let automatic {
+            status.device = automatic.current?.name
+            status.muted = automatic.muted
+            if status.mic == .storage { automatic.finish() }
+            return status
         }
         if !status.shouldStop, status.mic == .missing, retry == nil, now >= nextAttempt {
             retry = Task {
@@ -257,6 +322,7 @@ struct RecordingResult {
         if let result { return result }
         retry?.cancel()
         captions?.cancel()
+        automatic?.finish()
         let saved = queue.sync {
             let local = mic?.end() ?? false
             let remote = track?.end() ?? false
@@ -273,8 +339,8 @@ struct RecordingResult {
     func stop() async {
         _ = finish()
         await retry?.value
-        await microphone.stop()
         if let stream { try? await stream.stopCapture() }
+        if let automatic { await automatic.stop() } else { await microphone.stop() }
         stream = nil
         track = nil
         mic = nil

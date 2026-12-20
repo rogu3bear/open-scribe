@@ -27,6 +27,7 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
     private var lastSignal = -Double.infinity
     private var level: Float = 0
     private weak var currentFeed: MicrophoneFeed?
+    weak var comparison: InputRouter?
 
     init(folder: URL, mac: Bool, queue: DispatchQueue, mixer: LiveMixer,
          clock: @escaping @Sendable () -> Double = { Track.now }) {
@@ -38,7 +39,9 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
     }
 
     func newFeed() -> MicrophoneFeed {
-        let feed = MicrophoneFeed(track: self)
+        let feed = MicrophoneFeed(queue: queue) { [weak self] sender, sample in
+            self?.write(sample, from: sender)
+        }
         currentFeed = feed
         return feed
     }
@@ -105,6 +108,24 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
         let result = CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: Int32(skip),
             frameCount: Int32(length), into: buffer.mutableAudioBufferList)
         guard result == noErr, let channels = buffer.floatChannelData else { return }
+        persist(buffer, channels: channels, correction: correction, now: now)
+    }
+
+    // Automatic input comparison emits one mono stream, never one file per device.
+    func writeMono(_ data: [Float], at frame: Int) {
+        guard start != nil, !storageFailure, frame >= frames, !data.isEmpty,
+              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: true),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count)),
+              let channels = buffer.floatChannelData else { return }
+        buffer.frameLength = buffer.frameCapacity
+        data.withUnsafeBufferPointer { channels[0].update(from: $0.baseAddress!, count: $0.count) }
+        persist(buffer, channels: channels, correction: frame - Int(frames), now: clock())
+    }
+
+    private func persist(_ buffer: AVAudioPCMBuffer, channels: UnsafePointer<UnsafeMutablePointer<Float>>,
+                         correction: Int, now: Double) {
+        let format = buffer.format
+        let length = Int(buffer.frameLength)
         do {
             if writer == nil {
                 var settings = format.settings
@@ -119,7 +140,7 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
             storageFailure = true
             return
         }
-        if missing || correction >= 3 * 48000 {
+        if missing || correction >= 3 * 48000 || (!mac && frames > 0 && correction >= 12000) {
             if correction > 0 {
                 gaps.append(AudioGap(mac: mac, start: duration, end: duration + Double(correction)/48000, storage: false))
             }
@@ -143,6 +164,7 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
             lastSignal = lastBuffer
             level = sqrt(rms)
         }
+        if mac { comparison?.reference(left, right, at: Int(frames)) }
         mixer.add(left, at: Int(frames), mac: mac, right: right)
         frames += Int64(buffer.frameLength)
     }
@@ -166,11 +188,16 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
 }
 
 final class MicrophoneFeed: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
-    private let track: Track
-    var queue: DispatchQueue { track.queue }
-    fileprivate init(track: Track) { self.track = track }
+    let queue: DispatchQueue
+    private let receive: @Sendable (MicrophoneFeed, CMSampleBuffer) -> Void
+
+    init(queue: DispatchQueue, receive: @escaping @Sendable (MicrophoneFeed, CMSampleBuffer) -> Void) {
+        self.queue = queue
+        self.receive = receive
+    }
+
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         write(sampleBuffer)
     }
-    func write(_ sample: CMSampleBuffer) { track.write(sample, from: self) }
+    func write(_ sample: CMSampleBuffer) { receive(self, sample) }
 }
