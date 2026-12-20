@@ -12,6 +12,12 @@ Unzip `dist/Open Scribe.zip` and open **Open Scribe.app**. Local builds use ad h
 4. Play a timecode or drag across the waveform. Select a speaker name to rename all their turns. A question mark marks a possible name from an English introduction. Check the spelling and choose **Save** to use it in the transcript and exports. Select a pencil to edit words or assign a turn to another speaker. Change the speaker count and choose **Transcribe again** to replace a transcript. Before replacing a transcript, Open Scribe saves the previous version with its corrections and generated notes as a `previous-*.json` file in the meeting folder. Personal notes remain in the new version.
 5. Use **Notes** to add personal notes or generate a draft with Apple Intelligence. Verify generated claims, assignments and timestamps against the recording. Export plain text, Markdown with notes, or SRT subtitles. **Export → Show audio in Finder** reveals the saved source folder.
 
+### Meeting titles
+
+Leave the title blank to have Open Scribe name a new recording from the transcript. Until it finds a clear subject, the date stays in the title. Click the title above the transcript to change it. Typing or saving a name keeps it fixed, even if you transcribe again.
+
+Open Scribe looks for a short phrase in the spoken words on this Mac. It works without Apple Intelligence and never uses personal notes or speaker labels. It leaves older meetings and imported filenames alone, except for new imports with default names such as **New Recording 27** or **Untitled Recording**. A short, unclear or unsupported transcript can keep its original title.
+
 ### Microphone choice
 
 Leave the source and microphone on **Automatic** to let Open Scribe choose the clearer voice. The name beside Automatic is the starting mic. After you start recording, the app can open built-in and directly attached USB microphones together. It compares matching speech for clipping, background noise and echoes of Mac audio. A sustained improvement triggers a short blend on the same timeline. The app keeps checking and can switch back. It saves a single microphone track. Other comparison samples stay in memory briefly and are discarded.

@@ -15,6 +15,13 @@ import UniformTypeIdentifiers
     }
     var selected: Meeting? { meetings.first { $0.id == selectedID } }
     var search = ""
+    var searchResults: [Meeting] {
+        let term = search.trimmingCharacters(in: .whitespaces)
+        return meetings.filter { m in
+            term.isEmpty || m.title.localizedCaseInsensitiveContains(term) ||
+            m.turns.contains { $0.text.localizedCaseInsensitiveContains(term) || m.name($0.voice).localizedCaseInsensitiveContains(term) }
+        }
+    }
     var find = "" {
         didSet { if find != oldValue { refreshMatches() } }
     }
@@ -165,9 +172,7 @@ import UniformTypeIdentifiers
         guard !locked, !editing else { return }
         refreshInputs()
         guard let input else { issue = "Connect a microphone and try again."; return }
-        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let m = Meeting(title: name.isEmpty ? "Meeting · " + Date().formatted(date: .abbreviated, time: .shortened) : name,
-                        source: "microphone.caf", language: language, automaticMix: source == .automatic)
+        let m = Meeting.recording(title: title, language: language, automaticMix: source == .automatic)
         search = ""
         select(m.id)
         starting = true
@@ -270,8 +275,7 @@ import UniformTypeIdentifiers
 
     func bringIn(_ url: URL) {
         guard !locked, url.isFileURL else { return }
-        let m = Meeting(title: url.deletingPathExtension().lastPathComponent,
-                        source: "original." + url.pathExtension.lowercased(), language: language)
+        let m = Meeting.importing(url, language: language)
         let target = library.file(m, m.source)
         stopPlayback()
         work = "Copying recording…"
@@ -354,14 +358,30 @@ import UniformTypeIdentifiers
                     m.language = locale
                 }
                 try Task.checkCancellation()
-                if !notesOnly { try library.archiveTranscript(original) }
-                try save(m)
+                if notesOnly {
+                    try save(m)
+                } else {
+                    try library.archiveTranscript(original)
+                    try await saveTranscript(m)
+                }
             } catch {
                 if !Task.isCancelled {
                     issue = notesOnly ? "Apple Intelligence could not write notes. The transcript is saved. Try again later. " + error.localizedDescription : error.localizedDescription
                 }
             }
         }
+    }
+
+    func saveTranscript(_ meeting: Meeting) async throws {
+        // Commit speech before optional naming. Re-read the current document
+        // after analysis so a rename or correction always takes precedence.
+        try save(meeting)
+        guard meeting.pendingTitle == true,
+              let title = await MeetingTitle.suggest(meeting.turns, language: meeting.language),
+              !Task.isCancelled, var current = meetings.first(where: { $0.id == meeting.id }),
+              current.pendingTitle == true, current.turns == meeting.turns else { return }
+        current.title = title
+        try? save(current)
     }
 
     @concurrent static func assign(_ phrases: [Phrase], _ count: Int, _ url: URL, _ models: URL, _ map: SourceMap,
@@ -437,7 +457,7 @@ import UniformTypeIdentifiers
     func export(_ format: String) {
         guard let m = selected else { return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = m.title.replacingOccurrences(of: "/", with: "-") + "." + format
+        panel.nameFieldStringValue = m.exportName(format)
         panel.allowedContentTypes = [UTType(filenameExtension: format) ?? .data]
         panel.begin { [weak self] result in
             guard result == .OK, let url = panel.url else { return }

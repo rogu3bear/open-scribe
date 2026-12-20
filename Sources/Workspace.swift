@@ -103,16 +103,9 @@ private struct IndexView: View {
     @Environment(\.palette) private var palette
     @Bindable var studio: Studio
     @Binding var editor: Editor?
-    var results: [Meeting] {
-        let term = studio.search.trimmingCharacters(in: .whitespaces)
-        return studio.meetings.filter { m in
-            term.isEmpty || m.title.localizedCaseInsensitiveContains(term) ||
-            m.turns.contains { $0.text.localizedCaseInsensitiveContains(term) || m.name($0.voice).localizedCaseInsensitiveContains(term) }
-        }
-    }
 
     var body: some View {
-        let visibleMeetings = results
+        let visibleMeetings = studio.searchResults
         List(selection: Binding<UUID?>(
             get: { studio.selectedID },
             set: { if let id = $0, id != studio.selectedID { studio.select(id) } }
@@ -232,7 +225,7 @@ private struct StartPage: View {
                         .accessibilityHidden(true)
                     Text("New Meeting").pageTitle(24).accessibilityAddTraits(.isHeader)
                 }
-                TextField("Meeting title (optional)", text: $studio.title)
+                TextField("Meeting title (automatic if blank)", text: $studio.title)
                     .textFieldStyle(.roundedBorder).controlSize(.large)
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 16) {
                     GridRow {

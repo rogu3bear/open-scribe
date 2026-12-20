@@ -39,7 +39,10 @@ struct AudioGap: Codable, Equatable, Sendable {
 
 struct Meeting: Codable, Identifiable, Sendable {
     var id = UUID()
-    var title: String
+    // Missing in older documents. Assigning a title, even the same string
+    // in the rename sheet, always consumes the original opt-in.
+    var title: String { didSet { pendingTitle = nil } }
+    var pendingTitle: Bool?
     var date = Date()
     var source: String
     var language: String
@@ -53,6 +56,26 @@ struct Meeting: Codable, Identifiable, Sendable {
     var warning = ""
     var gaps: [AudioGap]?
     var hasMacAudio: Bool?
+
+    static func recording(title: String, language: String, automaticMix: Bool) -> Meeting {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let now = Date()
+        let fallback = "Meeting · " + now.formatted(date: .abbreviated, time: .shortened)
+        return Meeting(title: name.isEmpty ? fallback : name, pendingTitle: name.isEmpty ? true : nil,
+                       date: now, source: "microphone.caf", language: language, automaticMix: automaticMix)
+    }
+
+    static func importing(_ url: URL, language: String) -> Meeting {
+        let name = url.deletingPathExtension().lastPathComponent
+        let generic = name.wholeMatch(of: #/(?i:New Recording|Untitled Recording)(?: [0-9]+)?/#) != nil
+        return Meeting(title: name, pendingTitle: generic ? true : nil,
+                       source: "original." + url.pathExtension.lowercased(), language: language)
+    }
+
+    func exportName(_ format: String) -> String {
+        title.replacingOccurrences(of: "/", with: "-") + "." + format
+    }
+
     var voices: [Int] { Set(turns.map(\.voice)).sorted() }
     func name(_ id: Int) -> String { names[id] ?? "Speaker \(id + 1)" }
     // Only direct English introductions. Suggestions are derived, never saved

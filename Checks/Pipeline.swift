@@ -26,6 +26,7 @@ import Foundation
         checkRecurringVoices()
         try checkCapture(root)
         if ProcessInfo.processInfo.environment["SECOND_VOICE"] == nil {
+            try await TitleChecks.run(root)
             try await checkLive(root)
         }
         var m = Meeting(title: "Planning session", source: "original.m4a", language: "en-US")
@@ -96,24 +97,31 @@ import Foundation
         if ProcessInfo.processInfo.environment["SECOND_VOICE"] == nil {
             let local = Library(root: root.appending(path: "Workspace"))
             let studio = Studio(library: local, models: URL(filePath: CommandLine.arguments[2]))
-            let source = root.appending(path: "meeting.m4a")
+            let source = root.appending(path: "New Recording 27.m4a")
+            try FileManager.default.copyItem(at: root.appending(path: "meeting.m4a"), to: source)
             let input = try Data(contentsOf: source)
             studio.bringIn(source)
-            while studio.busy { try await Task.sleep(for: .milliseconds(100)) }
+            try await TitleChecks.wait(studio)
             guard let item = studio.selected, item.turns.count >= 4, item.voices.count == 2,
                   studio.issue == nil else { throw Problem(studio.issue ?? "Import failed.") }
+            print("Generic import title", item.title)
+            guard item.title.localizedCaseInsensitiveContains("budget") else {
+                throw Problem("The planning meeting still has no budget title.")
+            }
             studio.seek(item.turns[1].start)
             precondition(abs(studio.playhead - item.turns[1].start) < 0.05)
             studio.stopPlayback()
+            try await TitleChecks.retryRecording(root, audio: local.speech(item), models: studio.models)
+            studio.update { $0.title = "Meeting · my own name" }
             studio.update { $0.names[0] = "Morgan"; $0.personalNotes = "Review the budget." }
             studio.update { $0.correct(item.turns[0].id, text: "Updated.", voice: 1) }
             let reopened = Studio(library: local, models: studio.models)
-            guard let saved = reopened.selected, saved.turns[0].voice == 1,
+            guard let saved = reopened.selected, saved.title == "Meeting · my own name", saved.turns[0].voice == 1,
                   saved.transcript.contains("Morgan"), saved.subtitles.contains("Updated."), saved.markdown.contains("Review the budget."),
                   try Data(contentsOf: source) == input else { throw Problem("Reopen failed.") }
             reopened.process()
             reopened.cancel()
-            while reopened.busy { try await Task.sleep(for: .milliseconds(100)) }
+            try await TitleChecks.wait(reopened)
             precondition(reopened.selected?.turns == saved.turns)
             let folder = local.folder(saved)
             func backups() throws -> [URL] {
@@ -124,10 +132,11 @@ import Foundation
             precondition(cancelled.isEmpty)
             let prior = try Data(contentsOf: local.file(saved, "meeting.json"))
             reopened.process()
-            while reopened.busy { try await Task.sleep(for: .milliseconds(100)) }
+            try await TitleChecks.wait(reopened)
             let copies = try backups()
             guard copies.count == 1, try Data(contentsOf: copies[0]) == prior,
                   reopened.issue == nil, reopened.selected?.personalNotes == saved.personalNotes,
+                  reopened.selected?.title == saved.title,
                   try Data(contentsOf: source) == input else { throw Problem("Retry preservation failed.") }
             print("RETRY PASSED · prior corrected transcript archived, personal notes and original retained")
             print("WORKSPACE PASSED · import, seek, corrections, reopen, cancel, original retained")
