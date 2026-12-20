@@ -208,6 +208,21 @@ import SwiftUI
         studio.meetings[0] = meeting
         try render("reader")
         try render("reader-compact", 920, 640)
+        // Show the same generated topic in the sidebar and the editable reader.
+        let topics = [(TitleChecks.checkout, "en-US", "checkout"), (TitleChecks.migration, "en-US", "migration"),
+                      (TitleChecks.spanish, "es-ES", "marketing"), (TitleChecks.quality, "en-US", "quality")]
+        for (text, language, term) in topics {
+            let excerpt = [Turn(start: 0, end: 12, voice: 0, text: text)]
+            let topic = MeetingTitle.extract(excerpt, language: language)
+            print("Reader title", term, topic ?? "(keep original)")
+            studio.meetings[0].turns = excerpt
+            studio.meetings[0].names = [:]
+            studio.meetings[0].title = topic ?? "Meeting"
+            studio.search = term
+            try render("automatic-title-" + term, 920, 640)
+        }
+        studio.search = ""
+        studio.meetings[0] = meeting
         let gap = AudioGap(mac: false, start: 12, end: 22, storage: false)
         studio.meetings[0].gaps = [gap]
         studio.meetings[0].warning = gap.description
