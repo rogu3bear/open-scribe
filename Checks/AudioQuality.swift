@@ -101,6 +101,7 @@ import CoreAudio
         try timing(library.root)
         try await fallback(library)
         try await RecoveryCheck.run(library.root)
+        try await RoutingCheck.run(library.root)
         try routes()
         print("AUDIO QUALITY PASSED")
     }
@@ -252,9 +253,19 @@ import CoreAudio
         let second = Microphones(system: external, builtIn: internalMic)
         guard first.selected(useSystem: false) == internalMic, first.selected(useSystem: true) == headset,
               second.selected(useSystem: false) == external,
-              Microphones(system: headset, builtIn: nil).selected(useSystem: false) == headset,
+              Microphones(system: headset, builtIn: nil).selected(useSystem: false) == nil,
+              Microphones(system: headset, builtIn: nil, attached: [external]).selected(useSystem: false) == external,
               Microphones(system: nil, builtIn: nil).selected(useSystem: false) == nil else {
             throw Problem("Incorrect microphone selection.")
+        }
+        for t in [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
+                  kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeVirtual,
+                  kAudioDeviceTransportTypeUnknown, kAudioDeviceTransportTypeAirPlay,
+                  kAudioDeviceTransportTypeContinuityCaptureWired, kAudioDeviceTransportTypeContinuityCaptureWireless] {
+            let unsafe = Microphones.Input(id: "u", name: "Misc", transport: t)
+            guard Microphones(system: unsafe, builtIn: internalMic, attached: [unsafe]).eligible == [internalMic] else {
+                throw Problem("Unsafe automatic route.")
+            }
         }
         let actual = Microphones.current()
         print("ROUTING PASSED · Bluetooth default:", actual.system?.bluetooth == true,

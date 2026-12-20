@@ -152,6 +152,9 @@ import SwiftUI
         }
         try render("start")
         try render("compact", 920, 640)
+        studio.pinnedInput = studio.microphones.builtIn
+        try render("pinned", 920, 640)
+        studio.pinnedInput = nil
         appearance = .dark
         studio.source = .both
         studio.people = 3
@@ -259,7 +262,7 @@ import SwiftUI
         studio.notesPage = true
         try render("notes")
         studio.source = .automatic
-        studio.signal = RecordingStatus(mic: .active, mac: .quiet)
+        studio.signal = RecordingStatus(mic: .active, mac: .quiet, device: "USB Microphone")
         studio.liveText = meeting.turns.prefix(3).map(\.text).joined(separator: " ")
         studio.recording = true
         studio.elapsed = 82
