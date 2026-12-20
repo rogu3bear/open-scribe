@@ -33,7 +33,7 @@ import Foundation
         try FileManager.default.copyItem(at: root.appending(path: "meeting.m4a"), to: library.file(m, m.source))
         let (prepared, signal) = try await Audio.render(m, library: library)
         m = prepared
-        let audio = library.audio(m)
+        let audio = library.speech(m)
         print("Decoded", m.duration, m.levels.count)
         print("Languages:", await SpeechTranscriber.installedLocales, Intelligence.availability ?? "AI ready")
         let parts = try await Intelligence.phrases(audio: audio, language: m.language) { print($0) }
@@ -90,7 +90,7 @@ import Foundation
         let saved = try library.load().meetings[0]
         precondition(saved.turns == m.turns && saved.notes.isEmpty && saved.markdown.contains("Taylor") &&
                      saved.subtitles.contains("-->") && saved.turns[0].original != nil)
-        let player = try AVAudioPlayer(contentsOf: audio)
+        let player = try AVAudioPlayer(contentsOf: library.audio(m))
         precondition(abs(player.duration - m.duration) < 0.1)
         print("PIPELINE PASSED")
         if ProcessInfo.processInfo.environment["SECOND_VOICE"] == nil {
@@ -277,11 +277,9 @@ import Foundation
         let vectors: [[Float]] = [[0,0,1], [1,0,0], [0,1,0], [1,0,0], [0,1,0]]
         let labels = Voices.cluster(vectors, count: 0, durations: [0.2, 2, 3, 2, 3])
         precondition(Set(labels).count == 2 && labels[1] == labels[3] && labels[2] == labels[4])
-        let loud: [Float] = [0.4], quiet: [Float] = [0.001]
-        precondition(Audio.gains(loud[...], quiet[...], automatic: true).mac < 1)
-        precondition(Audio.gains(quiet[...], loud[...], automatic: true).mic < 1)
-        precondition(Audio.gains(loud[...], loud[...], automatic: true).vote == 0)
-        precondition(Audio.gains(quiet[...], loud[...], automatic: false).mic == 1)
+        precondition(MeetingMix.vote(0.4, 0.001) == 1)
+        precondition(MeetingMix.vote(0.001, 0.4) == -1)
+        precondition(MeetingMix.vote(0.4, 0.4) == 0)
         print("NAMES, SHORT REPLY AND AUTOMATIC SOURCE CHECKS PASSED")
     }
 
@@ -321,6 +319,41 @@ import Foundation
         print("CAPTURE PASSED · mono microphone and stereo Mac sample buffers")
     }
 
+    // A soft synthetic voice speaks through a delayed copy of the other
+    // voice. Measure the contribution of that reply against a leak-only run.
+    static func checkSimultaneousSpeech(_ samples: [Float]) throws {
+        let length = 2 * 48000
+        let remoteStart = Int(4.2 * 48000)
+        let local = Array(samples.prefix(length))
+        let remote = Array(samples[remoteStart..<(remoteStart+length)])
+        let micScale = 0.006 / Audio.power(local[...])
+        let macScale = 0.065 / Audio.power(remote[...])
+        let delay = 3745
+        var reference = MeetingMix(automatic: true), talk = MeetingMix(automatic: true)
+        var contribution: Float = 0, power: Float = 0
+        var count = 0, lost = 0
+        for i in stride(from: 0, to: length, by: MeetingMix.frames) {
+            let span = i..<(i+MeetingMix.frames)
+            let far = span.map { remote[$0] * macScale }
+            let leak = span.map { $0 >= delay ? remote[$0-delay] * macScale * 0.35 : 0 }
+            let voice = span.map { local[$0] * micScale }
+            let alone = reference.process(mic: leak, left: far, right: far)
+            let together = talk.process(mic: zip(voice,leak).map(+), left: far, right: far)
+            guard Audio.power(voice[...]) > 0.0015, Audio.power(leak[...]) > 0.002 else { continue }
+            var dot: Float = 0, energy: Float = 0
+            for k in voice.indices {
+                dot += voice[k] * (together.left[k] - alone.left[k])
+                energy += voice[k] * voice[k]
+            }
+            contribution += dot
+            power += energy
+            count += 1
+            if dot < energy * 0.5 { lost += 1 }
+        }
+        print("Simultaneous synthetic voices · windows", count, "lost", lost, "mic gain", contribution / power)
+        guard count >= 5, lost == 0, contribution > power else { throw Problem("Quiet voice lost during overlap.") }
+    }
+
     static func checkLive(_ root: URL) async throws {
         let data = try Data(contentsOf: root.appending(path: "meeting.pcm"))
         let samples = data.withUnsafeBytes { bytes in
@@ -328,10 +361,11 @@ import Foundation
                 Float(bytes.loadUnaligned(fromByteOffset: $0, as: Int16.self)) / 32768
             }
         }
+        try checkSimultaneousSpeech(samples)
         let mixer = LiveMixer()
         let events = AsyncStream.makeStream(of: String.self)
         let task = Task { [stream = mixer.blocks.stream] in
-            try await LiveSpeech.listen(stream, language: "en-US", automatic: true) {
+            try await LiveSpeech.listen(stream, language: "en-US") {
                 events.continuation.yield($0)
             }
         }
@@ -343,7 +377,7 @@ import Foundation
         events.continuation.finish()
         var drafts = [String]()
         for await draft in events.stream { drafts.append(draft.lowercased()) }
-        mixer.blocks.continuation.finish()
+        mixer.finish()
         try await task.value
         guard drafts.contains(where: { $0.contains("budget") }),
               drafts.contains(where: { $0.contains("friday") }) else {

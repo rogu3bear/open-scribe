@@ -14,7 +14,8 @@ cp Info.plist "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
 ditto .build/Models "$app/Contents/Resources/Models"
 (cd "$app/Contents/Resources/Models" && shasum -a 256 --quiet -c "$OLDPWD/Scripts/Models.sha256")
-codesign --force --sign - --timestamp=none "$app"
+# Local builds stay ad hoc unless the operator selects a signing identity.
+codesign --force --sign "${OPEN_SCRIBE_SIGN_ID:--}" --timestamp=none "$app"
 codesign --verify --strict --deep "$app"
 ditto -c -k --keepParent "$app" "$dir/Open Scribe.zip"
 unzip -tq "$dir/Open Scribe.zip"

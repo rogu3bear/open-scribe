@@ -69,8 +69,18 @@ import UniformTypeIdentifiers
     var installed = Set<String>()
     var people = 0
     var source: AudioSource = .automatic
+    var microphones = Microphones(system: nil, builtIn: nil)
+    var useSystemMic = false
+    var input: Microphones.Input? { microphones.selected(useSystem: useSystemMic) }
+
+    func refreshInputs() {
+        guard !locked else { return }
+        let available = Microphones.current()
+        if available != microphones { microphones = available }
+    }
     var liveText = ""
     var receivingMic = false
+    var micReady = false
     var editing = false
     var title = ""
     var canCancel = false
@@ -145,6 +155,8 @@ import UniformTypeIdentifiers
 
     func start() {
         guard !locked, !editing else { return }
+        refreshInputs()
+        guard let input else { issue = "Connect a microphone and try again."; return }
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let m = Meeting(title: name.isEmpty ? "Meeting · " + Date().formatted(date: .abbreviated, time: .shortened) : name,
                         source: "microphone.caf", language: language, automaticMix: source == .automatic)
@@ -156,6 +168,7 @@ import UniformTypeIdentifiers
         macStatus = ""
         receivingMacAudio = false
         receivingMic = false
+        micReady = false
         liveText = ""
         issue = nil
         let capture = Capture()
@@ -163,7 +176,7 @@ import UniformTypeIdentifiers
         Task { [self] in
             do {
                 try save(m)
-                try await capture.start(in: library.folder(m), source: source, language: m.language) { [weak self] text in
+                try await capture.start(in: library.folder(m), source: source, input: input, language: m.language) { [weak self] text in
                     Task { @MainActor in
                         if self?.selectedID == m.id, self?.recording == true { self?.liveText = text }
                     }
@@ -197,13 +210,16 @@ import UniformTypeIdentifiers
         savingAudio = true
         work = "Saving audio…"
         Task {
-            let macSaved = await capture.stop()
+            let receivedMic = capture.status.ready
+            let saved = await capture.stop()
             session = nil
             m.duration = elapsed
             var warnings = [String]()
-            if interrupted { warnings.append("Microphone recording was interrupted.") }
-            if !macStatus.isEmpty { warnings.append(macSaved ? "Mac audio was interrupted." : "Mac audio was unavailable.") }
-            else if source != .microphone && !macSaved { warnings.append("No Mac audio was received.") }
+            if !saved.mic && saved.mac { m.source = "mac.caf" }
+            if interrupted || !saved.mic { warnings.append("Microphone recording was interrupted. Check the input before recording again.") }
+            else if !receivedMic { warnings.append("No signal reached the microphone. Check the input and mute setting.") }
+            if !macStatus.isEmpty { warnings.append(saved.mac ? "Mac audio was interrupted." : "Mac audio was unavailable.") }
+            else if source != .microphone && !saved.mac { warnings.append("No Mac audio was received.") }
             m.warning = warnings.joined(separator: " ")
             do { try save(m) } catch { issue = error.localizedDescription }
             work = ""
@@ -221,6 +237,7 @@ import UniformTypeIdentifiers
             guard session.isRecording else { stop(interrupted: true); return }
             elapsed = session.duration
             let signal = session.status
+            micReady = signal.ready
             receivingMic = signal.mic > 0
             receivingMacAudio = signal.mac > 0
             meter.removeFirst()
@@ -312,7 +329,7 @@ import UniformTypeIdentifiers
                         (m, map) = try await Audio.render(m, library: library)
                         if original.turns.isEmpty { try save(m) }
                     }
-                    let url = library.audio(m)
+                    let url = library.speech(m)
                     report("Transcribing on this Mac…")
                     let phrases = try await Intelligence.phrases(audio: url, language: locale, sources: map, progress: report)
                     try Task.checkCancellation()
@@ -355,9 +372,41 @@ import UniformTypeIdentifiers
 
     func seek(_ seconds: Double, play: Bool = false) {
         guard !locked, let m = selected else { return }
+        if player == nil && library.needsListeningMix(m) {
+            work = "Preparing playback…"
+            canCancel = true
+            job = Task {
+                do {
+                    _ = try await Audio.render(m, library: library, listeningOnly: true)
+                    try Task.checkCancellation()
+                } catch {
+                    if !Task.isCancelled {
+                        issue = "Full-quality playback unavailable. Using the saved audio. Reopen the meeting to try again. " + error.localizedDescription
+                    }
+                }
+                work = ""
+                canCancel = false
+                job = nil
+                guard !Task.isCancelled, selectedID == m.id else { return }
+                openPlayer(m, seconds: seconds, play: play)
+            }
+            return
+        }
+        openPlayer(m, seconds: seconds, play: play)
+    }
+
+    private func openPlayer(_ m: Meeting, seconds: Double, play: Bool) {
         do {
             if player == nil {
-                let audio = try AVAudioPlayer(contentsOf: library.audio(m))
+                let url = library.audio(m)
+                let audio: AVAudioPlayer
+                do {
+                    audio = try AVAudioPlayer(contentsOf: url)
+                } catch {
+                    guard library.speech(m) != url else { throw error }
+                    audio = try AVAudioPlayer(contentsOf: library.speech(m))
+                    issue = "Using the speech copy because the original could not be played."
+                }
                 audio.enableRate = true
                 player = audio
             }
