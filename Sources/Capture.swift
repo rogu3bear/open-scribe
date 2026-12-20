@@ -2,125 +2,6 @@ import AVFoundation
 import ScreenCaptureKit
 import CoreAudio
 
-// Separate originals, one serial queue and one host clock for both sources.
-final class Track: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
-    let queue: DispatchQueue
-    let url: URL
-    let mac: Bool
-    let mixer: LiveMixer
-    private var start: Double?
-    private var writer: AVAudioFile?
-    private var failed = false
-    private(set) var receivedAudio = false
-    private var frames: Int64 = 0
-    private var lastBuffer = 0.0
-    private var lastSignal = 0.0
-    private var level: Float = 0
-    let report: @Sendable (String) -> Void
-
-    init(folder: URL, mac: Bool, queue: DispatchQueue, mixer: LiveMixer, report: @escaping @Sendable (String) -> Void) {
-        self.url = folder.appending(path: mac ? "mac.caf" : "microphone.caf")
-        self.mac = mac
-        self.queue = queue
-        self.mixer = mixer
-        self.report = report
-    }
-
-    func begin(_ time: Double) {
-        start = time
-        lastBuffer = time
-    }
-
-    func end() -> Bool {
-        start = nil
-        writer?.close()
-        writer = nil
-        return frames > 0
-    }
-
-    var running: Bool { !failed && Self.now - lastBuffer < 3 }
-    var power: Float { !failed && Self.now - lastSignal < 0.65 ? level : 0 }
-    static var now: Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
-
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
-        queue.async { [self] in if start != nil { fail() } }
-    }
-
-    private func fail() {
-        guard !failed else { return }
-        failed = true
-        if mac { report("Mac audio stopped. The microphone is still being recorded.") }
-    }
-
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        write(sampleBuffer)
-    }
-
-    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        if type == .audio { write(sample) }
-    }
-
-    func write(_ sample: CMSampleBuffer) {
-        guard let start, !failed, sample.isValid, sample.numSamples > 0 else { return }
-        do {
-            guard let description = sample.formatDescription,
-                  let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(description),
-                  let format = AVAudioFormat(streamDescription: asbd), format.sampleRate == 48000,
-                  format.channelCount == 1 || (mac && format.channelCount == 2) else { fail(); return }
-            let delta = (sample.presentationTimeStamp.seconds - start) * format.sampleRate - Double(frames)
-            guard delta.isFinite, abs(delta) < 30 * format.sampleRate else { fail(); return }
-            // Clip the pre-roll and duplicated samples. Keep real gaps on the
-            // host clock without chasing sub-millisecond device jitter.
-            let correction = frames == 0 || abs(delta) >= 48 ? Int(delta.rounded()) : 0
-            let skip = max(0, -correction)
-            let length = sample.numSamples - skip
-            guard length > 0 else { return }
-            guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(length))
-            else { fail(); return }
-            buffer.frameLength = buffer.frameCapacity
-            let result = CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: Int32(skip),
-                frameCount: Int32(length), into: buffer.mutableAudioBufferList)
-            guard result == noErr, let channels = buffer.floatChannelData else { fail(); return }
-            if writer == nil {
-                var settings = format.settings
-                settings[AVLinearPCMIsNonInterleaved] = false
-                writer = try AVAudioFile(forWriting: url, settings: settings,
-                                         commonFormat: format.commonFormat, interleaved: format.isInterleaved)
-            }
-            guard let writer, writer.processingFormat == format else { fail(); return }
-            if correction > 0 {
-                guard let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(correction))
-                else { fail(); return }
-                silence.frameLength = silence.frameCapacity
-                for item in UnsafeMutableAudioBufferListPointer(silence.mutableAudioBufferList) {
-                    if let data = item.mData { memset(data, 0, Int(item.mDataByteSize)) }
-                }
-                try writer.write(from: silence)
-                frames += Int64(silence.frameLength)
-            }
-            try writer.write(from: buffer)
-            let count = Int(format.channelCount)
-            func channel(_ index: Int) -> [Float] {
-                if format.isInterleaved && count > 1 {
-                    return (0..<length).map { channels[0][$0 * count + index] }
-                }
-                return Array(UnsafeBufferPointer(start: channels[index], count: length))
-            }
-            let left = channel(0)
-            let right = count == 2 ? channel(1) : left
-            lastBuffer = Self.now
-            let rms = max(Audio.power(left[...]), Audio.power(right[...]))
-            if rms > 0.000001 { receivedAudio = true }
-            if rms > 0.001 {
-                lastSignal = lastBuffer
-                level = sqrt(rms)
-            }
-            mixer.add(left, at: Int(frames), mac: mac, right: right)
-            frames += Int64(buffer.frameLength)
-        } catch { fail() }
-    }
-}
-
 // Choose a device only for this session. Never change the system input or output.
 struct Microphones: Equatable, Sendable {
     struct Input: Equatable, Sendable {
@@ -150,53 +31,145 @@ struct Microphones: Equatable, Sendable {
     }
 }
 
-// Session configuration, blocking start and stop are serialized by Capture.
-private final class Microphone: @unchecked Sendable {
-    private let session = AVCaptureSession()
+protocol MicrophoneSource: Sendable {
+    func start(_ feed: MicrophoneFeed, input: Microphones.Input) async throws
+    func stop() async
+}
 
-    @concurrent func start(_ sink: Track, input route: Microphones.Input) async throws {
-        guard let device = AVCaptureDevice(uniqueID: route.id), device.isConnected, !device.isSuspended else {
-            throw Problem("The selected microphone disconnected. Check the input and try again.")
+// Serialize blocking AVFoundation calls away from the UI and the file writers.
+// A reopened session gets a new delegate but writes to the original Track.
+private actor Microphone: MicrophoneSource {
+    private var session: AVCaptureSession?
+    private var delegate: MicrophoneFeed?
+
+    func start(_ feed: MicrophoneFeed, input route: Microphones.Input) throws {
+        try Task.checkCancellation()
+        guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
+              let device = AVCaptureDevice(uniqueID: route.id), device.isConnected, !device.isSuspended else {
+            throw Problem("The selected microphone is unavailable. Check the input and microphone access.")
         }
+        let session = AVCaptureSession()
         let input = try AVCaptureDeviceInput(device: device)
         let output = AVCaptureAudioDataOutput()
         output.audioSettings = [
             AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48000, AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false
         ]
-        output.setSampleBufferDelegate(sink, queue: sink.queue)
+        output.setSampleBufferDelegate(feed, queue: feed.queue)
         guard session.canAddInput(input) else { throw Problem("Cannot use the selected microphone.") }
         session.addInput(input)
         guard session.canAddOutput(output) else { throw Problem("Cannot capture microphone audio.") }
         session.addOutput(output)
+        try Task.checkCancellation()
+        delegate = feed
+        self.session = session
         session.startRunning()
-        guard session.isRunning else { throw Problem("The microphone did not start. Check the input device.") }
+        guard session.isRunning, !Task.isCancelled else {
+            stop()
+            throw Problem("The microphone did not start. Check the input device.")
+        }
     }
 
-    @concurrent func stop() async { session.stopRunning() }
+    func stop() {
+        session?.stopRunning()
+        session = nil
+        delegate = nil
+    }
+}
+
+struct RecordingStatus: Equatable {
+    var mic: InputState = .waiting
+    var mac: InputState = .off
+    var power: Float = 0
+    var shouldStop = false
+    var noAudio: Bool { mic.lost && mac.lost }
+
+    func micLabel(_ input: String) -> String {
+        switch mic {
+        case .missing: "Reconnecting to " + input + "…"
+        case .storage: "Cannot save microphone audio"
+        case .recovered: input + " reconnected"
+        case .active: input + " active"
+        case .quiet: input + " ready"
+        default: "Waiting for " + input + "…"
+        }
+    }
+
+    var macLabel: String {
+        switch mac {
+        case .off: ""
+        case .unavailable: "Mac audio unavailable. Check Screen & System Audio Recording access."
+        case .missing: "Mac audio interrupted"
+        case .storage: "Cannot save Mac audio"
+        case .recovered: "Mac audio resumed"
+        case .active: "Mac audio active"
+        default: "Mac audio quiet"
+        }
+    }
+}
+
+struct RecordingResult {
+    var duration = 0.0
+    var mic = false
+    var mac = false
+    var micSignal = false
+    var requestedMac = false
+    var gaps = [AudioGap]()
+
+    func apply(to meeting: inout Meeting) {
+        meeting.duration = duration
+        if !mic && mac { meeting.source = "mac.caf" }
+        meeting.hasMacAudio = mac
+        meeting.gaps = gaps.isEmpty ? nil : gaps
+        var warnings = [String]()
+        if !micSignal && !gaps.contains(where: { !$0.mac }) {
+            warnings.append("No signal reached the microphone. Check the input and mute setting.")
+        }
+        if requestedMac && !mac && !gaps.contains(where: { $0.mac }) {
+            warnings.append("Mac audio was unavailable.")
+        }
+        if gaps.count <= 2 {
+            warnings.append(contentsOf: gaps.map(\.description))
+        } else {
+            warnings.append("\(gaps.count) audio interruptions.")
+            if let failure = gaps.first(where: \.storage) { warnings.append(failure.description) }
+        }
+        meeting.warning = warnings.joined(separator: " ")
+    }
 }
 
 @MainActor final class Capture {
     private let queue = DispatchQueue(label: "app.openscribe.audio")
-    private let microphone = Microphone()
+    private let microphone: any MicrophoneSource
+    private let clock: @Sendable () -> Double
     private let mixer = LiveMixer()
     private var stream: SCStream?
     private var mic: Track?
     private var track: Track?
+    private var input: Microphones.Input?
+    private var requestedMac = false
     private var started = 0.0
     private var captions: Task<Void, Never>?
-    var isRecording: Bool { queue.sync { mic?.running == true } }
-    var status: (mic: Float, mac: Float, ready: Bool) {
-        queue.sync { (mic?.power ?? 0, track?.power ?? 0, mic?.receivedAudio == true) }
+    private(set) var retry: Task<Void, Never>?
+    private var nextAttempt = 0.0
+    private var result: RecordingResult?
+    var duration: Double { clock() - started }
+
+    init(microphone: any MicrophoneSource = Microphone(), clock: @escaping @Sendable () -> Double = { Track.now }) {
+        self.microphone = microphone
+        self.clock = clock
     }
-    var duration: Double { Track.now - started }
+
+    func makeMacTrack(in folder: URL) -> Track {
+        Track(folder: folder, mac: true, queue: queue, mixer: mixer, clock: clock)
+    }
 
     func start(in folder: URL, source: AudioSource, input: Microphones.Input, language: String,
-               caption: @escaping @Sendable (String) -> Void,
-               warning: @escaping @Sendable (String) -> Void) async throws {
+               caption: @escaping @Sendable (String) -> Void) async throws {
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
             throw Problem("Allow microphone access in System Settings → Privacy & Security, then try again.")
         }
+        var mac: Track?
         if source != .microphone {
             do {
                 let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
@@ -210,28 +183,19 @@ private final class Microphone: @unchecked Sendable {
                 configuration.excludesCurrentProcessAudio = true
                 configuration.sampleRate = 48000
                 configuration.channelCount = 2
-                let sink = Track(folder: folder, mac: true, queue: queue, mixer: mixer, report: warning)
+                let sink = makeMacTrack(in: folder)
                 let capture = SCStream(filter: filter, configuration: configuration, delegate: sink)
                 try capture.addStreamOutput(sink, type: .audio, sampleHandlerQueue: queue)
                 try await capture.startCapture()
                 stream = capture
-                track = sink
+                mac = sink
             } catch {
                 if source == .both {
                     throw Problem("Mac audio could not start. Check Screen & System Audio Recording access or choose Microphone only. \(error.localizedDescription)")
                 }
-                warning("Recording microphone only. Check Screen & System Audio Recording access for Mac audio.")
             }
         }
-        let sink = Track(folder: folder, mac: false, queue: queue, mixer: mixer, report: warning)
-        mic = sink
-        try await microphone.start(sink, input: input)
-        started = Track.now
-        queue.sync {
-            mixer.begin(automatic: source == .automatic)
-            sink.begin(started)
-            track?.begin(started)
-        }
+        try await begin(in: folder, source: source, input: input, mac: mac)
         captions = Task { [blocks = mixer.blocks.stream] in
             do {
                 try await LiveSpeech.listen(blocks, language: language, update: caption)
@@ -241,19 +205,78 @@ private final class Microphone: @unchecked Sendable {
         }
     }
 
-    func stop() async -> (mic: Bool, mac: Bool) {
-        let saved = queue.sync {
-            let savedMic = mic?.end() ?? false
-            let savedMac = track?.end() ?? false
-            mixer.finish()
-            return (savedMic, savedMac)
+    func begin(in folder: URL, source: AudioSource, input: Microphones.Input, mac: Track?) async throws {
+        let sink = Track(folder: folder, mac: false, queue: queue, mixer: mixer, clock: clock)
+        mic = sink
+        track = mac
+        self.input = input
+        requestedMac = source != .microphone
+        try await microphone.start(queue.sync { sink.newFeed() }, input: input)
+        started = clock()
+        queue.sync {
+            mixer.begin(automatic: source == .automatic)
+            sink.begin(started)
+            mac?.begin(started)
         }
+    }
+
+    func poll() -> RecordingStatus {
+        guard result == nil, let mic, let input else { return RecordingStatus(shouldStop: true) }
+        let now = clock()
+        let status = queue.sync {
+            let local = mic.state(at: now)
+            let remote = track?.state(at: now) ?? (requestedMac ? .unavailable : .off)
+            let last = max(mic.lastBuffer, track?.lastBuffer ?? started)
+            // Keep the meeting open while either source is writing. Give a
+            // disconnected mic a bounded chance to return even on its own.
+            let stop = local.lost && remote.lost && (local == .storage || now - last >= 15)
+            return RecordingStatus(mic: local, mac: remote, power: max(mic.power, track?.power ?? 0), shouldStop: stop)
+        }
+        if !status.shouldStop, status.mic == .missing, retry == nil, now >= nextAttempt {
+            retry = Task {
+                defer {
+                    nextAttempt = clock() + 3
+                    retry = nil
+                }
+                guard !Task.isCancelled, let feed = queue.sync(execute: {
+                    mic.state(at: clock()) == .missing ? mic.newFeed() : nil
+                }) else { return }
+                await microphone.stop()
+                guard !Task.isCancelled else { return }
+                // Starting a session does not establish recovery. Only a new
+                // buffer committed by this delegate clears the interruption.
+                try? await microphone.start(feed, input: input)
+            }
+        }
+        return status
+    }
+
+    // Revoke delegates synchronously when Stop/Quit is pressed. A blocking
+    // device start may finish later. Drain it before allowing another meeting.
+    func finish() -> RecordingResult {
+        if let result { return result }
+        retry?.cancel()
         captions?.cancel()
+        let saved = queue.sync {
+            let local = mic?.end() ?? false
+            let remote = track?.end() ?? false
+            mixer.finish()
+            let gaps = (mic?.gaps ?? []) + (track?.gaps ?? [])
+            return RecordingResult(duration: max(mic?.duration ?? 0, track?.duration ?? 0),
+                mic: local, mac: remote, micSignal: mic?.receivedAudio == true, requestedMac: requestedMac,
+                gaps: gaps.sorted { $0.start < $1.start })
+        }
+        result = saved
+        return saved
+    }
+
+    func stop() async {
+        _ = finish()
+        await retry?.value
         await microphone.stop()
         if let stream { try? await stream.stopCapture() }
         stream = nil
         track = nil
         mic = nil
-        return saved
     }
 }

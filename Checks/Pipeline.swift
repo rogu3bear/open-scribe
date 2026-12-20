@@ -287,7 +287,7 @@ import Foundation
         let queue = DispatchQueue(label: "synthetic.capture")
         let mixer = LiveMixer()
         for mac in [false, true] {
-            let track = Track(folder: root, mac: mac, queue: queue, mixer: mixer) { _ in }
+            let track = Track(folder: root, mac: mac, queue: queue, mixer: mixer)
             let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000,
                                        channels: mac ? 2 : 1, interleaved: !mac)!
             let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!

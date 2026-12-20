@@ -12,9 +12,13 @@ Unzip `dist/Open Scribe.zip` and open **Open Scribe.app**. Local builds use ad h
 4. Play a timecode or drag across the waveform. Select a speaker name to rename all their turns. A question mark marks a possible name from an English introduction. Check the spelling and choose **Save** to use it in the transcript and exports. Select a pencil to edit words or assign a turn to another speaker. Change the speaker count and choose **Transcribe again** to replace a transcript. Before replacing a transcript, Open Scribe saves the previous version with its corrections and generated notes as a `previous-*.json` file in the meeting folder. Personal notes remain in the new version.
 5. Use **Notes** to add personal notes or generate a draft with Apple Intelligence. Verify generated claims, assignments and timestamps against the recording. Export plain text, Markdown with notes, or SRT subtitles. **Export → Show audio in Finder** reveals the saved source folder.
 
-Check the microphone name before starting. When the system input is a Bluetooth headset, Open Scribe prefers an available built-in microphone so it can leave the headset in listening mode. Choose **System** to use the Bluetooth microphone instead. The override lasts for this app session. Other inputs follow the system selection at the start of each recording. Open Scribe keeps that microphone for the recording and never changes system defaults. If the input disconnects, check the saved recording and start a new one with a working input. Other apps using a headset microphone can still affect its sound.
+Check the microphone name before starting. When the system input is a Bluetooth headset, Open Scribe prefers an available built-in microphone so it can leave the headset in listening mode. Choose **System** to use the Bluetooth microphone instead. The override lasts for this app session. Other inputs follow the system selection at the start of each recording. Open Scribe keeps that microphone for the recording and never changes system defaults. Other apps using a headset microphone can still affect its sound.
 
 If you see **Waiting for** the microphone, recording has started but the mic has yet to deliver a signal. Wait for **ready** or **active** before speaking. If it stays silent, check the selected input and mute setting.
+
+If microphone buffers stop for three seconds, Open Scribe retries the same microphone while keeping Mac audio in the same meeting. If Mac audio drops out, the microphone continues. The window and menu show interruptions and report when audio returns. A silent input that still delivers samples stays connected. When all inputs stop delivering buffers for 15 seconds, Open Scribe saves the available audio and stops. A file write error ends the affected track without retrying the device.
+
+**Go to gap** in a saved meeting jumps to an interruption. Missing audio cannot be recovered. The other track keeps its original timing. Gap markers stay in the meeting and leave exported transcripts and subtitles unchanged.
 
 The waveform in the Mac menu bar lets you choose the source, start or stop a recording and reopen the window. Closing the window leaves the menu available. Choose **Quit Open Scribe** to exit. The recording view shows recent signal on each source. Quiet sources are still captured.
 
@@ -46,7 +50,13 @@ disk-guard run --budget-gb 0.15 --volume "$PWD" -- python3 Scripts/install-local
 disk-guard run --budget-gb 0.15 --volume "$PWD" -- python3 Scripts/install-local.py "$run" --install
 ```
 
-The installer checks the passing revision, package digest, identity and build number. It upgrades an existing `/Applications/Open Scribe.app` only when the app is closed. It verifies a restore of the previous app before swapping bundles and prints the path to `Rollback.zip`. For recovery, quit the app, verify the rollback with `shasum -a 256 -c SHA256SUMS` in its directory, and restore that bundle to the same Applications path. The installer leaves the meeting library and privacy settings alone.
+To rehearse a local upgrade before applying it, set `previous` to the absolute path of an older verified package and use an absolute path for the passing run. The check exercises preview, invalid inputs, a failed post-swap check, automatic restoration and a successful upgrade on isolated copies.
+
+```sh
+build-scratch --gb 0.25 -- python3 -B "$PWD/Checks/Install.py" "$run" "$previous"
+```
+
+The installer checks the clean revision and tree, package digest, signing requirement, identity and build number. It upgrades an existing `/Applications/Open Scribe.app` only when the app is closed. It verifies a restore of the previous app before swapping bundles and prints the path to `Rollback.zip`. For recovery, quit the app, verify the rollback with `shasum -a 256 -c SHA256SUMS` in its directory, and restore that bundle to the same Applications path. The installer leaves the meeting library and privacy settings alone.
 
 ### Individual checks
 
@@ -56,7 +66,7 @@ On Macs without these host launchers, use `Scripts/build.sh`, `Scripts/render.sh
 
 The reader check uses a fresh synthetic library and invisible windows. It measures loading, offscreen scroll and layout steps, and repeated filtering versus cached reads. These timings exclude live audio and onscreen frame presentation. The render check also verifies both editor accessibility labels on the native text areas.
 
-The synthetic fixtures exercised transcription, speaker grouping, persistence, editing, seeking, cancellation and a two-source audio mix. Apple Intelligence generated notes in early runs, then returned a model service error on repeat trials. These checks use synthetic sample buffers for microphone and Mac audio and verify that live text arrives before stop. They do not exercise a live call, hardware recording, permission prompts, foreground launch, full-length meetings or notarized installation.
+The synthetic capture checks exercise dropped microphone buffers, reconnection to the pinned input, continuous Mac audio, gaps beyond 30 seconds, interrupted writes and stopping during retries. Other fixtures exercise transcription, speaker grouping, persistence, editing, seeking, cancellation and a two-source audio mix. Apple Intelligence generated notes in early runs, then returned a model service error on repeat trials. These checks use synthetic sample buffers for microphone and Mac audio and verify that live text arrives before stop. They do not exercise a live call, hardware recording, permission prompts, foreground launch, full-length meetings or notarized installation.
 
 ### Model credits
 

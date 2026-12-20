@@ -14,6 +14,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = Path("/Applications/Open Scribe.app")
+LANDING = ROOT / ".build/landing"
+BACKUPS = Path.home() / "Library/Application Support/Open Scribe Backups"
 BUNDLE = "app.open-scribe.studio"
 
 
@@ -29,6 +31,24 @@ def require(condition, explanation):
 def stopped():
     require(subprocess.run(["pgrep", "-x", "OpenScribe"], stdout=subprocess.DEVNULL).returncode == 1,
             "Open Scribe is running. Finish work and quit before installing.")
+
+
+def verified_revision(receipt):
+    head = subprocess.check_output(["git", "-C", ROOT, "show", "-s", "--format=%H %T", "HEAD"], text=True).strip()
+    revision = head.split()[0]
+    require((receipt / "result").read_text().strip() == f"PASS {revision}", "Missing verification for this commit.")
+    require((receipt / "revision").read_text().strip() == head, "Revision mismatch.")
+    require(not subprocess.check_output(["git", "-C", ROOT, "status", "--porcelain"]), "Expected a clean checkout.")
+    return revision
+
+
+def requirement(app):
+    output = subprocess.check_output(["codesign", "-d", "-r-", app], text=True, stderr=subprocess.STDOUT)
+    for line in output.splitlines():
+        # codesign comments out the implicit cdhash requirement of ad hoc apps.
+        if line.removeprefix("# ").startswith("designated =>"):
+            return line.removeprefix("# ")
+    raise SystemExit("Missing signing requirement.")
 
 
 def verify(app, signer=None):
@@ -58,23 +78,24 @@ def main():
     signer = os.environ.get("OPEN_SCRIBE_SIGN_ID", "")
     require(re.fullmatch("[0-9A-Fa-f]{40}", signer), "Set OPEN_SCRIBE_SIGN_ID to the signing identity fingerprint.")
     receipt = args.run.resolve()
-    require(receipt.parent == ROOT / ".build/landing", "Unexpected verification directory.")
-    revision = subprocess.check_output(["git", "-C", ROOT, "rev-parse", "HEAD"], text=True).strip()
-    require((receipt / "result").read_text().strip() == f"PASS {revision}", "Missing verification for this commit.")
+    require(receipt.parent == LANDING, "Unexpected verification directory.")
+    revision = verified_revision(receipt)
     archive = receipt / TARGET.with_suffix(".zip").name
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     require((receipt / "SHA256SUMS").read_text().strip() == f"{digest}  {archive.name}", "Package changed.")
-    backup = Path.home() / "Library/Application Support/Open Scribe Backups"
-    backup.mkdir(parents=True, exist_ok=True, mode=0o700)
+    BACKUPS.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (TARGET.parent / ".open-scribe-local-install.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         old = verify(TARGET)
-        stage = Path(tempfile.mkdtemp(prefix=f"before-upgrade-{old}-", suffix=".noindex", dir=backup))
+        stage = Path(tempfile.mkdtemp(prefix=f"before-upgrade-{old}-", suffix=".noindex", dir=BACKUPS))
         new = stage / TARGET.name
         try:
             run("ditto", "-x", "-k", archive, stage)
             build = verify(new, signer)
             require(build > old, "Use a higher build number for an upgrade.")
+            previous = requirement(TARGET)
+            require(previous.startswith("designated => cdhash ") or previous == requirement(new),
+                    "The installed signing requirement would change.")
             print(f"Verified build {old} → {build} from {revision} ({digest})")
             if not args.install:
                 print("Preview complete. Installed app unchanged.")
@@ -92,6 +113,8 @@ def main():
             (stage / "SHA256SUMS").write_text(hashlib.sha256(rollback.read_bytes()).hexdigest() + "  Rollback.zip\n")
             (stage / "upgrade.txt").write_text(f"{revision} {digest} {old} -> {build}\n")
             print("Verified rollback", rollback, flush=True)
+            require(verified_revision(receipt) == revision, "Checked-out revision changed.")
+            require(hashlib.sha256(archive.read_bytes()).hexdigest() == digest, "Package changed.")
             stopped()
         except BaseException:
             # The installed app has not moved. Retire only this run's staging copy.
@@ -103,6 +126,8 @@ def main():
             require(verify(new) == old, "Previous build changed.")
         except BaseException:
             exchange(new, TARGET)
+            require(verify(TARGET) == old, "Could not verify restored installation.")
+            shutil.rmtree(new)
             raise
         shutil.rmtree(new)
         print("Installed", TARGET, "build", build)

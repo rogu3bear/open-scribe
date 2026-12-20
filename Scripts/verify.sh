@@ -14,7 +14,7 @@ cp 'dist/Open Scribe.zip' "$out/"
 disk-guard run --budget-gb 0.25 --volume "$PWD" -- Scripts/render.sh 2>&1 | tee "$out/render.log"
 mkdir "$out/renders"
 cp .impeccable/review/*.png .impeccable/review/contrast.csv "$out/renders/"
-build-scratch --gb 0.035 -- /bin/bash "$PWD/Scripts/audio-check.sh" 2>&1 | tee "$out/audio.log"
+build-scratch --gb 0.12 -- /bin/bash "$PWD/Scripts/audio-check.sh" 2>&1 | tee "$out/audio.log"
 for voice in Daniel Karen Samantha; do
     if [[ "$voice" == Daniel ]]; then unset SECOND_VOICE; else export SECOND_VOICE="$voice"; fi
     build-scratch --gb 0.06 -- /bin/bash "$PWD/Scripts/pipeline.sh" 2>&1 | tee "$out/$voice.log"

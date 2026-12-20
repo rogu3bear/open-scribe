@@ -21,10 +21,19 @@ struct Reader: View {
         VStack(alignment: .leading, spacing: 0) {
             header.frame(maxWidth: readingWidth).frame(maxWidth: .infinity)
             if !meeting.warning.isEmpty {
-                Label(meeting.warning, systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(palette.status(.systemOrange))
-                    .padding(.horizontal, 28).padding(.bottom, 14)
-                    .frame(maxWidth: readingWidth, alignment: .leading).frame(maxWidth: .infinity)
+                HStack {
+                    Label(meeting.warning, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(palette.status(.systemOrange))
+                    if let gaps = meeting.gaps, !gaps.isEmpty {
+                        Menu("Go to gap") {
+                            ForEach(gaps.indices, id: \.self) { index in
+                                Button(gaps[index].description) { studio.seek(gaps[index].start) }
+                            }
+                        }.fixedSize().disabled(studio.busy)
+                    }
+                }
+                .padding(.horizontal, 28).padding(.bottom, 14)
+                .frame(maxWidth: readingWidth, alignment: .leading).frame(maxWidth: .infinity)
             }
             if meeting.turns.isEmpty {
                 Spacer()

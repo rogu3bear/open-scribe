@@ -318,33 +318,27 @@ private struct Recording: View {
     var body: some View {
         VStack(spacing: 16) {
             Text(studio.selected?.title ?? "Meeting").pageTitle(24).lineLimit(2)
-            Label(studio.starting ? "Preparing audio…" : "Recording", systemImage: "record.circle.fill")
+            Label(studio.starting ? "Preparing audio…" : studio.signal.noAudio ? "No audio coming in" : "Recording",
+                  systemImage: studio.signal.noAudio ? "exclamationmark.triangle" : "record.circle.fill")
                 .font(.headline).foregroundStyle(studio.starting ? palette.quiet : palette.status(.systemRed))
             Text(clockText(studio.elapsed)).font(.system(size: 56, weight: .light)).monospacedDigit()
             SoundStrip(values: studio.meter).accessibilityHidden(true).frame(height: 56)
             if studio.recording {
-                HStack(spacing: 20) {
-                    let input = studio.input?.name ?? "Microphone"
-                    if studio.micReady {
-                        Label(input + (studio.receivingMic ? " active" : " ready"), systemImage: "mic.fill")
-                            .lineLimit(1).truncationMode(.middle)
-                    } else {
-                        Label("Waiting for " + input + "…", systemImage: "mic.slash")
-                            .foregroundStyle(palette.status(.systemOrange))
+                let signal = studio.signal
+                VStack(spacing: 6) {
+                    let alert = signal.mic.lost || signal.mic == .waiting
+                    Label(studio.micLabel, systemImage: alert ? "mic.slash" : "mic.fill")
+                        .foregroundStyle(alert ? palette.status(.systemOrange) : palette.ink)
+                        .lineLimit(1).truncationMode(.middle)
+                    if signal.mac != .off {
+                        Label(signal.macLabel, systemImage: signal.mac.lost ? "speaker.slash" : "speaker.wave.2.fill")
+                            .foregroundStyle(signal.mac.lost ? palette.status(.systemOrange) : palette.ink)
                     }
-                    if studio.source != .microphone && studio.macStatus.isEmpty {
-                        Label(studio.receivingMacAudio ? "Mac audio active" : "Mac audio quiet",
-                              systemImage: studio.receivingMacAudio ? "speaker.wave.2.fill" : "speaker.slash")
-                    }
-                }
-                if !studio.macStatus.isEmpty {
-                    Label(studio.macStatus, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(palette.status(.systemOrange))
                 }
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Live transcript · Draft").font(.headline).foregroundStyle(palette.quiet)
-                    Text(studio.liveText.isEmpty ? "Listening for speech…" : studio.liveText)
+                    Text(signal.noAudio ? "Waiting for audio to resume…" : studio.liveText.isEmpty ? "Listening for speech…" : studio.liveText)
                         .readingText().lineLimit(4).truncationMode(.head)
                         .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
                 }

@@ -100,6 +100,7 @@ import CoreAudio
         try await checkLegacy(library, ready)
         try timing(library.root)
         try await fallback(library)
+        try await RecoveryCheck.run(library.root)
         try routes()
         print("AUDIO QUALITY PASSED")
     }
@@ -285,7 +286,7 @@ import CoreAudio
 
     static func timing(_ folder: URL) throws {
         let q = DispatchQueue(label: "synthetic.timeline")
-        let track = Track(folder: folder, mac: false, queue: q, mixer: LiveMixer()) { _ in }
+        let track = Track(folder: folder, mac: false, queue: q, mixer: LiveMixer(), clock: { 1.4 })
         let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: true)!
         let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800)!
         pcm.frameLength = 4800
@@ -305,7 +306,7 @@ import CoreAudio
             else { throw Problem("Capture fixture failed.") }
             track.write(sample)
         }
-        guard track.receivedAudio && !track.running && track.end() else { throw Problem("No frames persisted.") }
+        guard track.receivedAudio && track.end() else { throw Problem("No frames persisted.") }
         let file = try AVAudioFile(forReading: track.url)
         let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
         try file.read(into: buffer)
