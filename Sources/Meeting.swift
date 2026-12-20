@@ -21,6 +21,22 @@ struct Turn: Codable, Identifiable, Equatable, Sendable {
     var original: String?
 }
 
+// Times use the same host timeline as the original tracks. A nil end means
+// no samples returned before Stop. Older recordings have no gap metadata.
+struct AudioGap: Codable, Equatable, Sendable {
+    var mac: Bool
+    var start: Double
+    var end: Double?
+    var storage: Bool
+
+    var description: String {
+        let source = mac ? "Mac audio" : "Microphone"
+        if storage { return "Could not write \(mac ? "Mac audio" : "microphone audio") from \(clockText(start)). Check available storage." }
+        if let end { return "\(source) missing from \(clockText(start)) to \(clockText(end))." }
+        return "\(source) unavailable from \(clockText(start)) until stop."
+    }
+}
+
 struct Meeting: Codable, Identifiable, Sendable {
     var id = UUID()
     var title: String
@@ -35,6 +51,8 @@ struct Meeting: Codable, Identifiable, Sendable {
     var notes = ""
     var personalNotes: String?
     var warning = ""
+    var gaps: [AudioGap]?
+    var hasMacAudio: Bool?
     var voices: [Int] { Set(turns.map(\.voice)).sorted() }
     func name(_ id: Int) -> String { names[id] ?? "Speaker \(id + 1)" }
     // Only direct English introductions. Suggestions are derived, never saved
@@ -99,10 +117,14 @@ struct Library: Sendable {
         return attributes?.isRegularFile == true && (attributes?.fileSize ?? 0) > 0
     }
 
+    func hasMacTrack(_ m: Meeting) -> Bool {
+        m.hasMacAudio != false && FileManager.default.fileExists(atPath: file(m, "mac.caf").path)
+    }
+
     func needsListeningMix(_ m: Meeting) -> Bool {
         let fm = FileManager.default
         return m.source == "microphone.caf" && !hasListeningMix(m)
-            && (m.automaticMix == true || fm.fileExists(atPath: file(m, "mac.caf").path))
+            && (m.automaticMix == true || hasMacTrack(m))
             && fm.fileExists(atPath: file(m, m.source).path)
     }
 
@@ -110,7 +132,7 @@ struct Library: Sendable {
         let fm = FileManager.default
         if hasListeningMix(m) { return listeningMix(m) }
         let original = file(m, m.source)
-        if m.source == "mac.caf" || (!fm.fileExists(atPath: file(m, "mac.caf").path) && fm.fileExists(atPath: original.path)) {
+        if m.source == "mac.caf" || (!hasMacTrack(m) && fm.fileExists(atPath: original.path)) {
             return original
         }
         return speech(m)

@@ -5,13 +5,7 @@ import AppKit
     let studio = Studio()
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if studio.starting { return .terminateCancel }
-        if studio.recording || studio.savingAudio {
-            studio.quitting = true
-            if studio.recording { studio.stop() }
-            return .terminateLater
-        }
-        return .terminateNow
+        studio.requestQuit { sender.reply(toApplicationShouldTerminate: true) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -85,8 +79,10 @@ private struct TranscriptCommands: Commands {
         MenuBarExtra {
             RecordingMenu(studio: life.studio)
         } label: {
-            Image(systemName: life.studio.recording ? "record.circle.fill" : "waveform")
-                .accessibilityLabel(life.studio.recording ? "Open Scribe recording" : "Open Scribe")
+            let signal = life.studio.signal
+            let alert = life.studio.recording && (signal.mic.lost || (signal.mac != .off && signal.mac.lost))
+            Image(systemName: alert ? "exclamationmark.triangle.fill" : life.studio.recording ? "record.circle.fill" : "waveform")
+                .accessibilityLabel(alert ? "Open Scribe audio interrupted" : life.studio.recording ? "Open Scribe recording" : "Open Scribe")
         }
     }
 }
@@ -97,8 +93,9 @@ private struct RecordingMenu: View {
     var body: some View {
         if studio.recording {
             Button("Stop and Transcribe · " + clockText(studio.elapsed)) { studio.stop() }
-            if let input = studio.input { Text(studio.micReady ? input.name : "Waiting for " + input.name + "…") }
-            if !studio.macStatus.isEmpty { Text(studio.macStatus) }
+            if studio.signal.noAudio { Text("No audio coming in") }
+            Text(studio.micLabel)
+            if !studio.signal.macLabel.isEmpty { Text(studio.signal.macLabel) }
         } else if studio.locked {
             Text(studio.starting ? "Preparing audio…" : studio.work)
         } else {

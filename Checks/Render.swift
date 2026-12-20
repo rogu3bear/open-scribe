@@ -205,6 +205,11 @@ import SwiftUI
         studio.meetings[0] = meeting
         try render("reader")
         try render("reader-compact", 920, 640)
+        let gap = AudioGap(mac: false, start: 12, end: 22, storage: false)
+        studio.meetings[0].gaps = [gap]
+        studio.meetings[0].warning = gap.description
+        try render("saved-gap", 920, 640)
+        studio.meetings[0] = meeting
         for scheme in [ColorScheme.light, .dark] {
             appearance = scheme
             let mode = scheme == .dark ? "dark" : "light"
@@ -254,15 +259,19 @@ import SwiftUI
         studio.notesPage = true
         try render("notes")
         studio.source = .automatic
-        studio.receivingMic = true
-        studio.micReady = true
+        studio.signal = RecordingStatus(mic: .active, mac: .quiet)
         studio.liveText = meeting.turns.prefix(3).map(\.text).joined(separator: " ")
         studio.recording = true
         studio.elapsed = 82
         studio.meter = Array(meeting.levels.prefix(100))
         try render("recording")
-        studio.micReady = false
-        studio.macStatus = "Recording microphone only. Check Screen & System Audio Recording access for Mac audio."
+        studio.signal = RecordingStatus(mic: .missing, mac: .active)
+        try render("reconnecting", 920, 640)
+        studio.signal = RecordingStatus(mic: .missing, mac: .missing)
+        try render("no-audio", 920, 640)
+        studio.signal = RecordingStatus(mic: .recovered, mac: .active)
+        try render("resumed", 920, 640)
+        studio.signal = RecordingStatus(mic: .waiting, mac: .unavailable)
         try render("recording-compact", 920, 640)
         let board = NSImage(size: NSSize(width: 1000, height: 5 * 380 + 20))
         board.lockFocus()

@@ -145,12 +145,11 @@ enum Audio {
     // Only derived files are published. A playback upgrade never touches
     // the speech file, saved turns, names, personal notes or originals.
     static func render(_ meeting: Meeting, library: Library, listeningOnly: Bool = false) async throws -> (Meeting, SourceMap) {
-        let fm = FileManager.default
         let source = library.file(meeting, meeting.source)
         let macURL = library.file(meeting, "mac.caf")
         let macOnly = meeting.source == "mac.caf"
         let recorded = meeting.source == "microphone.caf" || macOnly
-        let hasMac = recorded && fm.fileExists(atPath: macURL.path)
+        let hasMac = recorded && library.hasMacTrack(meeting)
         let primary = try await macOnly ? nil : Decoder(source, inspectStereo: !recorded, rate: recorded ? 48_000 : 16_000)
         let primaryChannels = primary?.channels ?? 1
         var mac: Decoder?

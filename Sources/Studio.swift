@@ -54,14 +54,14 @@ import UniformTypeIdentifiers
     var work = ""
     var busy: Bool { !work.isEmpty }
     var recording = false
-    var quitting = false
+    @ObservationIgnored private var quitReply: (() -> Void)?
     var savingAudio = false
     var starting = false
     var locked: Bool { busy || recording || starting }
     var meter = [Float](repeating: 0, count: 100)
     var elapsed = 0.0
-    var macStatus = ""
-    var receivingMacAudio = false
+    var signal = RecordingStatus()
+    var micLabel: String { signal.micLabel(input?.name ?? "Microphone") }
     var language = UserDefaults.standard.string(forKey: "language") ?? "en-US" {
         didSet { UserDefaults.standard.set(language, forKey: "language") }
     }
@@ -79,8 +79,6 @@ import UniformTypeIdentifiers
         if available != microphones { microphones = available }
     }
     var liveText = ""
-    var receivingMic = false
-    var micReady = false
     var editing = false
     var title = ""
     var canCancel = false
@@ -165,14 +163,10 @@ import UniformTypeIdentifiers
         starting = true
         elapsed = 0
         meter = Array(repeating: 0, count: 100)
-        macStatus = ""
-        receivingMacAudio = false
-        receivingMic = false
-        micReady = false
+        signal = RecordingStatus()
         liveText = ""
         issue = nil
         let capture = Capture()
-        session = capture
         Task { [self] in
             do {
                 try save(m)
@@ -180,16 +174,10 @@ import UniformTypeIdentifiers
                     Task { @MainActor in
                         if self?.selectedID == m.id, self?.recording == true { self?.liveText = text }
                     }
-                } warning: { [weak self] message in
-                    Task { @MainActor in
-                        if self?.selectedID == m.id { self?.macStatus = message }
-                    }
                 }
-                starting = false
-                recording = true
-                title = ""
+                didStart(capture)
             } catch {
-                _ = await capture.stop()
+                await capture.stop()
                 starting = false
                 session = nil
                 // Only discard an empty setup folder, never a started recording.
@@ -203,45 +191,53 @@ import UniformTypeIdentifiers
         }
     }
 
-    func stop(interrupted: Bool = false) {
+    func didStart(_ capture: Capture) {
+        session = capture
+        starting = false
+        recording = true
+        title = ""
+        tick()
+    }
+
+    func requestQuit(reply: @escaping () -> Void) -> NSApplication.TerminateReply {
+        if starting { return .terminateCancel }
+        guard recording || savingAudio else { return .terminateNow }
+        quitReply = reply
+        if recording { stop() }
+        return .terminateLater
+    }
+
+    func stop() {
         guard recording, let capture = session, var m = selected else { return }
         recording = false
         liveText = ""
         savingAudio = true
         work = "Saving audio…"
+        let saved = capture.finish()
+        saved.apply(to: &m)
         Task {
-            let receivedMic = capture.status.ready
-            let saved = await capture.stop()
+            await capture.stop()
             session = nil
-            m.duration = elapsed
-            var warnings = [String]()
-            if !saved.mic && saved.mac { m.source = "mac.caf" }
-            if interrupted || !saved.mic { warnings.append("Microphone recording was interrupted. Check the input before recording again.") }
-            else if !receivedMic { warnings.append("No signal reached the microphone. Check the input and mute setting.") }
-            if !macStatus.isEmpty { warnings.append(saved.mac ? "Mac audio was interrupted." : "Mac audio was unavailable.") }
-            else if source != .microphone && !saved.mac { warnings.append("No Mac audio was received.") }
-            m.warning = warnings.joined(separator: " ")
             do { try save(m) } catch { issue = error.localizedDescription }
             work = ""
             savingAudio = false
-            if quitting {
-                NSApp.reply(toApplicationShouldTerminate: true)
+            if let reply = quitReply {
+                quitReply = nil
+                reply()
                 return
             }
+            guard saved.mic || saved.mac, issue == nil else { return }
             process()
         }
     }
 
     func tick() {
         if recording, let session {
-            guard session.isRecording else { stop(interrupted: true); return }
             elapsed = session.duration
-            let signal = session.status
-            micReady = signal.ready
-            receivingMic = signal.mic > 0
-            receivingMacAudio = signal.mac > 0
+            signal = session.poll()
+            if signal.shouldStop { stop(); return }
             meter.removeFirst()
-            meter.append(max(signal.mic, signal.mac))
+            meter.append(signal.power)
         } else if let player, playing {
             playhead = player.currentTime
             if !player.isPlaying {
