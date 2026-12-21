@@ -294,7 +294,10 @@ import SwiftUI
         try render("long", 920, 640)
         studio.meetings[0] = saved
         studio.notesPage = true
+        studio.meetings[0].personalNotes = "## My checklist\n\n- Bring **paper samples**\n- Review *lighting* near the windows"
+        studio.meetings[0].notes = "# Exhibition plan\n\nThe team agreed on **Thursday**.\n\n1. Check the west wall\n2. Confirm the labels\n\n> Leave time for changes.\n\n```text\nGallery opens at two\n```"
         try render("notes")
+        studio.meetings[0] = saved
         studio.source = .automatic
         studio.signal = RecordingStatus(mic: .active, mac: .quiet, device: "USB Microphone")
         studio.live = LiveTranscript(people: [
