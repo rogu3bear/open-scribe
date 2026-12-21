@@ -16,7 +16,9 @@ Unzip `dist/Open Scribe.zip` and open **Open Scribe.app**. Local builds use ad h
 
 During recording, the transcript and **Speakers** panel use matching numbers. The panel highlights the latest speaker and estimates talk time and word count from timed speech. Only people who speak can appear. Turn off **Follow** to read back through the most recent 100 passages. Totals cover the entire session.
 
-A question mark marks a suggested name from a direct English introduction. Confidence is the average similarity of repeated voice samples to the speaker’s local voice profile, expressed on a 0–100 scale. **Learning** means there is no comparison yet. The score cannot verify a person's identity or the spelling of a name. Short replies, similar voices and overlapping speech may be misattributed. Live estimates and voice profiles stay in memory for this recording. Review the final transcript to confirm names.
+Brief pauses and changes in pitch can stay with the current speaker. When several people share an input, a new voice may initially appear under the previous speaker until the recognizer finishes the phrase. A question mark marks a suggested name from a direct English introduction after the phrase settles.
+
+Confidence is the average similarity of repeated voice samples to the speaker’s local voice profile, expressed on a 0–100 scale. **Learning** means there is no comparison yet. The score cannot verify a person's identity or the spelling of a name. Short replies, similar voices and overlapping speech may be misattributed. Live estimates and voice profiles stay in memory for this recording. Review the final transcript to confirm names.
 
 ### Meeting titles
 
