@@ -72,8 +72,16 @@ struct LiveSpeakers {
             return similarity >= (duration < 2 ? 0.4 : 0.62)
         }
         let id: Int
+        // With no decisive source, a brief continuation can resemble
+        // another input. Require a clear advantage to cross that boundary.
         if let best = eligible.filter(supported).max(by: { score($0) < score($1) }) {
-            id = best
+            if side == 0, continuing, duration < 2, let prior = previous?.voice,
+               profiles[prior].side * profiles[best].side == -1, supported(prior),
+               score(best) - score(prior) < 0.18 {
+                id = prior
+            } else {
+                id = best
+            }
         } else if let prior = eligible.last, vector == nil || duration < 0.85 || provisional {
             // Partial words can change on every update. Wait for final
             // speech before opening another card on an occupied input.
