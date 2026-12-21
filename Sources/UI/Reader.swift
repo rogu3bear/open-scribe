@@ -301,16 +301,12 @@ struct Reader: View {
                     }.disabled(studio.locked)
                 }
                 if let text = meeting.personalNotes {
-                    Text(text).readingText().textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 550, alignment: .leading)
+                    MarkdownNotes(source: text)
                 }
                 Divider()
                 Text("Apple Intelligence").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
                 if !meeting.notes.isEmpty {
-                    Text(meeting.notes).readingText().textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 550, alignment: .leading)
+                    MarkdownNotes(source: meeting.notes)
                     Text("Generated with Apple Intelligence. Check the transcript before relying on these notes.")
                         .foregroundStyle(palette.quiet)
                 } else {
