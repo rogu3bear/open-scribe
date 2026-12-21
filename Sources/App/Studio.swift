@@ -101,6 +101,7 @@ import UniformTypeIdentifiers
     var canCancel = false
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var session: Capture?
+    @ObservationIgnored private var journal: RecordingJournal?
     @ObservationIgnored private var job: Task<Void, Never>?
     @ObservationIgnored private var jobID = UUID()
 
@@ -143,8 +144,8 @@ import UniformTypeIdentifiers
         speakerFilter = nil
     }
 
-    func save(_ meeting: Meeting) throws {
-        try library.save(meeting)
+    func save(_ meeting: Meeting, new: Bool = false) throws {
+        try library.save(meeting, new: new)
         if let index = meetings.firstIndex(where: { $0.id == meeting.id }) {
             meetings[index] = meeting
         } else {
@@ -184,7 +185,7 @@ import UniformTypeIdentifiers
         let capture = Capture(automatic: compareInputs ? AutomaticInputs() : nil)
         Task { [self] in
             do {
-                try save(m)
+                try prepareRecording(m, requestedMac: source != .microphone)
                 try await capture.start(in: library.folder(m), source: source, input: input, language: m.language) { [weak self] text in
                     Task { @MainActor in
                         if self?.selectedID == m.id, self?.recording == true { self?.liveText = text }
@@ -196,14 +197,22 @@ import UniformTypeIdentifiers
                 starting = false
                 session = nil
                 // Only discard an empty setup folder, never a started recording.
-                if !["microphone.caf", "mac.caf"].contains(where: { FileManager.default.fileExists(atPath: library.file(m, $0).path) }) {
+                if journal != nil, !["microphone.caf", "mac.caf"].contains(where: {
+                    FileManager.default.fileExists(atPath: library.file(m, $0).path)
+                }) {
                     try? FileManager.default.trashItem(at: library.folder(m), resultingItemURL: nil)
-                    meetings.removeAll { $0.id == m.id }
-                    select(meetings.first?.id)
                 }
+                meetings.removeAll { $0.id == m.id }
+                select(meetings.first?.id)
+                journal = nil
                 issue = error.localizedDescription
             }
         }
+    }
+
+    func prepareRecording(_ meeting: Meeting, requestedMac: Bool) throws {
+        journal = try RecordingJournal(meeting, in: library, requestedMac: requestedMac)
+        meetings.insert(meeting, at: 0)
     }
 
     func didStart(_ capture: Capture) {
@@ -233,7 +242,18 @@ import UniformTypeIdentifiers
         Task {
             await capture.stop()
             session = nil
-            do { try save(m) } catch { issue = error.localizedDescription }
+            await journal?.drain()
+            do {
+                try save(m, new: journal != nil)
+                journal?.committed()
+            } catch {
+                // A rename of the unsaved placeholder would mask the draft or
+                // replace a document that won a concurrent publication.
+                meetings.removeAll { $0.id == m.id }
+                selectedID = nil
+                issue = "Couldn’t finish saving this meeting. Its files are still in the library. Reopen Open Scribe to retry. " + error.localizedDescription
+            }
+            journal = nil
             work = ""
             savingAudio = false
             if let reply = quitReply {
@@ -251,6 +271,7 @@ import UniformTypeIdentifiers
             elapsed = session.duration
             signal = session.poll()
             if signal.shouldStop { stop(); return }
+            journal?.checkpoint(session, at: elapsed)
             meter.removeFirst()
             meter.append(signal.power)
         } else if let player, playing {

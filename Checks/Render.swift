@@ -182,7 +182,7 @@ import SwiftUI
                            Meeting(title: "Sample · Exhibition logistics", source: "microphone.caf", language: "en-US", duration: 950)]
         studio.selectedID = meeting.id
         studio.playhead = 22
-        func checkEditor(_ item: Editor, label: String) {
+        func checkEditor(_ item: Editor, label: String? = nil) throws {
             let sheet = EditSheet(studio: studio, item: item)
                 .defaultAppStorage(defaults).environment(\.colorScheme, appearance)
             let host = NSHostingController(rootView: sheet)
@@ -196,8 +196,16 @@ import SwiftUI
                 }
                 return view.subviews.contains { inspect($0) }
             }
-            precondition(inspect(host.view), "Missing editable text area: \(label)")
-            print("Verified AXTextArea", appearance, label)
+            if let label {
+                precondition(inspect(host.view), "Missing editable text area: \(label)")
+                print("Verified AXTextArea", appearance, label)
+            } else {
+                let view = host.view
+                let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+                view.cacheDisplay(in: view.bounds, to: rep)
+                let mode = appearance == .dark ? "dark" : "light"
+                try rep.representation(using: .png, properties: [:])!.write(to: output.appending(path: "mic-\(mode).png"))
+            }
             precondition(!window.isVisible)
             window.contentView = nil
         }
@@ -227,12 +235,23 @@ import SwiftUI
         studio.meetings[0].gaps = [gap]
         studio.meetings[0].warning = gap.description
         try render("saved-gap", 920, 640)
+        studio.meetings[0].turns = []
+        studio.meetings[0].recovered = true
+        studio.meetings[0].levels = []
+        studio.meetings[0].warning = "Recovered after an interruption. Only Mac audio was readable."
+        studio.meetings[0].gaps = [AudioGap(mac: false, start: 0, end: nil, storage: false)]
+        try render("recovered", 920, 640)
         studio.meetings[0] = meeting
         for scheme in [ColorScheme.light, .dark] {
             appearance = scheme
             let mode = scheme == .dark ? "dark" : "light"
-            checkEditor(.personalNotes, label: "Personal meeting notes")
-            checkEditor(.line(meeting.turns[1]), label: "Transcript text at 00:10")
+            try checkEditor(.personalNotes, label: "Personal meeting notes")
+            try checkEditor(.line(meeting.turns[1]), label: "Transcript text at 00:10")
+            studio.meetings[0].microphoneReport = MicrophoneReport(voiceWindows: 500, clearWindows: 450,
+                quietWindows: 32, clippedFrames: 100, missingFrames: 0, coveredFrames: 2400, switches: 2,
+                verified: 1, reversals: 1)
+            try checkEditor(.microphone)
+            studio.meetings[0] = meeting
             studio.meetings[0].names[1] = "Alexandra Rodríguez-Winterbottom"
             studio.meetings[0].title = "Exhibition planning and accessibility review for the winter photography installation"
             studio.speakerFilter = 1

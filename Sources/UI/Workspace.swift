@@ -3,7 +3,7 @@ import AppKit
 import AVFoundation
 
 enum Editor: Identifiable {
-    case settings, title, name(Int), line(Turn), confirmDelete, retry, personalNotes
+    case settings, title, name(Int), line(Turn), confirmDelete, retry, personalNotes, microphone
     var id: String {
         switch self {
         case .settings: "settings"
@@ -13,6 +13,7 @@ enum Editor: Identifiable {
         case .confirmDelete: "delete"
         case .retry: "retry"
         case .personalNotes: "personalNotes"
+        case .microphone: "microphone"
         }
     }
 }

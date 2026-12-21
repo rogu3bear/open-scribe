@@ -53,6 +53,15 @@ struct EditSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             switch item {
+            case .microphone:
+                Text("Microphone details").font(.title2.weight(.semibold))
+                if let report = studio.selected?.microphoneReport {
+                    microphoneDetails(report)
+                }
+                HStack {
+                    Spacer()
+                    Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                }
             case .settings:
                 Text("Settings").font(.title2.weight(.semibold))
                 Picker("Accent color", selection: $theme) {
@@ -147,6 +156,42 @@ struct EditSheet: View {
             default: break
             }
         }.interactiveDismissDisabled(studio.busy)
+    }
+
+    @ViewBuilder private func microphoneDetails(_ report: MicrophoneReport) -> some View {
+        let enough = report.voiceWindows >= 20
+        VStack(spacing: 10) {
+            detail("Voice clarity estimate", enough
+                ? (Double(report.clearWindows) / Double(report.voiceWindows)).formatted(.percent.precision(.fractionLength(0)))
+                : "Too little speech")
+            detail("Very quiet speech", time(report.quietWindows * MeetingMix.frames))
+            detail("Possible clipping", time(report.clippedFrames))
+            Divider()
+            detail("Missing audio", time(report.missingFrames))
+            detail("Covered by another mic", time(report.coveredFrames))
+            detail("Mic changes", report.switches.formatted())
+            if report.switches > 0 {
+                detail("Improvements confirmed", report.verified.formatted())
+                detail("Automatic corrections", report.reversals.formatted())
+            }
+        }.monospacedDigit()
+        Text("Clarity estimates how much voice-like sound had a steady pitch, low noise and enough volume. It can’t tell whether every word was audible.")
+            .foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func detail(_ name: String, _ value: String) -> some View {
+        HStack {
+            Text(name)
+            Spacer()
+            Text(value).foregroundStyle(palette.quiet)
+        }.accessibilityElement(children: .combine)
+    }
+
+    private func time(_ frames: Int) -> String {
+        if frames == 0 { return "None" }
+        if frames < 48 { return "<1 ms" }
+        if frames < 48000 { return "\(frames / 48) ms" }
+        return (Double(frames) / 48000).formatted(.number.precision(.fractionLength(1))) + " s"
     }
 
     @ViewBuilder private var editsNotice: some View {

@@ -17,6 +17,8 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
     private let clock: @Sendable () -> Double
     private var start: Double?
     private var writer: AVAudioFile?
+    private var meter = MicrophoneMeter()
+    var report: MicrophoneReport { meter.report }
     private(set) var receivedAudio = false
     private(set) var frames: Int64 = 0
     private(set) var lastBuffer = 0.0
@@ -112,7 +114,10 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
     }
 
     // Automatic input comparison emits one mono stream, never one file per device.
-    func writeMono(_ data: [Float], at frame: Int) {
+    func confirmChange() { meter.report.verified += 1 }
+
+    func writeMono(_ data: [Float], at frame: Int, covered: Int = 0, missing: Int = 0,
+                   switched: Bool = false, reverted: Bool = false) {
         guard start != nil, !storageFailure, frame >= frames, !data.isEmpty,
               let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: true),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count)),
@@ -120,6 +125,12 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
         buffer.frameLength = buffer.frameCapacity
         data.withUnsafeBufferPointer { channels[0].update(from: $0.baseAddress!, count: $0.count) }
         persist(buffer, channels: channels, correction: frame - Int(frames), now: clock())
+        if frames == frame + data.count {
+            meter.report.coveredFrames += covered
+            meter.report.missingFrames += missing
+            if switched { meter.report.switches += 1 }
+            if reverted { meter.report.reversals += 1 }
+        }
     }
 
     private func persist(_ buffer: AVAudioPCMBuffer, channels: UnsafePointer<UnsafeMutablePointer<Float>>,
@@ -157,6 +168,7 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
         }
         let left = channel(0)
         let right = count == 2 ? channel(1) : left
+        if !mac { meter.add(left, gap: max(0, correction)) }
         lastBuffer = now
         let rms = max(Audio.power(left[...]), Audio.power(right[...]))
         if rms > 0.000001 { receivedAudio = true }

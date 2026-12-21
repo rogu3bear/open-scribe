@@ -66,7 +66,17 @@ struct SoundStrip: View {
     var progress: Double?
     var body: some View {
         Canvas { context, size in
-            guard !values.isEmpty else { return }
+            guard !values.isEmpty else {
+                // A recovered recording can be playable before transcription
+                // has computed the waveform. Show the actual seek range.
+                if let progress {
+                    let line = CGRect(x: 0, y: size.height / 2 - 1.5, width: size.width, height: 3)
+                    context.fill(Path(roundedRect: line, cornerRadius: 1.5), with: .color(palette.waveRemainder))
+                    let width = size.width * min(1, max(0, progress))
+                    context.fill(Path(CGRect(x: 0, y: line.minY, width: width, height: 3)), with: .color(palette.accent))
+                }
+                return
+            }
             let count = max(1, min(values.count, Int(size.width / 4)))
             let dx = size.width / Double(count)
             let maxLevel = max(values.max() ?? 1, 0.08)

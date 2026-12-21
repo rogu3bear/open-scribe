@@ -41,7 +41,8 @@ struct Reader: View {
                     Image(systemName: "waveform").font(.system(size: 31)).foregroundStyle(palette.accent)
                     Text(studio.busy ? "Working on your meeting" : "No transcript yet").font(.title2.weight(.semibold))
                     if !studio.busy {
-                        Text("Choose the recording language and try again.").foregroundStyle(palette.quiet)
+                        Text(meeting.recovered == true ? "Play the recovered audio or choose a language to transcribe it."
+                             : "Choose the recording language and try again.").foregroundStyle(palette.quiet)
                         Button("Transcription options") { editor = .retry }.buttonStyle(.borderedProminent)
                     }
                 }.frame(maxWidth: .infinity)
@@ -124,6 +125,9 @@ struct Reader: View {
         Menu {
             Button("Rename meeting…") { editor = .title }
             Button("Transcribe again…") { editor = .retry }
+            if meeting.microphoneReport != nil {
+                Button("Microphone details…") { editor = .microphone }
+            }
             Divider()
             Button("Move to Trash…", role: .destructive) { editor = .confirmDelete }
         } label: { Image(systemName: "ellipsis").frame(width: 24, height: 16) }.menuIndicator(.hidden).fixedSize().accessibilityLabel("Meeting actions").help("Meeting actions")
