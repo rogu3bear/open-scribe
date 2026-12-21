@@ -40,12 +40,9 @@ struct Microphones: Equatable, Sendable {
 
     var eligible: [Input] {
         var ids = Set<String>()
-        return ([system, builtIn].compactMap { $0 } + attached).filter { $0.local && ids.insert($0.id).inserted }
-    }
-
-    func selected(useSystem: Bool) -> Input? {
-        if useSystem, let system, system.bluetooth || system.local { return system }
-        return eligible.first
+        // A Bluetooth output or a nearby headset alone is not an input choice.
+        let devices = [system, builtIn].compactMap { $0 } + attached
+        return devices.filter { ($0.local || ($0.bluetooth && $0 == system)) && ids.insert($0.id).inserted }
     }
 
     static func current() -> Microphones {
@@ -124,10 +121,12 @@ actor Microphone: MicrophoneSource {
 
 final class MicrophoneFeed: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
     let queue: DispatchQueue
+    let bluetooth: Bool
     private let receive: @Sendable (MicrophoneFeed, CMSampleBuffer) -> Void
 
-    init(queue: DispatchQueue, receive: @escaping @Sendable (MicrophoneFeed, CMSampleBuffer) -> Void) {
+    init(queue: DispatchQueue, bluetooth: Bool, receive: @escaping @Sendable (MicrophoneFeed, CMSampleBuffer) -> Void) {
         self.queue = queue
+        self.bluetooth = bluetooth
         self.receive = receive
     }
 

@@ -50,6 +50,8 @@ import CoreAudio
 
     @MainActor static func check() async throws {
         let library = Library(root: URL(filePath: CommandLine.arguments[1]))
+        try roomNoise()
+        try routes(library)
         let meeting = Meeting(title: "Synthetic", source: "microphone.caf", language: "en-US", automaticMix: true)
         try library.save(meeting)
         var mic = [Float](), left = [Float](), right = [Float]()
@@ -110,7 +112,6 @@ import CoreAudio
         try await RoutingCheck.run(library.root)
         try await Interrupted.run(library.root)
         try await TimelineCheck.run(library.root)
-        try routes()
         print("AUDIO QUALITY PASSED")
     }
 
@@ -230,8 +231,16 @@ import CoreAudio
         old.names = [0: "Morgan"]
         old.personalNotes = "Keep"
         try library.save(old)
-        try FileManager.default.removeItem(at: library.listeningMix(old))
-        let files = [library.file(old,"meeting.json"), library.speech(old), library.file(old,old.source), library.file(old,"mac.caf")]
+        let legacy = library.file(old, "listening-v1.caf")
+        try FileManager.default.moveItem(at: library.listeningMix(old), to: legacy)
+        var manual = old
+        manual.automaticMix = false
+        guard library.needsListeningMix(old), library.audio(old) == legacy,
+              !library.needsListeningMix(manual), library.audio(manual) == legacy else {
+            throw Problem("Only automatic microphone playback should upgrade.")
+        }
+        let files = [library.file(old,"meeting.json"), library.speech(old), library.file(old,old.source),
+                     library.file(old,"mac.caf"), legacy]
         let before = try files.map { try Data(contentsOf: $0) }
         let studio = Studio(library: library, models: library.root)
         studio.seek(2.4)
@@ -247,27 +256,83 @@ import CoreAudio
         while studio.busy { try await Task.sleep(for: .milliseconds(25)) }
         let names = try FileManager.default.contentsOfDirectory(atPath: library.folder(old).path)
         guard !names.contains(where: { $0.hasPrefix("render-") }), studio.issue != nil,
-              abs(studio.playhead - 0.6) < 0.01, library.audio(old) == library.speech(old),
+              abs(studio.playhead - 0.6) < 0.01, library.audio(old) == legacy,
               try files.map({ try Data(contentsOf: $0) }) == before else { throw Problem("Cache failure lost playback.") }
-        print("CACHE FAILURE PASSED · speech and seek available, no partial renders")
+        try FileManager.default.removeItem(at: legacy)
+        guard library.audio(old) == library.speech(old) else { throw Problem("Lost speech fallback.") }
+        print("CACHE FAILURE PASSED · previous mix, speech and seek available, no partial renders")
         print("LEGACY SEEK PASSED · source, speech and meeting bytes preserved")
     }
 
-    static func routes() throws {
+    // Steady fan noise, a soft response, then the same room. Keep the
+    // response audible even though it is close to the background level.
+    static func roomNoise() throws {
+        var automatic = MeetingMix(automatic: true), manual = MeetingMix(automatic: false)
+        var seed: UInt32 = 37
+        var fan: Float = 0
+        var original = [Float](), cleaned = [Float]()
+        let silent = [Float](repeating: 0, count: MeetingMix.frames)
+        for start in stride(from: 0, to: rate * 4, by: MeetingMix.frames) {
+            let input = (start..<start+MeetingMix.frames).map { i -> Float in
+                seed = 1664525 &* seed &+ 1013904223
+                fan = fan * 0.94 + 0.002 * (Float(seed) / Float(UInt32.max) - 0.5)
+                let voice: Float = (2*rate..<3*rate).contains(i) ? 0.006 * tone(760, i) : 0
+                return fan + 0.004 * tone(120, i) + voice
+            }
+            original += input
+            cleaned += automatic.process(mic: input, left: silent, right: silent).left
+            guard manual.process(mic: input, left: silent, right: silent).left == input else {
+                throw Problem("Manual mix changed.")
+            }
+        }
+        let pause = rate..<2*rate
+        let reduction = 20 * log10(Audio.power(original[pause]) / Audio.power(cleaned[pause]))
+        let reply = amplitude(cleaned, rate, 760, 2.05, 2.95)
+        let hum = amplitude(cleaned, rate, 120, 2.05, 2.95)
+        print("Room attenuation dB", reduction, "quiet reply", reply, "simultaneous hum", hum)
+        guard reduction > 9, reply > 0.006, hum < 0.003,
+              Audio.power(cleaned[(7*rate/2)...]) < 0.0013 else {
+            throw Problem("Room tone was boosted or the quiet reply was lost.")
+        }
+
+        // A conversation can begin immediately with very soft speech.
+        // Measure the filter before automatic leveling can mask a loss.
+        let bytes = try Data(contentsOf: URL(filePath: "near.pcm"))
+        let voice = bytes.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        let scale = 0.002 / Audio.power(voice[...])
+        let soft = voice.map { $0 * scale }
+        var room = RoomNoise(), out = [Float]()
+        for i in stride(from: 0, to: soft.count, by: MeetingMix.frames) {
+            out += room.reduce(Array(soft[i..<min(soft.count, i+MeetingMix.frames)]))
+        }
+        let error = zip(out, soft).map(-)
+        let loss = 20 * log10(Audio.power(out[...]) / Audio.power(soft[...]))
+        print("Quiet opening speech dB change", loss, "error RMS", Audio.power(error[...]))
+        guard out.count == soft.count, abs(loss) < 2, Audio.power(error[...]) < 0.00085 else {
+            throw Problem("Quiet speech was mistaken for the room.")
+        }
+    }
+
+    @MainActor static func routes(_ library: Library) throws {
         let headset = Microphones.Input(id: "a", name: "Wireless", transport: kAudioDeviceTransportTypeBluetooth)
+        let lowEnergy = Microphones.Input(id: "ble", name: "LE", transport: kAudioDeviceTransportTypeBluetoothLE)
         let internalMic = Microphones.Input(id: "b", name: "Internal", transport: kAudioDeviceTransportTypeBuiltIn)
         let external = Microphones.Input(id: "c", name: "External", transport: kAudioDeviceTransportTypeUSB)
         let first = Microphones(system: headset, builtIn: internalMic)
         let second = Microphones(system: external, builtIn: internalMic)
-        guard first.selected(useSystem: false) == internalMic, first.selected(useSystem: true) == headset,
-              second.selected(useSystem: false) == external,
-              Microphones(system: headset, builtIn: nil).selected(useSystem: false) == nil,
-              Microphones(system: headset, builtIn: nil, attached: [external]).selected(useSystem: false) == external,
-              Microphones(system: nil, builtIn: nil).selected(useSystem: false) == nil else {
+        let studio = Studio(library: library)
+        studio.microphones = first
+        guard studio.input == headset, first.eligible == [headset, internalMic],
+              second.eligible == [external, internalMic],
+              Microphones(system: headset, builtIn: nil).eligible == [headset],
+              Microphones(system: lowEnergy, builtIn: nil, attached: [headset, lowEnergy]).eligible == [lowEnergy],
+              Microphones(system: nil, builtIn: internalMic, attached: [headset]).eligible == [internalMic],
+              Microphones(system: nil, builtIn: nil).eligible.isEmpty else {
             throw Problem("Incorrect microphone selection.")
         }
-        for t in [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE,
-                  kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeVirtual,
+        studio.pinnedInput = internalMic
+        guard studio.input == internalMic, !studio.compareInputs else { throw Problem("Ignored pin.") }
+        for t in [kAudioDeviceTransportTypeAggregate, kAudioDeviceTransportTypeVirtual,
                   kAudioDeviceTransportTypeUnknown, kAudioDeviceTransportTypeAirPlay,
                   kAudioDeviceTransportTypeContinuityCaptureWired, kAudioDeviceTransportTypeContinuityCaptureWireless] {
             let unsafe = Microphones.Input(id: "u", name: "Misc", transport: t)
@@ -277,8 +342,8 @@ import CoreAudio
         }
         let actual = Microphones.current()
         print("ROUTING PASSED · Bluetooth default:", actual.system?.bluetooth == true,
-              "available built-in:", actual.builtIn != nil, "automatic uses built-in:",
-              actual.builtIn != nil && actual.builtIn == actual.selected(useSystem: false))
+              "available built-in:", actual.builtIn != nil, "automatic uses Bluetooth:",
+              actual.eligible.first?.bluetooth == true)
     }
 
     static func fallback(_ library: Library) async throws {

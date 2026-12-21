@@ -12,13 +12,17 @@ import CoreAudio
     let a = TestMicrophone(), b = TestMicrophone()
     let clock = TestClock()
     var inputs = [primary, second, headset, loop]
+    var preferred = primary
+    var inventory: Microphones {
+        Microphones(system: inputs.contains(preferred) ? preferred : nil, builtIn: nil, attached: inputs)
+    }
     var muted = Set<String>()
     let library: Library
     var meeting = Meeting(title: "Adaptive", source: "microphone.caf", language: "en-US", automaticMix: true)
-    lazy var automatic = AutomaticInputs(inventory: { [unowned self] in inputs },
+    lazy var automatic = AutomaticInputs(inventory: { [unowned self] in inventory },
         mute: { [unowned self] in muted.contains($0.id) }, make: { [unowned self] input in
-            precondition(input == Self.primary || input == Self.second)
-            return input == Self.primary ? a : b
+            precondition(input == preferred || input == Self.second)
+            return input == preferred ? a : b
         })
     private(set) var capture: Capture!
     var mac: Track!
@@ -34,7 +38,8 @@ import CoreAudio
     func start(pinned: Bool = false, hold: Bool = false) async throws {
         try library.save(meeting)
         let studio = Studio(library: library)
-        if pinned { studio.pinnedInput = Self.primary }
+        studio.microphones = inventory
+        if pinned { studio.pinnedInput = preferred }
         guard studio.compareInputs == !pinned else { throw Problem("Manual mic ignored.") }
         studio.source = .microphone
         guard !studio.compareInputs else { throw Problem("Mic only opened a comparison.") }
@@ -43,7 +48,8 @@ import CoreAudio
                           clock: { [clock] in clock.time.withLock { $0 } })
         mac = capture.makeMacTrack(in: library.folder(meeting))
         guard await a.attempts.isEmpty, await b.attempts.isEmpty else { throw Problem("Opened before Start.") }
-        try await capture.begin(in: library.folder(meeting), source: .automatic, input: Self.primary, mac: mac)
+        guard let input = studio.input else { throw Problem("Missing starting mic.") }
+        try await capture.begin(in: library.folder(meeting), source: .automatic, input: input, mac: mac)
         _ = capture.poll()
         if !hold { try await settled() }
     }
@@ -101,7 +107,7 @@ import CoreAudio
         let state = capture.poll()
         guard !state.shouldStop else { throw Problem("Unexpected end during comparison.") }
         if wait { try await settled() }
-        let label = state.device ?? Self.primary.name
+        let label = state.device ?? preferred.name
         if route.last != label { route.append(label); switches.append(here / 2400) }
     }
 
@@ -158,6 +164,7 @@ import CoreAudio
     }
 
     static func run(_ root: URL) async throws {
+        try await bluetooth(root)
         try await report(root)
         try await quality(root)
         try await fade(root, at: 16)
@@ -170,6 +177,45 @@ import CoreAudio
         try await lifecycle(root)
         try await speech(root)
         print("AUTOMATIC INPUT PASSED")
+    }
+
+    private static func bluetooth(_ root: URL) async throws {
+        let near = (0..<size).map(voice)
+        for pinned in [false, true] {
+            let s = Rig(root)
+            s.preferred = Rig.headset
+            s.inputs = [Rig.second, Rig.headset, Rig.loop]
+            try await s.start(pinned: pinned)
+            for _ in 0..<24 { try await s.block(near, silent, silent) }
+            let samples = try await s.finish()
+            guard await s.a.attempts == [Rig.headset], s.route == ["Headset"],
+                  samples.prefix(size).elementsEqual(near),
+                  try s.library.load().meetings.first?.microphoneReport?.bluetoothFrames == samples.count else {
+                throw Problem("The system headset was skipped or its recorded duration was wrong.")
+            }
+        }
+        let lost = Rig(root)
+        lost.preferred = Rig.headset
+        lost.inputs = [Rig.headset, Rig.second]
+        try await lost.start()
+        for _ in 0..<40 { try await lost.block(near, near, silent) }
+        lost.inputs = [Rig.second]
+        for _ in 0..<30 { try await lost.block(nil, near, silent) }
+        _ = try await lost.finish()
+        guard lost.route == ["Headset", "USB"], lost.meeting.microphoneReport?.bluetoothFrames == 40 * size else {
+            throw Problem("Headset disconnect interrupted recording or counted spare audio as Bluetooth.")
+        }
+        let failed = Rig(root)
+        failed.preferred = Rig.headset
+        failed.inputs = [Rig.headset, Rig.second]
+        await failed.a.unplug()
+        try await failed.start()
+        for _ in 0..<10 { try await failed.block(nil, near, silent) }
+        _ = try await failed.finish()
+        guard failed.route == ["USB"], failed.meeting.microphoneReport?.bluetoothFrames == 0 else {
+            throw Problem("Failed Bluetooth open was treated as recorded audio.")
+        }
+        print("BLUETOOTH PASSED · automatic, pinned, failed start, disconnect, counted only saved frames")
     }
 
     private static func report(_ root: URL) async throws {

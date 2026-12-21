@@ -10,6 +10,7 @@ struct MeetingMix {
     private var headroom: Float = 1
     private var hold = 0
     private var echo = EchoReference()
+    private var room = RoomNoise()
     private var filter = SpeechFilter()
     let automatic: Bool
 
@@ -32,7 +33,7 @@ struct MeetingMix {
         let count = mic.count
         precondition(count > 0 && count <= Self.frames && left.count == count && right.count == count)
         let mac = zip(left, right).map { ($0 + $1) * 0.5 }
-        let clean = automatic ? echo.subtract(mic: mic, mac: mac) : mic
+        let clean = automatic ? room.reduce(echo.subtract(mic: mic, mac: mac)) : mic
         let x = Audio.power(clean[...]), y = Audio.power(mac[...])
         var micTarget: Float = 1, macTarget: Float = 1
         if automatic {

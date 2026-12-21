@@ -78,10 +78,7 @@ import UniformTypeIdentifiers
     var source: AudioSource = .automatic
     var microphones = Microphones(system: nil, builtIn: nil)
     var pinnedInput: Microphones.Input?
-    var input: Microphones.Input? {
-        if let pinnedInput { return pinnedInput }
-        return microphones.selected(useSystem: false)
-    }
+    var input: Microphones.Input? { pinnedInput ?? microphones.eligible.first }
     var compareInputs: Bool { source == .automatic && pinnedInput == nil }
 
     func refreshInputs() {
@@ -89,7 +86,7 @@ import UniformTypeIdentifiers
         let available = Microphones.current()
         if available != microphones {
             microphones = available
-            if let pinnedInput, let same = (available.eligible + [available.system].compactMap { $0 })
+            if let pinnedInput, let same = available.eligible
                 .first(where: { $0.id == pinnedInput.id && $0.transport == pinnedInput.transport }) {
                 self.pinnedInput = same
             }
