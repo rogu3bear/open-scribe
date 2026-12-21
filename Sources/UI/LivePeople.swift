@@ -70,10 +70,14 @@ struct LiveTurns: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Live transcript").font(.headline)
-                Text("Draft").foregroundStyle(palette.quiet)
+                ViewThatFits {
+                    Text("Live transcript · Draft").font(.headline).fixedSize()
+                    Text("Live draft").font(.headline).fixedSize()
+                    Text("Draft").font(.headline)
+                }
                 Spacer()
-                Toggle("Follow", isOn: $follow).toggleStyle(.checkbox)
+                Toggle("Follow", isOn: $follow).toggleStyle(.checkbox).fixedSize()
+                CopyTranscript { live.transcript }.disabled(live.turns.isEmpty)
             }.padding(16)
             if let issue = live.issue {
                 Text(issue).foregroundStyle(palette.quiet).padding(.horizontal, 16)

@@ -12,6 +12,8 @@ Unzip `dist/Open Scribe.zip` and open **Open Scribe.app**. Local builds use ad h
 4. Play a timecode or drag across the waveform. Select a speaker name to rename all their turns. A question mark marks a possible name from an English introduction. Check the spelling and choose **Save** to use it in the transcript and exports. Select a pencil to edit words or assign a turn to another speaker. Change the speaker count and choose **Transcribe again** to replace a transcript. Before replacing a transcript, Open Scribe saves the previous version with its corrections and generated notes as a `previous-*.json` file in the meeting folder. Personal notes remain in the new version.
 5. Use **Notes** to add personal notes or generate a draft with Apple Intelligence. Verify generated claims, assignments and timestamps against the recording. Export plain text, Markdown with notes, or SRT subtitles. **Export → Show audio in Finder** reveals the saved source folder.
 
+Use **Copy All** in a saved transcript to copy every passage with timestamps and speaker labels, even when filters are active. During recording, **Copy All** includes the entire draft so far, including older passages outside the live view. Suggested names carry a question mark. The draft history stays in memory until recording stops.
+
 ### Live speakers
 
 During recording, the transcript and **Speakers** panel use matching numbers. The panel highlights the latest speaker and estimates talk time and word count from timed speech. Only people who speak can appear. Turn off **Follow** to read back through the most recent 100 passages. Totals cover the entire session.

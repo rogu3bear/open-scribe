@@ -13,6 +13,26 @@ struct LiveTranscript: Sendable {
     var people = [Person]()
     var turns = [Turn]()
     var issue: String?
+
+    // Page older turns in memory so a draft update only copies a small
+    // tail. Build the full text lazily when the user asks to copy it.
+    private(set) var pages = [[Turn]]()
+
+    mutating func append(_ turn: Turn) {
+        turns.append(turn)
+        if turns.count > 100 {
+            if (pages.last?.count ?? 100) >= 100 { pages.append([]) }
+            pages[pages.count - 1].append(turns.removeFirst())
+        }
+    }
+
+    var transcript: String {
+        (pages + [turns]).joined().map { turn in
+            let person = people[turn.voice]
+            let label = person.name.map { "\($0)?" } ?? person.label
+            return "[\(clockText(turn.start))] \(label): \(turn.text)"
+        }.joined(separator: "\n\n")
+    }
 }
 
 // Only finalized results advance this state. Rebuild each volatile preview
@@ -95,7 +115,6 @@ struct LiveSpeakers {
             let ambiguous = profiles.indices.contains { $0 != i && !profiles[$0].names.isDisjoint(with: names) }
             snapshot.people[i].name = names.count == 1 && !ambiguous ? names.first : nil
         }
-        snapshot.turns.append(Turn(start: phrase.start, end: phrase.end, voice: id, text: text))
-        if snapshot.turns.count > 100 { snapshot.turns.removeFirst() }
+        snapshot.append(Turn(start: phrase.start, end: phrase.end, voice: id, text: text))
     }
 }

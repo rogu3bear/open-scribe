@@ -420,6 +420,14 @@ import Foundation
             live.add(Phrase(start: Double(i), end: Double(i+1), text: "Again."), side: -1, vector: nil, english: true)
         }
         precondition(live.snapshot.turns.count == 100 && live.snapshot.people[2].seconds == 107)
+        let savedDraft = live.snapshot
+        for i in 115..<315 {
+            live.add(Phrase(start: Double(i), end: Double(i+1), text: "Line \(i)"), side: -1, vector: nil, english: true)
+        }
+        let lines = live.snapshot.transcript.components(separatedBy: "\n\n")
+        precondition(lines.count == 309 && lines.first == "[00:00] Speaker 1: My name is Ada.")
+        precondition(lines.last == "[05:14] Speaker 3: Line 314" && !lines.contains { $0.contains("Wrong words") })
+        precondition(savedDraft.transcript.components(separatedBy: "\n\n").count == 109)
         print("LIVE STATS PASSED · revisions, names, shared channel, recurring voices, confidence and totals")
     }
 

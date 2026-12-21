@@ -99,6 +99,9 @@ struct Reader: View {
                 }.font(.subheadline).foregroundStyle(palette.quiet)
             }
             Spacer(minLength: 0)
+            if !meeting.turns.isEmpty && !studio.notesPage {
+                CopyTranscript { meeting.transcript }
+            }
         }
         .padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 18).disabled(studio.busy)
         .toolbar {
@@ -111,8 +114,7 @@ struct Reader: View {
     @ViewBuilder private var actions: some View {
         Menu {
             Button("Copy transcript") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(meeting.transcript, forType: .string)
+                if !CopyTranscript.write(meeting.transcript, to: .general) { NSSound.beep() }
             }.disabled(meeting.turns.isEmpty)
             Button("Save as text…") { studio.export("txt") }.disabled(meeting.turns.isEmpty)
             Button("Save as Markdown…") { studio.export("md") }.disabled(meeting.turns.isEmpty)
