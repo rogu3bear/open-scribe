@@ -109,6 +109,7 @@ import CoreAudio
         try await RecoveryCheck.run(library.root)
         try await RoutingCheck.run(library.root)
         try await Interrupted.run(library.root)
+        try await TimelineCheck.run(library.root)
         try routes()
         print("AUDIO QUALITY PASSED")
     }

@@ -23,7 +23,8 @@ compile_swift() {
 
     case "$target" in
         App) flags+=(-O) ;;
-        Audio) files+=("$src"/Checks/Audio/*.swift) ;;
+        # Exercise the two-hour timeline with the same optimization as the app.
+        Audio) flags+=(-O); files+=("$src"/Checks/Audio/*.swift) ;;
         Pipeline|Render) files+=("$src/Checks/$target.swift" "$src/Checks/Titles.swift") ;;
         Reader) flags+=(-O); files+=("$src/Checks/ReaderPerformance.swift") ;;
         *) echo "Unknown Swift target: $target" >&2; return 1 ;;

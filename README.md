@@ -24,13 +24,19 @@ Leave the source and microphone on **Automatic** to let Open Scribe choose the c
 
 Choose **Only** beside a microphone to pin it. A Bluetooth system microphone requires an explicit **System** choice and can affect headphone sound. Automatic excludes Bluetooth, phone, virtual and aggregate inputs. It never changes the system input or output. The two manual source modes use a single microphone. A manual selection lasts for this app session.
 
-The window and menu show the microphone in use. **Waiting for** means no microphone signal has arrived yet. A quiet or muted input that keeps delivering buffers stays selected. Muting a different application does not mute Open Scribe. Use a pinned input if you need to limit recording to a particular microphone.
+The window and menu show the microphone in use. **Waiting for** means no microphone signal has arrived yet. Automatic checks the next four seconds after a quality switch. If the same voice becomes much fainter or less clear on the new mic, it can switch back promptly. It avoids choosing the rejected mic again for eight seconds unless audio drops out. Silence, a known mute or a difference in volume alone won’t trigger a switch. Muting another application does not mute Open Scribe. Pin an input to limit recording to that microphone.
+
+After stopping, open **Meeting actions → Microphone details** to check the saved microphone track. The clarity estimate counts 50 ms windows of voice-like sound with a steady pitch, low noise and enough volume. It needs at least a second of voice-like sound and can’t tell which words were audible. The report separates very quiet speech, possible clipping, gaps and time covered by another mic. It stores counts with the meeting, without device names, voice samples or a history of switches.
 
 ### Interruptions
 
 If a microphone disconnects, an alternative that recently picked up the same speech can cover the interruption. When the first mic cannot start, Automatic tries another eligible local mic. If the selected mic disappears or sends no buffers for three seconds, Automatic can recover on another local input after hearing clear speech. It continues to retry missing devices. A pinned input retries only that device. Mac audio continues in the same meeting. If Mac audio drops out, the microphone continues.
 
 **Go to gap** jumps to a recorded interruption. Missing samples cannot be recreated. The other track keeps its timing and gap markers stay out of exports. When all sources stop delivering buffers for 15 seconds, the app saves the available audio and stops. A file write failure ends the affected track without retrying the device.
+
+If Open Scribe quits unexpectedly, reopen it to check for unfinished recordings. A recovered meeting shows which audio survived. You can play it immediately or choose **Transcription options**. Reopening never restarts capture. A typed title stays in place. A blank title can still pick up the topic after transcription.
+
+New recordings start with a local `recording.json` draft. Every five seconds the app attempts to update the frame counts and recent gaps. Recovery uses the complete frames available in the original tracks, even if the last checkpoint is older. It skips active recordings and any folder with a `meeting.json`, including older or damaged documents. It can also recognize a UUID folder containing only `microphone.caf`, `mac.caf` or both. Unreadable drafts and recordings with no usable track stay on disk. Audio that never reached storage and the latest gap details can be lost.
 
 The waveform in the Mac menu bar lets you choose the source, start or stop a recording and reopen the window. Closing the window leaves the menu available. Choose **Quit Open Scribe** to exit. The recording view shows recent signal on each source. Quiet sources are still captured.
 
@@ -51,8 +57,8 @@ Apple Speech provides time-indexed text. Open Scribe compares Core ML voice embe
 | Directory | What lives here |
 | --- | --- |
 | `Sources/App` | The `OpenScribe.swift` entry point, window and menu commands, and the `Studio` session controller |
-| `Sources/Audio` | Device discovery and sessions, input selection, capture, track files, and live and saved mixes |
-| `Sources/Meetings` | Meeting records, titles, export text and the on-disk library |
+| `Sources/Audio` | Devices, input selection, capture, microphone measurements, track readers and writers, live and saved mixes |
+| `Sources/Meetings` | Meeting records, titles, exports, the on-disk library and recovery of interrupted recordings |
 | `Sources/Transcription` | Live captions, transcription, speaker identification and generated notes |
 | `Sources/UI` | Workspace, reader, edit sheets, theme and waveform |
 | `Checks` | Synthetic test programs, including capture and routing checks under `Audio`, and the isolated installer rehearsal |
@@ -93,7 +99,11 @@ Run `Scripts/audio-check.sh`, `Scripts/pipeline.sh` and `Scripts/reader-check.sh
 
 The reader check uses a fresh synthetic library and invisible windows. It measures loading, offscreen scroll and layout steps, and repeated filtering versus cached reads. These timings exclude live audio and onscreen frame presentation. The render check also verifies both editor accessibility labels on the native text areas.
 
-The synthetic capture checks exercise concurrent inputs with different callback sizes and offsets, speech matching, clipping, noise, echo, mute, hot-plug, failed starts, dropped microphone buffers, reconnection to a pinned input, continuous Mac audio, gaps beyond 30 seconds, interrupted writes and stopping during retries. Other fixtures exercise transcription, speaker grouping, persistence, editing, seeking, cancellation and a two-source audio mix. Apple Intelligence generated notes in early runs, then returned a model service error on repeat trials. These checks use synthetic sample buffers for microphone and Mac audio and verify that live text arrives before stop. They do not exercise a live call, hardware recording, permission prompts, foreground launch, full-length meetings or notarized installation.
+The synthetic capture checks exercise concurrent inputs with different callback sizes and offsets, matching speech, faint replies, clipping, noise, echo, mute, hot-plug, failed starts, dropped buffers, reconnection, continuous Mac audio, gaps beyond 30 seconds and stopping during retries. A child process writes synthetic tracks and exits by SIGKILL before finalization. Checks cover active writers, partial files, independent track loss, failed publication, seeking, cancellation, reopening and transcription.
+
+The accelerated two-hour check sends every 50 ms block through the mic meter and live mixer, checks timed markers and drains the bounded speech stream. A separate sparse CAF tests duration and the last block with limited disk use. Run the audio check on a volume with sparse file support. This does not test two hours of device clocks, continuous disk writes or transcription.
+
+Other fixtures exercise speaker grouping, editing and live text before stop. Apple Intelligence generated notes in early runs, then returned a model service error on repeat trials. Automated checks exclude live calls, hardware recording, permission prompts, foreground launch and notarized installation.
 
 ### Model credits
 
