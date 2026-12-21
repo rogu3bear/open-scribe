@@ -92,7 +92,7 @@ import UniformTypeIdentifiers
             }
         }
     }
-    var liveText = ""
+    var live = LiveTranscript()
     var editing = false
     var title = ""
     var canCancel = false
@@ -177,15 +177,20 @@ import UniformTypeIdentifiers
         elapsed = 0
         meter = Array(repeating: 0, count: 100)
         signal = RecordingStatus()
-        liveText = ""
+        live = LiveTranscript()
         issue = nil
         let capture = Capture(automatic: compareInputs ? AutomaticInputs() : nil)
         Task { [self] in
             do {
                 try prepareRecording(m, requestedMac: source != .microphone)
-                try await capture.start(in: library.folder(m), source: source, input: input, language: m.language) { [weak self] text in
+                try await capture.start(in: library.folder(m), source: source, input: input, language: m.language, models: models) { [weak self] preview in
                     Task { @MainActor in
-                        if self?.selectedID == m.id, self?.recording == true { self?.liveText = text }
+                        guard let self, self.selectedID == m.id, self.recording else { return }
+                        if preview.turns.isEmpty, let error = preview.issue {
+                            self.live.issue = error
+                        } else {
+                            self.live = preview
+                        }
                     }
                 }
                 didStart(capture)
@@ -231,7 +236,7 @@ import UniformTypeIdentifiers
     func stop() {
         guard recording, let capture = session, var m = selected else { return }
         recording = false
-        liveText = ""
+        live = LiveTranscript()
         savingAudio = true
         work = "Saving audio…"
         let saved = capture.finish()

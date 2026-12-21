@@ -297,7 +297,13 @@ import SwiftUI
         try render("notes")
         studio.source = .automatic
         studio.signal = RecordingStatus(mic: .active, mac: .quiet, device: "USB Microphone")
-        studio.liveText = meeting.turns.prefix(3).map(\.text).joined(separator: " ")
+        studio.live = LiveTranscript(people: [
+            .init(id: 0, words: 104, seconds: 44, confidence: 91, name: "Morgan"),
+            .init(id: 1, words: 64, seconds: 28, confidence: 86),
+            .init(id: 2, words: 13, seconds: 5)
+        ], turns: meeting.turns.prefix(3).enumerated().map { i, turn in
+            Turn(start: 54 + Double(i * 10), end: 63 + Double(i * 10), voice: i, text: turn.text)
+        })
         studio.recording = true
         studio.elapsed = 82
         studio.meter = Array(meeting.levels.prefix(100))

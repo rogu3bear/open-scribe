@@ -21,6 +21,39 @@ enum Intelligence {
         }
     }
 
+    static func split(_ result: SpeechTranscriber.Result, duration: Double, sources: SourceMap) -> [Phrase] {
+        var phrases = [Phrase]()
+        var active: Phrase?
+        var lastSource = 0
+        var untimed = ""
+        for run in result.text.runs {
+            let part = String(result.text[run.range].characters)
+            guard let time = run.audioTimeRange, time.start.seconds.isFinite, time.end.seconds.isFinite else {
+                if active != nil { active?.text += part } else { untimed += part }
+                continue
+            }
+            let end = min(time.end.seconds, duration)
+            let start = sources.wordOnset(start: max(0, time.start.seconds), end: end)
+            let source = sources.dominant(start: start, end: end)
+            let switched = source != 0 && lastSource == -source
+            if let current = active, current.shouldSplit(before: start, through: end, switched: switched) {
+                phrases.append(current)
+                active = nil
+                lastSource = 0
+            }
+            if source != 0 { lastSource = source }
+            if active == nil { active = Phrase(start: start, end: end, text: untimed) }
+            active?.text += part
+            active?.end = end
+            untimed = ""
+        }
+        if let active { phrases.append(active) }
+        else if !untimed.isEmpty {
+            phrases.append(Phrase(start: result.range.start.seconds, end: min(result.range.end.seconds, duration), text: untimed))
+        }
+        return phrases
+    }
+
     static func phrases(audio: URL, language: String, sources: SourceMap = SourceMap(), progress: @escaping @Sendable (String) -> Void) async throws -> [Phrase] {
         let module = try await transcriber(language)
         let analyzer = SpeechAnalyzer(modules: [module])
@@ -31,34 +64,7 @@ enum Intelligence {
             for try await result in module.results where result.isFinal {
                 try Task.checkCancellation()
                 progress("Transcribing · \(clockText(result.range.end.seconds)) of \(clockText(duration))")
-                var active: Phrase?
-                var lastSource = 0
-                var untimed = ""
-                for run in result.text.runs {
-                    let part = String(result.text[run.range].characters)
-                    guard let time = run.audioTimeRange, time.start.seconds.isFinite, time.end.seconds.isFinite else {
-                        if active != nil { active?.text += part } else { untimed += part }
-                        continue
-                    }
-                    let end = min(time.end.seconds, duration)
-                    let start = sources.wordOnset(start: max(0, time.start.seconds), end: end)
-                    let source = sources.dominant(start: start, end: end)
-                    let switched = source != 0 && lastSource == -source
-                    if let current = active, current.shouldSplit(before: start, through: end, switched: switched) {
-                        phrases.append(current)
-                        active = nil
-                        lastSource = 0
-                    }
-                    if source != 0 { lastSource = source }
-                    if active == nil { active = Phrase(start: start, end: end, text: untimed) }
-                    active?.text += part
-                    active?.end = end
-                    untimed = ""
-                }
-                if let active { phrases.append(active) }
-                else if !untimed.isEmpty {
-                    phrases.append(Phrase(start: result.range.start.seconds, end: min(result.range.end.seconds, duration), text: untimed))
-                }
+                phrases += split(result, duration: duration, sources: sources)
             }
             return phrases.compactMap {
                 var part = $0

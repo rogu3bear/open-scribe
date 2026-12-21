@@ -36,7 +36,7 @@ enum TimelineCheck {
             // Stay one second behind the producer, inside the 50-block queue.
             let through = i == blocks - 1 ? blocks : i + 1 - 20
             while received < through {
-                guard let audio = await stream.next(), audio.count == 800 else { throw Problem("Short live timeline.") }
+                guard let audio = await stream.next()?.samples, audio.count == 800 else { throw Problem("Short live timeline.") }
                 if received % 1200 == 0 || received == blocks - 1 {
                     guard AudioQuality.amplitude(audio, 16000, 400, 0.01, 0.05) > 0.045,
                           AudioQuality.amplitude(audio, 16000, 1000, 0.01, 0.05) > 0.06 else {

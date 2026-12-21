@@ -135,7 +135,7 @@ import CoreAudio
         let live = LiveMixer()
         let feed = Task { [stream = live.blocks.stream] () -> [Float] in
             var data = [Float]()
-            for await block in stream { data += block }
+            for await block in stream { data += block.samples }
             return data
         }
         for i in stride(from: 0, to: mic.count, by: 1200) {

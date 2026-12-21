@@ -84,18 +84,22 @@ struct Meeting: Codable, Identifiable, Sendable {
     // or exported until a person confirms the spelling and attribution.
     var suggestedNames: [Int: String] {
         guard language.hasPrefix("en"), names.count < voices.count else { return [:] }
-        let intro = #/(?:^|[.!?]\s+)(?i:(?:(?:hi|hello|hey)(?: everyone| there)?[,!.]?\s+)?(?:my name(?: is|['’]s)|i['’]m|i am|this is|you can call me))\s+(\p{Lu}[\p{L}’'-]+(?:\s+\p{Lu}[\p{L}’'-]+){0,2})(?=$|[,.!?]|\s+(?i:from|with|and|here|speaking|on)\b)/#
         var found = [Int: Set<String>]()
         for turn in turns where names[turn.voice] == nil {
-            for match in turn.text.matches(of: intro) {
-                let value = String(match.1)
-                guard !["I", "OK", "Here", "Ready", "Sorry", "Good", "Fine", "Great", "Back", "Going", "Not", "The"].contains(value) else { continue }
+            for value in Self.introductions(turn.text) {
                 found[turn.voice, default: []].insert(value)
             }
         }
         let unique = found.compactMapValues { $0.count == 1 ? $0.first : nil }
         return unique.filter { id, value in
             !names.values.contains(value) && !unique.contains { $0.key != id && $0.value == value }
+        }
+    }
+
+    static func introductions(_ text: String) -> [String] {
+        let intro = #/(?:^|[.!?]\s+)(?i:(?:(?:hi|hello|hey)(?: everyone| there)?[,!.]?\s+)?(?:my name(?: is|['’]s)|i['’]m|i am|this is|you can call me))\s+(\p{Lu}[\p{L}’'-]+(?:\s+\p{Lu}[\p{L}’'-]+){0,2})(?=$|[,.!?]|\s+(?i:from|with|and|here|speaking|on)\b)/#
+        return text.matches(of: intro).map { String($0.1) }.filter {
+            !["I", "OK", "Here", "Ready", "Sorry", "Good", "Fine", "Great", "Back", "Going", "Not", "The"].contains($0)
         }
     }
 

@@ -20,6 +20,7 @@ import Foundation
         let root = URL(filePath: CommandLine.arguments[1])
         let library = Library(root: root)
         try checkNamesAndVoices()
+        checkLiveStats()
         checkInterruptions()
         checkSharedChannel()
         try await checkStereo(library)
@@ -56,6 +57,16 @@ import Foundation
         for (i, part) in parts.enumerated() {
             print(part.start, part.end, part.text, embeddings.map { String(format: "%.2f", Voices.cosine(embeddings[i], $0)) })
         }
+        var sameChannel = LiveSpeakers()
+        for (part, vector) in zip(parts, embeddings) {
+            sameChannel.add(part, side: 1, vector: vector, english: true)
+        }
+        let single = ProcessInfo.processInfo.environment["SECOND_VOICE"] == "Samantha"
+        guard sameChannel.snapshot.turns.map(\.voice) == (single ? [0,0,0,0] : [0,1,0,1]),
+              sameChannel.snapshot.people.allSatisfy({ $0.confidence != nil }) else {
+            throw Problem("Live voice matching lost a recurring speaker on one channel.")
+        }
+        print("LIVE VOICES PASSED · same-channel assignments", sameChannel.snapshot.turns.map(\.voice))
         m.turns = try voices.label(parts, audio: audio, count: 0) { _ in }
         print(m.transcript)
         print("Notes availability", Intelligence.availability ?? "available")
@@ -373,13 +384,34 @@ import Foundation
         }
     }
 
+    static func checkLiveStats() {
+        var live = LiveSpeakers()
+        live.add(Phrase(start: 0, end: 2, text: "My name is Ada."), side: 1, vector: [1,0], english: true)
+        var draft = live
+        draft.add(Phrase(start: 3, end: 4, text: "Wrong words."), side: 1, vector: [1,0], english: true)
+        precondition(draft.snapshot.people[0].words == 6 && live.snapshot.people[0].words == 4)
+        live.add(Phrase(start: 3, end: 5, text: "Thanks, Ada."), side: 1, vector: [0,1], english: true)
+        live.add(Phrase(start: 6, end: 7, text: "Welcome!"), side: 1, vector: [0.8,0.6], english: true)
+        let people = live.snapshot.people
+        precondition(people.count == 2 && people[0].name == "Ada" && people[1].name == nil)
+        precondition(people[0].seconds == 3 && people[0].words == 5 && people[0].confidence == 80)
+        precondition(people[1].seconds == 2 && people[1].words == 2 && people[1].confidence == nil)
+        live.add(Phrase(start: 8, end: 10, text: "I'm Ada."), side: -1, vector: [1,0], english: true)
+        precondition(live.snapshot.people.count == 3 && live.snapshot.people.allSatisfy { $0.name == nil })
+        for i in 10..<115 {
+            live.add(Phrase(start: Double(i), end: Double(i+1), text: "Again."), side: -1, vector: nil, english: true)
+        }
+        precondition(live.snapshot.turns.count == 100 && live.snapshot.people[2].seconds == 107)
+        print("LIVE STATS PASSED · revisions, names, shared channel, recurring voices, confidence and totals")
+    }
+
     static func checkLive(_ root: URL) async throws {
         let samples = try speechSamples(root)
         try checkSimultaneousSpeech(samples)
         let mixer = LiveMixer()
-        let events = AsyncStream.makeStream(of: String.self)
+        let events = AsyncStream.makeStream(of: LiveTranscript.self)
         let task = Task { [stream = mixer.blocks.stream] in
-            try await LiveSpeech.listen(stream, language: "en-US") {
+            try await LiveSpeech.listen(stream, language: "en-US", models: URL(filePath: CommandLine.arguments[2])) {
                 events.continuation.yield($0)
             }
         }
@@ -390,13 +422,21 @@ import Foundation
         }
         events.continuation.finish()
         var drafts = [String]()
-        for await draft in events.stream { drafts.append(draft.lowercased()) }
+        var split = false
+        for await draft in events.stream {
+            drafts.append(draft.turns.map(\.text).joined(separator: " ").lowercased())
+            if let first = draft.turns.first(where: { $0.text.lowercased().contains("budget") }),
+               let second = draft.turns.first(where: { $0.text.lowercased().contains("friday") }),
+               first.voice != second.voice, draft.people.count >= 2,
+               draft.people.allSatisfy({ $0.words > 0 && $0.seconds > 0 }) { split = true }
+        }
         mixer.finish()
         try await task.value
         guard drafts.contains(where: { $0.contains("budget") }),
               drafts.contains(where: { $0.contains("friday") }) else {
             throw Problem("Missing live speech before stop: " + (drafts.last ?? "none"))
         }
+        guard split else { throw Problem("Live speakers did not separate before Stop.") }
         print("LIVE PREVIEW PASSED ·", drafts.count, "updates before stop, mic and Mac text")
     }
 

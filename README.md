@@ -8,9 +8,15 @@ Unzip `dist/Open Scribe.zip` and open **Open Scribe.app**. Local builds use ad h
 
 1. Open **Settings**. Choose the language spoken in the meeting. Install the speech language from Apple if needed. English (US) is the default. Choose automatic speaker grouping or specify a count from one to eight.
 2. Ask participants before recording. **Automatic (mic + Mac)** saves each source separately. It reduces steady room noise and echoes in the mic, gently raises quiet voices and limits peaks. If Mac capture cannot start, a warning tells you that only the microphone is recording. **Microphone only** excludes Mac audio. **Microphone + Mac audio** requires Mac capture at startup and skips automatic leveling, noise reduction and echo reduction. Mac sound can include other apps and notifications. The app requests audio only, through macOS Screen & System Audio Recording access.
-3. Choose **Stop and transcribe**. For an existing recording, choose **Import recording** or drop one local file onto the window. Open Scribe copies the original and uses the first decodable audio track. Live text is a rolling draft from the installed speech model. Open Scribe transcribes the complete audio and assigns speakers after you stop or import.
+3. Choose **Stop and transcribe**. For an existing recording, choose **Import recording** or drop one local file onto the window. Open Scribe copies the original and uses the first decodable audio track. The live transcript is a draft. Open Scribe transcribes the complete audio and checks speaker assignments again after you stop or import.
 4. Play a timecode or drag across the waveform. Select a speaker name to rename all their turns. A question mark marks a possible name from an English introduction. Check the spelling and choose **Save** to use it in the transcript and exports. Select a pencil to edit words or assign a turn to another speaker. Change the speaker count and choose **Transcribe again** to replace a transcript. Before replacing a transcript, Open Scribe saves the previous version with its corrections and generated notes as a `previous-*.json` file in the meeting folder. Personal notes remain in the new version.
 5. Use **Notes** to add personal notes or generate a draft with Apple Intelligence. Verify generated claims, assignments and timestamps against the recording. Export plain text, Markdown with notes, or SRT subtitles. **Export → Show audio in Finder** reveals the saved source folder.
+
+### Live speakers
+
+During recording, the transcript and **Speakers** panel use matching numbers. The panel highlights the latest speaker and estimates talk time and word count from timed speech. Only people who speak can appear. Turn off **Follow** to read back through the most recent 100 passages. Totals cover the entire session.
+
+A question mark marks a suggested name from a direct English introduction. Confidence is the average similarity of repeated voice samples to the speaker’s local voice profile, expressed on a 0–100 scale. **Learning** means there is no comparison yet. The score cannot verify a person's identity or the spelling of a name. Short replies, similar voices and overlapping speech may be misattributed. Live estimates and voice profiles stay in memory for this recording. Review the final transcript to confirm names.
 
 ### Meeting titles
 
