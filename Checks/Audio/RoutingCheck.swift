@@ -158,6 +158,7 @@ import CoreAudio
     }
 
     static func run(_ root: URL) async throws {
+        try await report(root)
         try await quality(root)
         try await stability(root)
         try await dropout(root)
@@ -166,6 +167,38 @@ import CoreAudio
         try await lifecycle(root)
         try await speech(root)
         print("AUTOMATIC INPUT PASSED")
+    }
+
+    private static func report(_ root: URL) async throws {
+        let s = Rig(root)
+        try await s.start()
+        for i in 0..<40 {
+            var input = (i*size..<(i+1)*size).map(voice)
+            if i == 4 { input[0] = 1; input[1] = -1 }
+            let absent = i == 15 || i == 26
+            try await s.block(absent ? nil : input, i == 26 ? nil : input, silent)
+        }
+        _ = try await s.finish()
+        let json = try Data(contentsOf: s.library.file(s.meeting, "meeting.json"))
+        let object = try JSONSerialization.jsonObject(with: json) as? [String: Any]
+        guard let counts = object?["microphoneReport"] as? [String: Int],
+              try JSONEncoder().encode(counts).count < 512,
+              let saved = try s.library.load().meetings.first?.microphoneReport,
+              saved.clippedFrames == 2, saved.missingFrames == size, saved.coveredFrames == size,
+              saved.switches == 0, saved.clearWindows >= 35 else {
+            throw Problem("Expected two clipped samples, one covered block and one missing block in the saved meeting.")
+        }
+        let fixed = Rig(root)
+        try await fixed.start(pinned: true)
+        let soft = (0..<size).map { voice($0) * 0.03 }
+        for i in 0..<30 { try await fixed.block(i < 20 ? silent : soft, nil, silent) }
+        _ = try await fixed.finish()
+        guard let report = fixed.meeting.microphoneReport, report.voiceWindows == 10,
+              report.quietWindows == 10, report.clearWindows == 0,
+              report.missingFrames == 0, report.switches == 0 else {
+            throw Problem("Pinned quiet speech or intentional silence misclassified.")
+        }
+        print("MIC REPORT PASSED · 2 clipped samples · 2400 covered · 2400 missing · silence distinct from quiet speech")
     }
 
     private static func quality(_ root: URL) async throws {

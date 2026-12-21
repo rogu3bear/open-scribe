@@ -55,6 +55,7 @@ struct Meeting: Codable, Identifiable, Sendable {
     var personalNotes: String?
     var warning = ""
     var gaps: [AudioGap]?
+    var microphoneReport: MicrophoneReport?
     var hasMacAudio: Bool?
 
     static func recording(title: String, language: String, automaticMix: Bool) -> Meeting {

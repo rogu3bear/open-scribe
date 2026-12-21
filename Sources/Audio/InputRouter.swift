@@ -4,7 +4,7 @@ import Accelerate
 // Compare the same 50 ms of sound at both mics. Amplitude is only an
 // activity threshold. Clipping, broadband noise, periodicity and leakage
 // from the Mac determine whether an alternative sounds clearer.
-private struct SpeechQuality {
+struct SpeechQuality {
     let band: [Float]
     let score, voiced, power, echo: Float
 
@@ -291,7 +291,7 @@ final class InputRouter: @unchecked Sendable {
                 for block in evidence.dropLast() where block.index > lastPrimary {
                     let frame = block.index * Self.size
                     if frame >= output.frames {
-                        output.writeMono(block.samples, at: frame)
+                        output.writeMono(block.samples, at: frame, covered: Self.size)
                         tail = block.samples.last
                     }
                 }
@@ -336,6 +336,9 @@ final class InputRouter: @unchecked Sendable {
             if abs(transitionGain - 1) < 0.005 { transitionGain = 1 }
         }
         tail = data.last
-        output.writeMono(data, at: frame)
+        let covered = fill != nil && best == nil ? Self.size - (original?.count ?? 0)
+            : best != nil && original == nil ? chosen.count : 0
+        let holes = fill == nil ? data.count - chosen.count : 0
+        output.writeMono(data, at: frame, covered: covered, missing: holes, switched: best != nil)
     }
 }

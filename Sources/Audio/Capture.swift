@@ -43,12 +43,14 @@ struct RecordingResult {
     var micSignal = false
     var requestedMac = false
     var gaps = [AudioGap]()
+    var report: MicrophoneReport?
 
     func apply(to meeting: inout Meeting) {
         meeting.duration = duration
         if !mic && mac { meeting.source = "mac.caf" }
         meeting.hasMacAudio = mac
         meeting.gaps = gaps.isEmpty ? nil : gaps
+        meeting.microphoneReport = report
         var warnings = [String]()
         if !micSignal && !gaps.contains(where: { !$0.mac }) {
             warnings.append("No signal reached the microphone. Check the input and mute setting.")
@@ -198,6 +200,7 @@ struct RecordingResult {
     // device start may finish later. Drain it before allowing another meeting.
     func finish() -> RecordingResult {
         if let result { return result }
+        let stopFrame = Int64((duration * 48000).rounded())
         retry?.cancel()
         captions?.cancel()
         automatic?.finish()
@@ -206,9 +209,16 @@ struct RecordingResult {
             let remote = track?.end() ?? false
             mixer.finish()
             let gaps = (mic?.gaps ?? []) + (track?.gaps ?? [])
+            var report = mic?.report
+            // A confirmed mic outage can outlast *both* files. Count the
+            // uncovered tail once without adding silence to either original.
+            let terminal = mic?.gaps.last.map { $0.end == nil } == true
+            let end = max(track?.frames ?? 0, terminal ? stopFrame : 0)
+            let tail = end - (mic?.frames ?? 0)
+            if tail > 0 && (terminal || tail >= 12000) { report?.missingFrames += Int(tail) }
             return RecordingResult(duration: max(mic?.duration ?? 0, track?.duration ?? 0),
                 mic: local, mac: remote, micSignal: mic?.receivedAudio == true, requestedMac: requestedMac,
-                gaps: gaps.sorted { $0.start < $1.start })
+                gaps: gaps.sorted { $0.start < $1.start }, report: report)
         }
         result = saved
         return saved

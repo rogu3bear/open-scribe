@@ -241,7 +241,8 @@ final class TestClock: Sendable {
             throw Problem("Repeated failure stopped a healthy source.")
         }
         let partial = try await unavailable.quit()
-        guard partial.duration == 17, partial.gaps == [AudioGap(mac: false, start: 0.1, end: nil, storage: false)] else {
+        guard partial.duration == 17, partial.microphoneReport?.missingFrames == 169 * 4800,
+              partial.gaps == [AudioGap(mac: false, start: 0.1, end: nil, storage: false)] else {
             throw Problem("Unrecovered microphone gap not saved.")
         }
         let both = try await Session(root)
@@ -254,7 +255,10 @@ final class TestClock: Sendable {
         both.studio.tick()
         guard !both.studio.recording, both.studio.savingAudio else { throw Problem("Unbounded empty recording.") }
         let stopped = try await both.quit()
-        guard stopped.gaps?.count == 2, stopped.duration == 0.1 else { throw Problem("Empty tail or missing gaps.") }
+        guard stopped.gaps?.count == 2, stopped.duration == 0.1,
+              stopped.microphoneReport?.missingFrames == 165 * 4800 else {
+            throw Problem("Stopped after losing both inputs without reporting the missing tail.")
+        }
         print("INTERRUPTIONS PASSED · silent buffers · Mac loss and return · storage error · both unavailable")
     }
 
@@ -272,6 +276,7 @@ final class TestClock: Sendable {
             let saved = try await s.quit(late: late)
             s.send(43, mic: late, remote: false)
             guard await s.device.attempts.count == 2, !(await s.device.active),
+                  saved.microphoneReport?.missingFrames == 41 * 4800,
                   try read(s.studio.library.file(saved, saved.source)).count == 4800,
                   saved.gaps == [AudioGap(mac: false, start: 0.1, end: nil, storage: false)] else {
                 throw Problem("Late capture or repeated retry after Stop/Quit.")
