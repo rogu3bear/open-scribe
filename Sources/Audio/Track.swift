@@ -186,18 +186,3 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
         }
     }
 }
-
-final class MicrophoneFeed: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
-    let queue: DispatchQueue
-    private let receive: @Sendable (MicrophoneFeed, CMSampleBuffer) -> Void
-
-    init(queue: DispatchQueue, receive: @escaping @Sendable (MicrophoneFeed, CMSampleBuffer) -> Void) {
-        self.queue = queue
-        self.receive = receive
-    }
-
-    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        write(sampleBuffer)
-    }
-    func write(_ sample: CMSampleBuffer) { receive(self, sample) }
-}
