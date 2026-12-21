@@ -124,7 +124,7 @@ final class TestClock: Sendable {
         try await shutdown(root)
     }
 
-    private static func read(_ url: URL, channel: Int = 0) throws -> [Float] {
+    static func read(_ url: URL, channel: Int = 0) throws -> [Float] {
         let file = try AVAudioFile(forReading: url)
         let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 4096)!
         guard file.processingFormat.sampleRate == 48000, file.processingFormat.channelCount > channel,

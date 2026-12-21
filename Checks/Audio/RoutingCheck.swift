@@ -160,6 +160,9 @@ import CoreAudio
     static func run(_ root: URL) async throws {
         try await report(root)
         try await quality(root)
+        try await fade(root, at: 16)
+        try await fade(root, at: 26)
+        try await inconclusive(root)
         try await stability(root)
         try await dropout(root)
         try await partial(root)
@@ -243,6 +246,57 @@ import CoreAudio
               zip(preview, speech.suffix(preview.count)).allSatisfy({ abs($0-$1) < 0.0001 }) else {
             throw Problem("Live routing differed from saved speech.")
         }
+    }
+
+    private static func fade(_ root: URL, at start: Int) async throws {
+        let s = Rig(root)
+        try await s.start()
+        for i in 0..<148 {
+            let ix = i*size..<(i+1)*size
+            let a = ix.map { voice($0) + (i < start || i >= 60 ? ($0.isMultiple(of: 2) ? 0.04 : -0.04) : 0) }
+            // The winning microphone still carries the same voice, but at
+            // about -62 dBFS. Later it looks good again, then is the only mic.
+            let b = ix.map { voice($0 - 93) * ((start..<60).contains(i) ? 0.012 : 1) }
+            try await s.block(i < 120 ? a : nil, b, silent)
+        }
+        let audio = try await s.finish()
+        let (ready, _) = try await Audio.render(s.meeting, library: s.library)
+        _ = try await Audio.render(ready, library: s.library, listeningOnly: true)
+        let speech = try AudioQuality.samples(s.library.speech(ready))
+        let player = try RecoveryCheck.read(s.library.audio(ready))
+        let saved = Audio.power(audio[start*size..<56*size])
+        let mixed = Audio.power(player[start*size..<56*size])
+        let preview = Audio.power(speech[start*800..<56*800])
+        let first = Audio.power(speech[start*800..<(start+1)*800])
+        print("FADE", start, s.route, s.switches, "raw RMS", saved, "playback", mixed, "speech", preview, "first", first)
+        guard s.route == ["Internal","USB","Internal","USB"], s.switches[2] <= start+4, s.switches[3] >= 120,
+              s.meeting.microphoneReport?.verified == (start == 16 ? 0 : 1),
+              s.meeting.microphoneReport?.reversals == 1, first > 0.02,
+              saved > 0.04, mixed > 0.04, preview > 0.04, player.count == audio.count,
+              speech.count * 3 == audio.count, audio.suffix(size).contains(where: { abs($0) > 0.05 }) else {
+            throw Problem("Near-inaudible speech after handoff or unsafe return after loss.")
+        }
+    }
+
+    private static func inconclusive(_ root: URL) async throws {
+        let s = Rig(root)
+        try await s.start()
+        for i in 0..<104 {
+            let ix = i*size..<(i+1)*size
+            let a = ix.map { voice($0) + (i < 14 ? ($0.isMultiple(of: 2) ? 0.04 : -0.04) : 0) }
+            var b = ix.map(voice)
+            if i >= 14 {
+                if i > 65 { b = ix.map { 0.001 * AudioQuality.tone(335, $0) } }
+                else { b = i.isMultiple(of: 2) ? silent : b.map { 0.012 * $0 } }
+            }
+            try await s.block(a, b, silent)
+        }
+        _ = try await s.finish()
+        guard s.route == ["Internal","USB"], s.meeting.microphoneReport?.verified == 0,
+              s.meeting.microphoneReport?.reversals == 0 else {
+            throw Problem("Unrelated speech or isolated faint blocks across silence caused a decision.")
+        }
+        print("HANDOFF REVIEW PASSED · inconclusive speech, silence and unrelated input held steady")
     }
 
     private static func stability(_ root: URL) async throws {

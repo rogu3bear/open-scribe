@@ -114,7 +114,10 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
     }
 
     // Automatic input comparison emits one mono stream, never one file per device.
-    func writeMono(_ data: [Float], at frame: Int, covered: Int = 0, missing: Int = 0, switched: Bool = false) {
+    func confirmChange() { meter.report.verified += 1 }
+
+    func writeMono(_ data: [Float], at frame: Int, covered: Int = 0, missing: Int = 0,
+                   switched: Bool = false, reverted: Bool = false) {
         guard start != nil, !storageFailure, frame >= frames, !data.isEmpty,
               let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: true),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count)),
@@ -126,6 +129,7 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
             meter.report.coveredFrames += covered
             meter.report.missingFrames += missing
             if switched { meter.report.switches += 1 }
+            if reverted { meter.report.reversals += 1 }
         }
     }
 

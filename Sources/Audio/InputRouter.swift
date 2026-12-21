@@ -1,9 +1,8 @@
 import AVFoundation
 import Accelerate
 
-// Compare the same 50 ms of sound at both mics. Amplitude is only an
-// activity threshold. Clipping, broadband noise, periodicity and leakage
-// from the Mac determine whether an alternative sounds clearer.
+// Compare the same 50 ms at both mics. Amplitude protects audibility but
+// does not increase a microphone's quality score.
 struct SpeechQuality {
     let band: [Float]
     let score, voiced, power, echo: Float
@@ -29,6 +28,18 @@ struct SpeechQuality {
     }
 
     var speech: Bool { power > 0.0015 && voiced > 0.38 && echo < 0.86 }
+
+    // A large relative loss matters only below the useful range of the
+    // mixer's limited speech lift. Require a real, matching voice on both.
+    func faded(comparedTo other: SpeechQuality) -> Bool {
+        power < 0.004 && other.power > max(0.012, 8 * power)
+    }
+
+    func restores(_ faint: SpeechQuality) -> Bool {
+        guard faint.faded(comparedTo: self), faint.power > 0.0001, faint.voiced > 0.5,
+              faint.echo < 0.25, speech, echo < 0.25, score > -0.15 else { return false }
+        return Self.correlation(Array(band[80..<320]), faint.band) > 0.82
+    }
 
     func matches(_ other: SpeechQuality) -> Bool {
         guard speech, other.power > 0.001, other.echo < 0.95 else { return false }
@@ -77,10 +88,24 @@ final class InputRouter: @unchecked Sendable {
         var reference = EchoReference()
         var matches = 0
         var wins = 0
+        var restores = 0
+        var restoredAt = -1
+        var avoidThrough = -1
         var matchedAt = -1000
         var clear = [(index: Int, samples: [Float])]()
         init(_ feed: MicrophoneFeed, now: Double) { self.feed = feed; last = now }
     }
+
+    // Only fresh, simultaneous voice can confirm a quality handoff or
+    // override the normal dwell time. A loss of buffers is handled separately.
+    private struct Handoff {
+        let previous: String
+        let expires: Int
+        var better = 0
+        var worse = 0
+        var checkedAt = -1
+    }
+    private var handoff: Handoff?
 
     let output: Track
     private let clock: @Sendable () -> Double
@@ -119,6 +144,7 @@ final class InputRouter: @unchecked Sendable {
 
     func detach(_ id: String) {
         lanes[id] = nil
+        if id == selected || id == handoff?.previous { handoff = nil }
         // Already accepted samples predate removal. Keep them until drain,
         // including a partial final window if Stop follows the disconnect.
     }
@@ -132,7 +158,8 @@ final class InputRouter: @unchecked Sendable {
         self.connected = connected
         if state != muted {
             muted = state
-            for lane in lanes.values { lane.matches = 0; lane.wins = 0; lane.clear.removeAll() }
+            handoff = nil
+            for lane in lanes.values { lane.matches = 0; lane.wins = 0; lane.restores = 0; lane.clear.removeAll() }
         }
     }
 
@@ -212,6 +239,47 @@ final class InputRouter: @unchecked Sendable {
         pending.removeAll()
     }
 
+    private func review(_ quality: [String: SpeechQuality], at index: Int) -> String? {
+        guard var check = handoff, index <= check.expires else { handoff = nil; return nil }
+        guard let active = quality[selected], let old = quality[check.previous] else { return nil }
+        if index != check.checkedAt + 1 {
+            check.worse = 0
+            if check.better < 8 { check.better = 0 }
+        }
+        check.checkedAt = index
+        if check.better < 8, !active.faded(comparedTo: old),
+           active.score > old.score + 0.12, active.matches(old) {
+            check.better += 1
+            if check.better == 8 { output.confirmChange() }
+        } else if check.better < 8 {
+            check.better = 0
+        }
+        if old.score > -0.15, !old.faded(comparedTo: active),
+           old.score > active.score + 0.18, old.matches(active) {
+            check.worse += 1
+        } else {
+            check.worse = 0
+        }
+        handoff = check
+        return check.worse >= 4 ? check.previous : nil
+    }
+
+    // Reuse the existing reorder buffer when the new mic fades. A complete
+    // run of matching voice can save the first faint syllable. Evaluate with
+    // copies of the echo histories so future windows are still processed once.
+    private func continuesFade(_ id: String, after index: Int) -> Bool {
+        guard var first = lanes[selected]?.reference, var second = lanes[id]?.reference else { return false }
+        for offset in 1...2 {
+            guard let window = pending[index+offset], let a = window.lanes[selected], let b = window.lanes[id],
+                  a.count == Self.size, b.count == Self.size else { return false }
+            let mac = window.mac ?? [Float](repeating: 0, count: Self.size)
+            let active = SpeechQuality(a.samples, clean: first.subtract(mic: a.samples, mac: mac, comparing: true))
+            let other = SpeechQuality(b.samples, clean: second.subtract(mic: b.samples, mac: mac, comparing: true))
+            if !other.restores(active) { return false }
+        }
+        return true
+    }
+
     private func choose(_ window: Window, index: Int) {
         defer {
             output.mixer.awaitingMicrophone = lanes.values.compactMap { $0.clear.first?.index }.min()
@@ -230,6 +298,7 @@ final class InputRouter: @unchecked Sendable {
         }
 
         var best: (id: String, score: Float)?
+        var reverting = false
         var fill: Wave?
         if let original {
             lastPrimary = index
@@ -237,10 +306,29 @@ final class InputRouter: @unchecked Sendable {
             for lane in lanes.values { lane.clear.removeAll() }
         }
         if !isMuted && !digitalSilence {
-            for (id, lane) in lanes where id != selected {
-                guard let other = quality[id] else { lane.wins = 0; continue }
+            if let rollback = review(quality, at: index) {
+                best = (rollback, .infinity)
+                reverting = true
+            }
+            for (id, lane) in lanes where id != selected && !reverting {
+                guard let other = quality[id] else { lane.wins = 0; lane.restores = 0; continue }
                 if index - lane.matchedAt > 60 { lane.matches = 0; lane.wins = 0 }
                 if let active = quality[selected] {
+                    guard !other.faded(comparedTo: active) else {
+                        lane.wins = 0; lane.restores = 0
+                        continue
+                    }
+                    if index > lane.avoidThrough, other.restores(active) {
+                        lane.restores = index == lane.restoredAt + 1 ? lane.restores + 1 : 1
+                        lane.restoredAt = index
+                        let previous = handoff?.previous == id
+                        if (previous && continuesFade(id, after: index)) ||
+                            (lane.restores >= 4 && (previous || index > holdThrough)) {
+                            best = (id, .infinity)
+                            reverting = true
+                            break
+                        }
+                    }
                     guard other.matches(active) else {
                         lane.wins = max(0, lane.wins-1)
                         if other.speech && active.speech { lane.matches = max(0, lane.matches-2) }
@@ -248,6 +336,7 @@ final class InputRouter: @unchecked Sendable {
                     }
                     lane.matches = min(16, lane.matches+1)
                     lane.matchedAt = index
+                    guard index > lane.avoidThrough else { lane.wins = 0; continue }
                     lane.wins = other.score > active.score + 0.18 ? lane.wins+1 : max(0, lane.wins-2)
                     guard lane.wins >= 12, index > holdThrough else { continue }
                 } else {
@@ -285,6 +374,14 @@ final class InputRouter: @unchecked Sendable {
         }
         if let best {
             let old = selected
+            handoff = nil
+            if reverting {
+                // A suspect input remains available for a hard loss. Do not
+                // immediately promote it again on another burst of speech.
+                lanes[old]?.avoidThrough = index + 160
+            } else if original != nil {
+                handoff = Handoff(previous: old, expires: index + 80)
+            }
             if let evidence = lanes[best.id]?.clear, evidence.last?.index == index, original == nil {
                 // Release just the confirmed run of consecutive clean speech.
                 // Never overwrite a committed frame or replay the current one.
@@ -299,7 +396,7 @@ final class InputRouter: @unchecked Sendable {
             selected = best.id
             holdThrough = index + 40
             lastPrimary = index
-            for lane in lanes.values { lane.wins = 0; lane.matches = 0; lane.clear.removeAll() }
+            for lane in lanes.values { lane.wins = 0; lane.restores = 0; lane.matches = 0; lane.clear.removeAll() }
             if original != nil {
                 lanes[old]?.matches = 6
                 lanes[old]?.matchedAt = index
@@ -339,6 +436,6 @@ final class InputRouter: @unchecked Sendable {
         let covered = fill != nil && best == nil ? Self.size - (original?.count ?? 0)
             : best != nil && original == nil ? chosen.count : 0
         let holes = fill == nil ? data.count - chosen.count : 0
-        output.writeMono(data, at: frame, covered: covered, missing: holes, switched: best != nil)
+        output.writeMono(data, at: frame, covered: covered, missing: holes, switched: best != nil, reverted: reverting)
     }
 }

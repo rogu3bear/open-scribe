@@ -242,7 +242,8 @@ import SwiftUI
             try checkEditor(.personalNotes, label: "Personal meeting notes")
             try checkEditor(.line(meeting.turns[1]), label: "Transcript text at 00:10")
             studio.meetings[0].microphoneReport = MicrophoneReport(voiceWindows: 500, clearWindows: 450,
-                quietWindows: 32, clippedFrames: 100, missingFrames: 0, coveredFrames: 2400, switches: 2)
+                quietWindows: 32, clippedFrames: 100, missingFrames: 0, coveredFrames: 2400, switches: 2,
+                verified: 1, reversals: 1)
             try checkEditor(.microphone)
             studio.meetings[0] = meeting
             studio.meetings[0].names[1] = "Alexandra Rodríguez-Winterbottom"

@@ -10,6 +10,8 @@ struct MicrophoneReport: Codable, Equatable, Sendable {
     var missingFrames = 0
     var coveredFrames = 0
     var switches = 0
+    var verified = 0
+    var reversals = 0
 }
 
 // Measure the mono track actually written, including manual input and fades.

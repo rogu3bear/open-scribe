@@ -170,6 +170,10 @@ struct EditSheet: View {
             detail("Missing audio", time(report.missingFrames))
             detail("Covered by another mic", time(report.coveredFrames))
             detail("Mic changes", report.switches.formatted())
+            if report.switches > 0 {
+                detail("Improvements confirmed", report.verified.formatted())
+                detail("Automatic corrections", report.reversals.formatted())
+            }
         }.monospacedDigit()
         Text("Clarity estimates how much voice-like sound had a steady pitch, low noise and enough volume. It can’t tell whether every word was audible.")
             .foregroundStyle(palette.quiet).fixedSize(horizontal: false, vertical: true)
