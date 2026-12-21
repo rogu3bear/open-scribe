@@ -1,7 +1,7 @@
 ---
 version: 1
 slug: "sources-workspace-swift"
-primary_target: "Sources/Workspace.swift"
+primary_target: "Sources/UI/Workspace.swift"
 related_targets: []
 ---
 

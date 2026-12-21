@@ -46,9 +46,22 @@ The app has no account, upload service or meeting bot. Apple language downloads 
 
 Apple Speech provides time-indexed text. Open Scribe compares Core ML voice embeddings and pitch within each meeting. It favors longer samples and checks microphone and Mac activity for speaker changes when both tracks are available. In longer meetings, automatic detection checks for recurring voices, merges similar groups and assigns short replies to the closest supported speaker. This can miss a person who speaks only briefly. Short pauses and changes in the dominant audio source can mark an interruption mid-sentence. Open Scribe also checks the audio for pauses included in word timestamps. For a brief, uncertain switch on the same channel, it keeps the surrounding speaker only when both neighbors agree and the audio matches a nearby passage more closely. For stereo imports, the app checks for sustained separation before using channel activity to identify brief replies. Simultaneous speech in a single channel can still be hard to separate. The automatic limit is eight speakers. Setting a count manually skips this consolidation. The app stores labels and corrections, not a cross-meeting voice database. Grouping is approximate. Short phrases, noisy rooms, similar voices, multiple voices in one phrase and overlapping speech may need manual correction. A requested speaker count cannot create more speakers than usable phrases. Other languages have not been assessed.
 
+## Source map
+
+| Directory | What lives here |
+| --- | --- |
+| `Sources/App` | The `OpenScribe.swift` entry point, window and menu commands, and the `Studio` session controller |
+| `Sources/Audio` | Device discovery and sessions, input selection, capture, track files, and live and saved mixes |
+| `Sources/Meetings` | Meeting records, titles, export text and the on-disk library |
+| `Sources/Transcription` | Live captions, transcription, speaker identification and generated notes |
+| `Sources/UI` | Workspace, reader, edit sheets, theme and waveform |
+| `Checks` | Synthetic test programs, including capture and routing checks under `Audio`, and the isolated installer rehearsal |
+
+Keep app sources one folder below `Sources`. The five Swift targets share compiler settings and source selection in `Scripts/common.sh`. Only the app includes its entry point. Each check has its own entry point, and the audio and pipeline checks skip the UI.
+
 ## Build and check
 
-Use Xcode 26 or newer with a Swift 6.2 or newer compiler. The build tested here used Xcode 27.3 and Swift 6.4.4. On the development Mac, run `Scripts/verify.sh` on a clean commit. This uses Disk Guard and build-scratch to package the app, render the interface, check audio and run the three synthetic speech configurations and the reader performance check. Each run keeps its package, checksum, revision and logs under `.build/landing/`.
+Use Xcode 26 or newer with a Swift 6.2 or newer compiler. The build tested here used Xcode 27.3 and Swift 6.4.4. On the development Mac, run `Scripts/verify.sh` on a clean commit. This uses Disk Guard and build-scratch to package the app, render the interface, check audio and run the three synthetic speech configurations and the reader performance check. Each run creates its own package, renders, checksum, revision and logs under `.build/landing/`. Verification leaves the standalone outputs in `dist/` and `.impeccable/review/` untouched.
 
 ### Upgrade the local app
 
@@ -72,7 +85,9 @@ The installer checks the clean revision and tree, package digest, signing requir
 
 ### Individual checks
 
-On Macs without these host launchers, use `Scripts/build.sh`, `Scripts/render.sh`, `Scripts/audio-check.sh` and `Scripts/pipeline.sh` individually. Run the pipeline in a disposable directory using its absolute script path. It uses FFmpeg, the Samantha and Daniel system voices, installed US English speech, and the bundled models. Set `SECOND_VOICE=Karen` for a second pair or `SECOND_VOICE=Samantha` for a single-speaker control. The optional model result is reported separately from the transcription checks. The render check uses invisible windows and synthetic content. Neither test needs live devices.
+On Macs without these host launchers, `Scripts/build.sh` writes `dist/Open Scribe.zip` and `Scripts/render.sh` writes the previews to `.impeccable/review/`. Both accept an optional output directory. The render check uses invisible windows and synthetic content.
+
+Run `Scripts/audio-check.sh`, `Scripts/pipeline.sh` and `Scripts/reader-check.sh` by absolute path from a scratch directory. Each cleans up its temporary files on exit. The pipeline uses FFmpeg, the Samantha and Daniel system voices, installed US English speech and the models prepared by the build. Set `SECOND_VOICE=Karen` for a second pair or `SECOND_VOICE=Samantha` for a single-speaker control. The optional model result is reported separately from the transcription checks. No check needs live capture.
 
 ### Verification limits
 

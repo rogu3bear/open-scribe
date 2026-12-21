@@ -54,7 +54,7 @@ Follow the Mac’s appearance and Increase Contrast settings. Use system label c
 | Clay | #854F3B | #E0B49E | #396368 | #9FC9CE |
 | Slate | #4C5C74 | #B4C3DB | #735C37 | #D5C3A1 |
 
-System red indicates active recording, orange marks warnings and green confirms language availability. Always include a symbol and a label. See Sources/Type.swift and the contrast checks in Checks/Render.swift.
+System red indicates active recording, orange marks warnings and green confirms language availability. Always include a symbol and a label. See Sources/UI/Theme.swift and the contrast checks in Checks/Render.swift.
 
 ## Typography
 Set the meeting title in SF Pro semibold at 24 points and use 15 points with 4 points of extra line spacing for spoken text and notes. Use tabular timecodes.
