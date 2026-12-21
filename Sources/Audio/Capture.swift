@@ -147,7 +147,7 @@ struct RecordingResult {
         if let automatic {
             try await automatic.open(input, output: sink, mac: mac, clock: clock)
         } else {
-            try await microphone.start(queue.sync { sink.newFeed() }, input: input)
+            try await microphone.start(queue.sync { sink.newFeed(input) }, input: input)
         }
         started = clock()
         automatic?.begin(started)
@@ -184,7 +184,7 @@ struct RecordingResult {
                     retry = nil
                 }
                 guard !Task.isCancelled, let feed = queue.sync(execute: {
-                    mic.state(at: clock()) == .missing ? mic.newFeed() : nil
+                    mic.state(at: clock()) == .missing ? mic.newFeed(input) : nil
                 }) else { return }
                 await microphone.stop()
                 guard !Task.isCancelled else { return }

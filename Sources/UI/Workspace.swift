@@ -257,7 +257,7 @@ private struct StartPage: View {
                             .font(.system(size: 14, weight: .semibold)).frame(maxWidth: .infinity)
                     }.buttonStyle(.borderedProminent).controlSize(.extraLarge)
                     Text(studio.source == .microphone ? "Let everyone know before you start recording." :
-                        studio.compareInputs ? "Automatic compares local mics and records Mac audio. Ask everyone before recording." :
+                        studio.compareInputs ? "Automatic compares microphones and records Mac audio. Ask everyone before recording." :
                         "Mac audio can include other apps. Ask everyone before recording.")
                         .font(.callout).multilineTextAlignment(.center).foregroundStyle(palette.quiet)
                         .fixedSize(horizontal: false, vertical: true)
@@ -282,23 +282,19 @@ struct MicrophoneChoice: View {
 
     var body: some View {
         let options = studio.microphones.eligible
-        let system = studio.microphones.system
-        let initial = options.first?.name ?? "No local mic"
+        let initial = options.first?.name ?? "No mic"
         let automatic = studio.source == .automatic ? "Automatic" : "Preferred"
         Picker("Microphone", selection: $studio.pinnedInput) {
             Text(automatic + " · " + initial).tag(nil as Microphones.Input?)
             ForEach(options, id: \.id) { input in
                 Text("Only · " + input.name).tag(Optional(input))
             }
-            if let system, system.bluetooth {
-                Text("System · " + system.name).tag(Optional(system))
-            }
-            if let pinned = studio.pinnedInput, !options.contains(pinned), pinned != system {
+            if let pinned = studio.pinnedInput, !options.contains(pinned) {
                 Text("Disconnected · " + pinned.name).tag(Optional(pinned))
             }
         }
         .labelsHidden()
-        .help("Automatic compares matching speech on local microphones during recording. Choose a specific microphone to keep it fixed.")
+        .help("Automatic starts with the Mac’s selected microphone when available. Using a Bluetooth mic can affect headphone sound. Choose Only to keep one microphone fixed.")
         .onAppear { studio.refreshInputs() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             studio.refreshInputs()

@@ -14,7 +14,7 @@ import Foundation
         }
     }
 
-    private let inventory: () -> [Microphones.Input]
+    private let inventory: () -> Microphones
     private let make: (Microphones.Input) -> any MicrophoneSource
     private let mute: (Microphones.Input) -> Bool
     private var devices = [String: Device]()
@@ -27,7 +27,7 @@ import Foundation
     private(set) var muted = false
     var busy: Bool { devices.values.contains { $0.task != nil } }
 
-    init(inventory: @escaping () -> [Microphones.Input] = { Microphones.current().eligible },
+    init(inventory: @escaping () -> Microphones = Microphones.current,
          mute: @escaping (Microphones.Input) -> Bool = { $0.muted },
          make: @escaping (Microphones.Input) -> any MicrophoneSource = { _ in Microphone() }) {
         self.inventory = inventory
@@ -39,12 +39,11 @@ import Foundation
               clock: @escaping @Sendable () -> Double) async throws {
         let router = InputRouter(output: output, selected: preferred.id, clock: clock)
         self.router = router
-        available = inventory().filter(\.local)
-        let choices = available.filter { $0.id == preferred.id } + available.filter { $0.id != preferred.id }
-        for input in choices {
+        available = inventory().eligible
+        for input in available {
             try Task.checkCancellation()
             let device = Device(input, make(input))
-            let feed = output.queue.sync { router.attach(input.id) }
+            let feed = output.queue.sync { router.attach(input) }
             do {
                 try await device.driver.start(feed, input: input)
                 try Task.checkCancellation()
@@ -64,7 +63,7 @@ import Foundation
         }
         // With a working Mac source, keep the requested session and retry
         // the initial route rather than losing the other side of the call.
-        if let mac, preferred.local {
+        if let mac, preferred.local || preferred.bluetooth {
             current = preferred
             muted = mute(preferred)
             output.queue.sync {
@@ -73,7 +72,7 @@ import Foundation
             }
             return
         }
-        throw Problem("No local microphone could start. Check the input or choose a microphone.")
+        throw Problem("No microphone could start. Check the input or choose a microphone.")
     }
 
     func begin(_ time: Double) {
@@ -84,7 +83,7 @@ import Foundation
     func poll(at now: Double) {
         guard !stopped, let router else { return }
         if now >= refreshAfter {
-            available = inventory().filter(\.local)
+            available = inventory().eligible
             refreshAfter = now + 1
         }
         let queue = router.output.queue
@@ -115,7 +114,7 @@ import Foundation
             device.task = Task {
                 defer { device.task = nil }
                 guard !Task.isCancelled, let feed = queue.sync(execute: {
-                    router.stalled(id, at: now) ? router.attach(id) : nil
+                    router.stalled(id, at: now) ? router.attach(input) : nil
                 }) else { return }
                 await device.driver.stop()
                 guard !Task.isCancelled else { return }

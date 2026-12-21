@@ -71,6 +71,7 @@ struct SpeechQuality {
 final class InputRouter: @unchecked Sendable {
     private static let size = MeetingMix.frames
     private struct Wave {
+        let bluetooth: Bool
         var samples = [Float](repeating: 0, count: size)
         var first = size
         var end = 0
@@ -134,8 +135,9 @@ final class InputRouter: @unchecked Sendable {
         start = time
     }
 
-    func attach(_ id: String) -> MicrophoneFeed {
-        let feed = MicrophoneFeed(queue: output.queue) { [weak self] sender, sample in
+    func attach(_ input: Microphones.Input) -> MicrophoneFeed {
+        let id = input.id
+        let feed = MicrophoneFeed(queue: output.queue, bluetooth: input.bluetooth) { [weak self] sender, sample in
             self?.receive(sample, from: sender, id: id)
         }
         lanes[id] = Lane(feed, now: clock())
@@ -189,7 +191,7 @@ final class InputRouter: @unchecked Sendable {
         while cursor < end {
             let index = cursor / Self.size, begin = cursor % Self.size
             let n = min(end - cursor, Self.size - begin)
-            var wave = pending[index]?.lanes[id] ?? Wave()
+            var wave = pending[index]?.lanes[id] ?? Wave(bluetooth: sender.bluetooth)
             if !muted.contains(id) && !isMuted {
                 let source = UnsafeBufferPointer(start: input.advanced(by: cursor - first), count: n)
                 wave.samples[begin..<begin+n] = ArraySlice(source)
@@ -388,7 +390,8 @@ final class InputRouter: @unchecked Sendable {
                 for block in evidence.dropLast() where block.index > lastPrimary {
                     let frame = block.index * Self.size
                     if frame >= output.frames {
-                        output.writeMono(block.samples, at: frame, covered: Self.size)
+                        output.writeMono(block.samples, at: frame, covered: Self.size,
+                                         bluetoothFrames: lanes[best.id]?.feed.bluetooth == true ? Self.size : 0)
                         tail = block.samples.last
                     }
                 }
@@ -436,6 +439,11 @@ final class InputRouter: @unchecked Sendable {
         let covered = fill != nil && best == nil ? Self.size - (original?.count ?? 0)
             : best != nil && original == nil ? chosen.count : 0
         let holes = fill == nil ? data.count - chosen.count : 0
-        output.writeMono(data, at: frame, covered: covered, missing: holes, switched: best != nil, reverted: reverting)
+        // Credit the selected source for the fade, and the spare only for
+        // the holes it supplied. Merely opening a headset earns no frames.
+        var bluetooth = chosen.bluetooth ? chosen.count : 0
+        if best == nil, original != nil, fill?.bluetooth == true { bluetooth += covered }
+        output.writeMono(data, at: frame, covered: covered, missing: holes, switched: best != nil,
+                         reverted: reverting, bluetoothFrames: bluetooth)
     }
 }

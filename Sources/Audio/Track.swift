@@ -40,8 +40,8 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
         self.clock = clock
     }
 
-    func newFeed() -> MicrophoneFeed {
-        let feed = MicrophoneFeed(queue: queue) { [weak self] sender, sample in
+    func newFeed(_ input: Microphones.Input) -> MicrophoneFeed {
+        let feed = MicrophoneFeed(queue: queue, bluetooth: input.bluetooth) { [weak self] sender, sample in
             self?.write(sample, from: sender)
         }
         currentFeed = feed
@@ -110,21 +110,22 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
         let result = CMSampleBufferCopyPCMDataIntoAudioBufferList(sample, at: Int32(skip),
             frameCount: Int32(length), into: buffer.mutableAudioBufferList)
         guard result == noErr, let channels = buffer.floatChannelData else { return }
-        persist(buffer, channels: channels, correction: correction, now: now)
+        persist(buffer, channels: channels, correction: correction, now: now,
+                bluetoothFrames: feed?.bluetooth == true ? length : 0)
     }
 
     // Automatic input comparison emits one mono stream, never one file per device.
     func confirmChange() { meter.report.verified += 1 }
 
     func writeMono(_ data: [Float], at frame: Int, covered: Int = 0, missing: Int = 0,
-                   switched: Bool = false, reverted: Bool = false) {
+                   switched: Bool = false, reverted: Bool = false, bluetoothFrames: Int = 0) {
         guard start != nil, !storageFailure, frame >= frames, !data.isEmpty,
               let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: true),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(data.count)),
               let channels = buffer.floatChannelData else { return }
         buffer.frameLength = buffer.frameCapacity
         data.withUnsafeBufferPointer { channels[0].update(from: $0.baseAddress!, count: $0.count) }
-        persist(buffer, channels: channels, correction: frame - Int(frames), now: clock())
+        persist(buffer, channels: channels, correction: frame - Int(frames), now: clock(), bluetoothFrames: bluetoothFrames)
         if frames == frame + data.count {
             meter.report.coveredFrames += covered
             meter.report.missingFrames += missing
@@ -134,7 +135,7 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
     }
 
     private func persist(_ buffer: AVAudioPCMBuffer, channels: UnsafePointer<UnsafeMutablePointer<Float>>,
-                         correction: Int, now: Double) {
+                         correction: Int, now: Double, bluetoothFrames: Int) {
         let format = buffer.format
         let length = Int(buffer.frameLength)
         do {
@@ -168,7 +169,10 @@ final class Track: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendab
         }
         let left = channel(0)
         let right = count == 2 ? channel(1) : left
-        if !mac { meter.add(left, gap: max(0, correction)) }
+        if !mac {
+            meter.add(left, gap: max(0, correction))
+            meter.report.bluetoothFrames = (meter.report.bluetoothFrames ?? 0) + bluetoothFrames
+        }
         lastBuffer = now
         let rms = max(Audio.power(left[...]), Audio.power(right[...]))
         if rms > 0.000001 { receivedAudio = true }

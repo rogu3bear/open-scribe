@@ -12,6 +12,8 @@ struct MicrophoneReport: Codable, Equatable, Sendable {
     var switches = 0
     var verified = 0
     var reversals = 0
+    // Older meetings have no information about the input transport.
+    var bluetoothFrames: Int?
 }
 
 // Measure the mono track actually written, including manual input and fades.

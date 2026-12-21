@@ -161,6 +161,9 @@ struct EditSheet: View {
     @ViewBuilder private func microphoneDetails(_ report: MicrophoneReport) -> some View {
         let enough = report.voiceWindows >= 20
         VStack(spacing: 10) {
+            if let frames = report.bluetoothFrames {
+                detail("Bluetooth mic", time(frames))
+            }
             detail("Voice clarity estimate", enough
                 ? (Double(report.clearWindows) / Double(report.voiceWindows)).formatted(.percent.precision(.fractionLength(0)))
                 : "Too little speech")
