@@ -16,8 +16,14 @@ private struct LiveBlock {
     var right = [Float](repeating: 0, count: size)
 }
 
+struct LiveAudio: Sendable {
+    let samples: [Float]
+    let vote: Int8
+    let index: Int
+}
+
 final class LiveMixer {
-    let blocks = AsyncStream.makeStream(of: [Float].self, bufferingPolicy: .bufferingNewest(50))
+    let blocks = AsyncStream.makeStream(of: LiveAudio.self, bufferingPolicy: .bufferingNewest(50))
     private var pending = [Int: LiveBlock]()
     private var last = -1
     private var mix = MeetingMix(automatic: true)
@@ -56,7 +62,7 @@ final class LiveMixer {
         for key in pending.keys.sorted() where key <= index {
             guard let block = pending.removeValue(forKey: key) else { continue }
             let mixed = mix.process(mic: block.mic, left: block.left, right: block.right)
-            blocks.continuation.yield(mixed.speech)
+            blocks.continuation.yield(LiveAudio(samples: mixed.speech, vote: mixed.vote, index: key))
         }
         last = index
     }

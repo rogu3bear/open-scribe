@@ -37,7 +37,6 @@ final class Voices {
     private static let pitchBins = Array(stride(from: 65.0, through: 350.0, by: 10.0))
 
     func embedding(_ phrase: Phrase, file: AVAudioFile) throws -> [Float] {
-        let input = try MLMultiArray(shape: [1,1,160000], dataType: .float32)
         let rate = file.processingFormat.sampleRate
         file.framePosition = max(0, Int64(phrase.start * rate))
         let n = min(160000, Int((phrase.end - phrase.start) * rate))
@@ -48,6 +47,12 @@ final class Voices {
         guard length > 0, let samples = buffer.floatChannelData?[0] else {
             throw Problem("Could not match speech to the recording.")
         }
+        return try embedding(samples, length: length)
+    }
+
+    func embedding(_ samples: UnsafePointer<Float>, length: Int) throws -> [Float] {
+        precondition(length > 0)
+        let input = try MLMultiArray(shape: [1,1,160000], dataType: .float32)
         // The feature extractor centers over all ten seconds. Repeat only
         // this speaker's phrase so silence padding cannot bias that mean.
         let destination = input.dataPointer.assumingMemoryBound(to: Float.self)

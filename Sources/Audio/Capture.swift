@@ -97,8 +97,8 @@ struct RecordingResult {
         Track(folder: folder, mac: true, queue: queue, mixer: mixer, clock: clock)
     }
 
-    func start(in folder: URL, source: AudioSource, input: Microphones.Input, language: String,
-               caption: @escaping @Sendable (String) -> Void) async throws {
+    func start(in folder: URL, source: AudioSource, input: Microphones.Input, language: String, models: URL,
+               caption: @escaping @Sendable (LiveTranscript) -> Void) async throws {
         guard await AVCaptureDevice.requestAccess(for: .audio) else {
             throw Problem("Allow microphone access in System Settings → Privacy & Security, then try again.")
         }
@@ -131,9 +131,9 @@ struct RecordingResult {
         try await begin(in: folder, source: source, input: input, mac: mac)
         captions = Task { [blocks = mixer.blocks.stream] in
             do {
-                try await LiveSpeech.listen(blocks, language: language, update: caption)
+                try await LiveSpeech.listen(blocks, language: language, models: models, update: caption)
             } catch {
-                if !Task.isCancelled { caption("Recording continues. " + error.localizedDescription) }
+                if !Task.isCancelled { caption(LiveTranscript(issue: "Recording continues. " + error.localizedDescription)) }
             }
         }
     }

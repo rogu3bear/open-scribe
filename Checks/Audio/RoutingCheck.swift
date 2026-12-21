@@ -337,7 +337,7 @@ import CoreAudio
         let (ready, _) = try await Audio.render(s.meeting, library: s.library)
         let speech = try AudioQuality.samples(s.library.speech(ready))
         var preview = [Float]()
-        for await block in s.mac.mixer.blocks.stream { preview += block }
+        for await block in s.mac.mixer.blocks.stream { preview += block.samples }
         guard preview.count == 40000, speech.count == s.frame/3,
               zip(preview, speech.suffix(preview.count)).allSatisfy({ abs($0-$1) < 0.0001 }) else {
             throw Problem("Live routing differed from saved speech.")
@@ -511,7 +511,7 @@ import CoreAudio
             let (m, _) = try await Audio.render(rig.meeting, library: rig.library)
             let speech = try AudioQuality.samples(rig.library.speech(m))
             var preview = [Float]()
-            for await block in rig.mac.mixer.blocks.stream { preview += block }
+            for await block in rig.mac.mixer.blocks.stream { preview += block.samples }
             guard preview.count == 40000,
                   zip(preview, speech.suffix(preview.count)).allSatisfy({ abs($0-$1) < 0.0001 }) else {
                 throw Problem("Live speech missed confirmed lookback.")

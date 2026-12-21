@@ -312,37 +312,52 @@ private struct Recording: View {
     @Environment(\.palette) private var palette
     @Bindable var studio: Studio
     var body: some View {
-        VStack(spacing: 16) {
-            Text(studio.selected?.title ?? "Meeting").pageTitle(24).lineLimit(2)
-            Label(studio.starting ? "Preparing audio…" : studio.signal.noAudio ? "No audio coming in" : "Recording",
-                  systemImage: studio.signal.noAudio ? "exclamationmark.triangle" : "record.circle.fill")
-                .font(.headline).foregroundStyle(studio.starting ? palette.quiet : palette.status(.systemRed))
-            Text(clockText(studio.elapsed)).font(.system(size: 56, weight: .light)).monospacedDigit()
-            SoundStrip(values: studio.meter).accessibilityHidden(true).frame(height: 56)
-            if studio.recording {
-                let signal = studio.signal
-                VStack(spacing: 6) {
+        let signal = studio.signal
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text(studio.selected?.title ?? "Meeting").pageTitle(23).lineLimit(1)
+                    Spacer()
+                    Label(studio.starting ? "Preparing audio…" : signal.noAudio ? "No audio coming in" : "Recording",
+                          systemImage: signal.noAudio ? "exclamationmark.triangle" : "record.circle.fill")
+                        .font(.headline).foregroundStyle(studio.starting ? palette.quiet : palette.status(.systemRed))
+                    Text(clockText(studio.elapsed)).font(.title2).monospacedDigit()
+                }
+                SoundStrip(values: studio.meter).accessibilityHidden(true).frame(height: 36)
+                if studio.recording {
                     let alert = signal.mic.lost || signal.mic == .waiting || signal.muted
-                    Label(studio.micLabel, systemImage: alert ? "mic.slash" : "mic.fill")
-                        .foregroundStyle(alert ? palette.status(.systemOrange) : palette.ink)
-                        .lineLimit(1).truncationMode(.middle)
-                    if signal.mac != .off {
-                        Label(signal.macLabel, systemImage: signal.mac.lost ? "speaker.slash" : "speaker.wave.2.fill")
-                            .foregroundStyle(signal.mac.lost ? palette.status(.systemOrange) : palette.ink)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 16) { status(signal, alert) }.fixedSize()
+                        VStack(alignment: .leading, spacing: 4) { status(signal, alert) }
                     }
                 }
-                Divider()
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Live transcript · Draft").font(.headline).foregroundStyle(palette.quiet)
-                    Text(signal.noAudio ? "Waiting for audio to resume…" : studio.liveText.isEmpty ? "Listening for speech…" : studio.liveText)
-                        .readingText().lineLimit(4).truncationMode(.head)
-                        .frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading)
+            }.padding(20)
+            Divider()
+            if studio.recording {
+                HStack(spacing: 0) {
+                    LiveTurns(live: studio.live, interrupted: signal.noAudio)
+                    Divider()
+                    LivePeople(live: studio.live).frame(width: 214).background(palette.panel)
                 }
-                Button(action: { studio.stop() }) {
-                    Label("Stop and transcribe", systemImage: "stop.fill")
-                }.buttonStyle(.borderedProminent).controlSize(.large)
-                Text("Speaker labels are added after recording.").foregroundStyle(palette.quiet)
-            }
-        }.frame(maxWidth: 540).padding(24)
+                Divider()
+                HStack {
+                    Text("Speaker labels may change after recording.").foregroundStyle(palette.quiet)
+                    Spacer()
+                    Button(action: { studio.stop() }) {
+                        Label("Stop and transcribe", systemImage: "stop.fill")
+                    }.buttonStyle(.borderedProminent).controlSize(.large).fixedSize()
+                }.padding(16)
+            } else { Spacer() }
+        }
+    }
+
+    @ViewBuilder private func status(_ signal: RecordingStatus, _ alert: Bool) -> some View {
+        Label(studio.micLabel, systemImage: alert ? "mic.slash" : "mic.fill")
+            .foregroundStyle(alert ? palette.status(.systemOrange) : palette.quiet)
+            .lineLimit(1).truncationMode(.middle)
+        if signal.mac != .off {
+            Label(signal.macLabel, systemImage: signal.mac.lost ? "speaker.slash" : "speaker.wave.2.fill")
+                .foregroundStyle(signal.mac.lost ? palette.status(.systemOrange) : palette.quiet)
+        }
     }
 }

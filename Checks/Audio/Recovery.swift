@@ -184,7 +184,7 @@ final class TestClock: Sendable {
         // With no live recognizer the bounded stream retains the last 50
         // blocks, spanning the transition from Mac-only to both inputs.
         var preview = [Float]()
-        for await block in s.mac!.mixer.blocks.stream { preview += block }
+        for await block in s.mac!.mixer.blocks.stream { preview += block.samples }
         guard preview.count == 40000, speech.count == count / 3,
               zip(preview, speech.suffix(preview.count)).allSatisfy({ abs($0 - $1) < 0.0001 }),
               listening.count == count, ready.duration == m.duration,
