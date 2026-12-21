@@ -65,7 +65,7 @@ struct Microphones: Equatable, Sendable {
         }
         let system = AVCaptureDevice.default(for: .audio).flatMap(input)
         let devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.microphone], mediaType: .audio, position: .unspecified)
-        let attached = devices.devices.compactMap(input).filter(\.local)
+        let attached = devices.devices.compactMap(input).filter { $0.local || $0.bluetooth }
         let builtIn = attached.first { $0.transport == kAudioDeviceTransportTypeBuiltIn }
         return Microphones(system: system, builtIn: builtIn, attached: attached)
     }

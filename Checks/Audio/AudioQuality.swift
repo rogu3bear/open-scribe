@@ -51,6 +51,7 @@ import CoreAudio
     @MainActor static func check() async throws {
         let library = Library(root: URL(filePath: CommandLine.arguments[1]))
         try roomNoise()
+        try fanLevels()
         try routes(library)
         let meeting = Meeting(title: "Synthetic", source: "microphone.caf", language: "en-US", automaticMix: true)
         try library.save(meeting)
@@ -239,8 +240,12 @@ import CoreAudio
               !library.needsListeningMix(manual), library.audio(manual) == legacy else {
             throw Problem("Only automatic microphone playback should upgrade.")
         }
+        let previous = library.file(old, "listening-v2.caf")
+        try FileManager.default.copyItem(at: legacy, to: previous)
+        guard library.needsListeningMix(old), library.audio(old) == previous,
+              library.audio(manual) == legacy else { throw Problem("Build 9 playback did not upgrade safely.") }
         let files = [library.file(old,"meeting.json"), library.speech(old), library.file(old,old.source),
-                     library.file(old,"mac.caf"), legacy]
+                     library.file(old,"mac.caf"), legacy, previous]
         let before = try files.map { try Data(contentsOf: $0) }
         let studio = Studio(library: library, models: library.root)
         studio.seek(2.4)
@@ -256,28 +261,81 @@ import CoreAudio
         while studio.busy { try await Task.sleep(for: .milliseconds(25)) }
         let names = try FileManager.default.contentsOfDirectory(atPath: library.folder(old).path)
         guard !names.contains(where: { $0.hasPrefix("render-") }), studio.issue != nil,
-              abs(studio.playhead - 0.6) < 0.01, library.audio(old) == legacy,
+              abs(studio.playhead - 0.6) < 0.01, library.audio(old) == previous,
               try files.map({ try Data(contentsOf: $0) }) == before else { throw Problem("Cache failure lost playback.") }
+        try FileManager.default.removeItem(at: previous)
+        guard library.audio(old) == legacy else { throw Problem("Lost legacy listening copy.") }
         try FileManager.default.removeItem(at: legacy)
         guard library.audio(old) == library.speech(old) else { throw Problem("Lost speech fallback.") }
         print("CACHE FAILURE PASSED · previous mix, speech and seek available, no partial renders")
         print("LEGACY SEEK PASSED · source, speech and meeting bytes preserved")
     }
 
+    private static func roomTone(seconds: Int) -> [Float] {
+        var seed: UInt32 = 37
+        var fan: Float = 0
+        return (0..<rate*seconds).map { i -> Float in
+            seed = 1664525 &* seed &+ 1013904223
+            fan = fan * 0.94 + 0.002 * (Float(seed) / Float(UInt32.max) - 0.5)
+            return fan + 0.004 * tone(120, i)
+        }
+    }
+
+    // Exercise the complete mix, including the gain applied after cleanup.
+    private static func fanLevels() throws {
+        let n = MeetingMix.frames
+        let silent = [Float](repeating: 0, count: n)
+        let fan = roomTone(seconds: 3)
+        let level = Audio.power(fan[...])
+        var passed = true
+        for fixed in [true, false] {
+            for target: Float in [0.004, 0.0069, 0.0071, 0.008, 0.014] {
+                var mix = MeetingMix(automatic: true)
+                var dry = [Float](), heard = [Float]()
+                for start in stride(from: 0, to: fan.count, by: n) {
+                    let block = fan[start..<start+n]
+                    let scale = target / (fixed ? Audio.power(block) : level)
+                    let input = start == 30*n ? silent : block.map { $0 * scale }
+                    dry += input
+                    heard += mix.process(mic: input, left: silent, right: silent).left
+                }
+                func gain(_ range: Range<Int>) -> Float {
+                    20 * log10(Audio.power(heard[range]) / Audio.power(dry[range]))
+                }
+                let opening = gain(0..<9*n), after = gain(31*n..<40*n), steady = gain(40*n..<60*n)
+                print("Fan RMS", target, "fixed", fixed, "dB opening", opening, "after gap", after, "steady", steady)
+                if !(opening <= 0.1 && after < -6 && steady < -9 && heard[30*n..<31*n].allSatisfy({ $0 == 0 })) {
+                    passed = false
+                }
+            }
+        }
+        guard passed else { throw Problem("Automatic gain amplified fan noise or lost the profile after silence.") }
+
+        // A quiet sustained vowel-like signal is stable too. Check the filter
+        // directly so speech gain cannot hide suppression of the harmonics.
+        let harmonics = (0..<n).map { i -> Float in
+            0.005 * tone(180, i) + 0.002 * tone(540, i) + 0.0015 * tone(1440, i)
+        }
+        var room = RoomNoise()
+        for _ in 0..<40 {
+            let response = room.reduce(harmonics)
+            guard Audio.power(response[...]) > 0.9 * Audio.power(harmonics[...]) else {
+                throw Problem("Sustained harmonics were learned as fan noise.")
+            }
+        }
+    }
+
     // Steady fan noise, a soft response, then the same room. Keep the
     // response audible even though it is close to the background level.
     static func roomNoise() throws {
         var automatic = MeetingMix(automatic: true), manual = MeetingMix(automatic: false)
-        var seed: UInt32 = 37
-        var fan: Float = 0
+        let fan = roomTone(seconds: 4)
         var original = [Float](), cleaned = [Float]()
         let silent = [Float](repeating: 0, count: MeetingMix.frames)
         for start in stride(from: 0, to: rate * 4, by: MeetingMix.frames) {
             let input = (start..<start+MeetingMix.frames).map { i -> Float in
-                seed = 1664525 &* seed &+ 1013904223
-                fan = fan * 0.94 + 0.002 * (Float(seed) / Float(UInt32.max) - 0.5)
                 let voice: Float = (2*rate..<3*rate).contains(i) ? 0.006 * tone(760, i) : 0
-                return fan + 0.004 * tone(120, i) + voice
+                return fan[i] + voice
             }
             original += input
             cleaned += automatic.process(mic: input, left: silent, right: silent).left

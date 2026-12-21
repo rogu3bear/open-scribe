@@ -1,3 +1,4 @@
+import AVFAudio
 import Foundation
 
 struct Library: Sendable {
@@ -7,14 +8,17 @@ struct Library: Sendable {
     }
     func folder(_ m: Meeting) -> URL { root.appending(path: m.id.uuidString, directoryHint: .isDirectory) }
     func file(_ m: Meeting, _ name: String) -> URL { folder(m).appending(path: name) }
-    func listeningMix(_ m: Meeting) -> URL {
-        let denoise = m.automaticMix == true && m.source == "microphone.caf"
-        return file(m, denoise ? "listening-v2.caf" : "listening-v1.caf")
+    private func listeningCopies(_ m: Meeting) -> [URL] {
+        let automatic = m.automaticMix == true && m.source == "microphone.caf"
+        return (automatic ? [3, 2, 1] : [1]).map { file(m, "listening-v\($0).caf") }
     }
 
+    func listeningMix(_ m: Meeting) -> URL { listeningCopies(m)[0] }
+
     private func playableFile(_ url: URL) -> Bool {
-        let attributes = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        return attributes?.isRegularFile == true && (attributes?.fileSize ?? 0) > 0
+        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+              let audio = try? AVAudioFile(forReading: url) else { return false }
+        return audio.length > 0
     }
 
     func hasListeningMix(_ m: Meeting) -> Bool { playableFile(listeningMix(m)) }
@@ -26,7 +30,8 @@ struct Library: Sendable {
     func needsListeningMix(_ m: Meeting) -> Bool {
         guard !hasListeningMix(m) else { return false }
         // Don't downgrade an existing two-sided mix if a source went missing.
-        if playableFile(file(m, "listening-v1.caf")), m.hasMacAudio != false, !hasMacTrack(m) { return false }
+        if m.hasMacAudio != false, !hasMacTrack(m),
+           listeningCopies(m).dropFirst().contains(where: playableFile) { return false }
         if m.recovered == true { return true }
         return m.source == "microphone.caf" && (m.automaticMix == true || hasMacTrack(m))
             && FileManager.default.fileExists(atPath: file(m, m.source).path)
@@ -34,9 +39,7 @@ struct Library: Sendable {
 
     func audio(_ m: Meeting) -> URL {
         let fm = FileManager.default
-        if hasListeningMix(m) { return listeningMix(m) }
-        let legacy = file(m, "listening-v1.caf")
-        if playableFile(legacy) { return legacy }
+        if let copy = listeningCopies(m).first(where: playableFile) { return copy }
         let original = file(m, m.source)
         if m.source == "mac.caf" || (!hasMacTrack(m) && fm.fileExists(atPath: original.path)) {
             return original

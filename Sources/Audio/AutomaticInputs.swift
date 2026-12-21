@@ -19,7 +19,8 @@ import Foundation
     private let mute: (Microphones.Input) -> Bool
     private var devices = [String: Device]()
     private var available = [Microphones.Input]()
-    private var refreshAfter = 0.0
+    private var connected = Set<String>()
+    private var refreshedAt = -Double.infinity
     private var stopped = false
     private var shutdown = [Task<Void, Never>]()
     private var router: InputRouter?
@@ -35,11 +36,18 @@ import Foundation
         self.make = make
     }
 
+    private func refresh() {
+        let inputs = inventory()
+        available = inputs.eligible
+        // A headset can remain connected after the Mac selects a different input.
+        connected = Set((available + inputs.attached).map(\.id))
+    }
+
     func open(_ preferred: Microphones.Input, output: Track, mac: Track?,
               clock: @escaping @Sendable () -> Double) async throws {
         let router = InputRouter(output: output, selected: preferred.id, clock: clock)
         self.router = router
-        available = inventory().eligible
+        refresh()
         for input in available {
             try Task.checkCancellation()
             let device = Device(input, make(input))
@@ -52,7 +60,7 @@ import Foundation
                 muted = mute(input)
                 output.queue.sync {
                     mac?.comparison = router
-                    router.update(muted ? [input.id] : [], connected: Set(available.map(\.id)))
+                    router.update(muted ? [input.id] : [], connected: connected)
                 }
                 return
             } catch {
@@ -68,7 +76,7 @@ import Foundation
             muted = mute(preferred)
             output.queue.sync {
                 mac.comparison = router
-                router.update(muted ? [preferred.id] : [], connected: Set(available.map(\.id)))
+                router.update(muted ? [preferred.id] : [], connected: connected)
             }
             return
         }
@@ -82,15 +90,17 @@ import Foundation
 
     func poll(at now: Double) {
         guard !stopped, let router else { return }
-        if now >= refreshAfter {
-            available = inventory().eligible
-            refreshAfter = now + 1
-        }
         let queue = router.output.queue
+        if now - refreshedAt >= 1 || queue.sync(execute: { router.checkHeadset(at: now, since: refreshedAt) }) {
+            refresh()
+            refreshedAt = now
+        }
         var mutedIDs = Set(available.filter(mute).map(\.id))
-        if let current, muted, !available.contains(where: { $0.id == current.id }) { mutedIDs.insert(current.id) }
+        if let current, !available.contains(where: { $0.id == current.id }), muted || mute(current) {
+            mutedIDs.insert(current.id)
+        }
         let selected = queue.sync {
-            router.update(mutedIDs, connected: Set(available.map(\.id)))
+            router.update(mutedIDs, connected: connected)
             router.drain(at: now)
             return router.selected
         }

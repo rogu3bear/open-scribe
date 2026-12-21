@@ -165,6 +165,7 @@ import CoreAudio
 
     static func run(_ root: URL) async throws {
         try await bluetooth(root)
+        try await silentDisconnect(root)
         try await report(root)
         try await quality(root)
         try await fade(root, at: 16)
@@ -216,6 +217,55 @@ import CoreAudio
             throw Problem("Failed Bluetooth open was treated as recorded audio.")
         }
         print("BLUETOOTH PASSED · automatic, pinned, failed start, disconnect, counted only saved frames")
+    }
+
+    private static func silentDisconnect(_ root: URL) async throws {
+        let near = (0..<size).map(voice)
+        let mac = (0..<size).map(remote)
+        enum End: CaseIterable { case dropout, muted, muteAtLoss, sustained, stalled, deselected, unmatched, pinned }
+        for end in End.allCases {
+            let s = Rig(root)
+            s.preferred = Rig.headset
+            s.inputs = [Rig.headset, Rig.second]
+            try await s.start(pinned: end == .pinned)
+            for i in 0..<40 {
+                if i == 39 && end == .muted {
+                    s.muted = [Rig.headset.id]
+                    _ = s.capture.poll()
+                    try await s.settled()
+                }
+                let quiet = i == 39 || (end == .sustained && i == 38)
+                try await s.block(quiet ? silent : near, end == .unmatched ? silent : near, mac)
+            }
+            if end == .muteAtLoss { s.muted = [Rig.headset.id] }
+            if end == .deselected { s.preferred = Rig.second }
+            else if end != .stalled { s.inputs = [Rig.second] }
+            for _ in 0..<100 { try await s.block(nil, near, mac) }
+            if end == .dropout {
+                guard s.route == ["Headset", "USB"] else {
+                    throw Problem("No matched fallback after a trailing headset zero. Routes \(s.route)")
+                }
+                let samples = try await s.finish()
+                guard s.meeting.microphoneReport?.missingFrames == 0,
+                      s.meeting.microphoneReport?.bluetoothFrames == 40 * size,
+                      samples[(39*size)..<(40*size)].elementsEqual(silent),
+                      samples[(40*size)..<(41*size)].elementsEqual(near),
+                      samples.suffix(size).elementsEqual(near) else {
+                    throw Problem("A trailing silent headset buffer blocked the matched microphone.")
+                }
+            } else {
+                let status = s.capture.poll()
+                let result = s.capture.finish()
+                await s.capture.stop()
+                let local = try AVAudioFile(forReading: s.library.file(s.meeting, "microphone.caf"))
+                let remote = try AVAudioFile(forReading: s.library.file(s.meeting, "mac.caf"))
+                guard s.route == ["Headset"], local.length == 40 * size, remote.length == s.frame,
+                      result.report?.missingFrames == 100 * size, status.muted == (end == .muted || end == .muteAtLoss) else {
+                    throw Problem("Unexpected fallback after headset silence (\(end)).")
+                }
+            }
+        }
+        print("SILENT DISCONNECT PASSED · 240000 frames recovered · mute, sustained silence, stall, unmatched and pin protected")
     }
 
     private static func report(_ root: URL) async throws {

@@ -32,13 +32,15 @@ After stopping, open **Meeting actions → Microphone details** to check the sav
 
 ### Background noise
 
-Automatic listens for about half a second of steady, quiet background sound and reduces it in the microphone mix before raising voices. This helps with steady sounds such as fans. Nearby conversations, sudden noises and some noise during speech can still be audible. The same filter runs for live captions, transcription and playback. The original microphone and Mac tracks stay intact.
+Automatic learns steady background sound over about half a second. It checks for voice before raising microphone volume and remembers the room sound through short gaps. This helps with steady sounds such as fans. Nearby conversations, sudden noises and some noise during speech can still be audible. The same filter runs for live captions, transcription and playback. The original microphone and Mac tracks stay intact.
 
 When you next play an older Automatic meeting, Open Scribe prepares a new listening copy from the original tracks. It keeps the previous copy as a fallback, which can use extra disk space. Your existing transcript, corrections and notes stay in place.
 
 ### Interruptions
 
-If a microphone disconnects, an alternative that recently picked up the same speech can cover the interruption. When the first mic cannot start, Automatic tries another eligible mic. If the selected mic disappears or sends no buffers for three seconds, Automatic can recover on another eligible input after hearing clear speech. It continues to retry missing devices. A pinned input retries only that device. Mac audio continues in the same meeting. If Mac audio drops out, the microphone continues.
+If a microphone disconnects, an alternative that recently picked up the same speech can cover the interruption. A Bluetooth headset can send one last silent 50 ms block as it disconnects. Automatic keeps that block silent and can use a recently matched mic for the next words once the headset disappears. A reported mute, a longer run of digital silence or a pinned microphone blocks this switch.
+
+When the first mic cannot start, Automatic tries another eligible mic. If the selected mic disappears or sends no buffers for three seconds, Automatic can recover on another eligible input after hearing clear speech. It continues to retry missing devices. A pinned input retries only that device. Mac audio continues in the same meeting. If Mac audio drops out, the microphone continues.
 
 **Go to gap** jumps to a recorded interruption. Missing samples cannot be recreated. The other track keeps its timing and gap markers stay out of exports. When all sources stop delivering buffers for 15 seconds, the app saves the available audio and stops. A file write failure ends the affected track without retrying the device.
 
