@@ -304,6 +304,20 @@ import SwiftUI
         ], turns: meeting.turns.prefix(3).enumerated().map { i, turn in
             Turn(start: 54 + Double(i * 10), end: 63 + Double(i * 10), voice: i, text: turn.text)
         })
+        let boardForCopy = NSPasteboard.withUniqueName()
+        defer { boardForCopy.releaseGlobally() }
+        studio.find = "Thursday"
+        studio.speakerFilter = 0
+        precondition(CopyTranscript.write(meeting.transcript, to: boardForCopy))
+        precondition(boardForCopy.string(forType: .string)?.contains("[00:10] Robin: Yes.") == true)
+        precondition(!CopyTranscript.write("", to: boardForCopy))
+        precondition(boardForCopy.string(forType: .string) == meeting.transcript)
+        studio.find = ""
+        studio.speakerFilter = nil
+        precondition(CopyTranscript.write(studio.live.transcript, to: boardForCopy))
+        let draft = boardForCopy.string(forType: .string)!
+        precondition(draft.hasPrefix("[00:54] Morgan?: ") && draft.contains("\n\n[01:04] Speaker 2: "))
+        print("COPY ALL PASSED · saved and live transcripts on a private pasteboard")
         studio.recording = true
         studio.elapsed = 82
         studio.meter = Array(meeting.levels.prefix(100))

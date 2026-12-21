@@ -385,6 +385,24 @@ import Foundation
     }
 
     static func checkLiveStats() {
+        var call = LiveSpeakers()
+        call.add(Phrase(start: 0, end: 3, text: "First sentence."), side: -1, vector: [1,0], english: true)
+        call.add(Phrase(start: 3.2, end: 6, text: "Pitch changed."), side: -1, vector: [0.6,0.8], english: true)
+        call.add(Phrase(start: 6, end: 8, text: "Reply."), side: 1, vector: [1,0], english: true)
+        call.add(Phrase(start: 8.2, end: 10, text: "Still here."), side: 0, vector: [0.6,0.8], english: true)
+        call.add(Phrase(start: 12, end: 13, text: "Yes."), side: -1, vector: [0.45,0.893], english: true)
+        precondition(call.snapshot.turns.map(\.voice) == [0,0,1,1,0])
+        var preview = call
+        let guest = Phrase(start: 13.2, end: 16, text: "I'm Sam.")
+        preview.add(guest, side: -1, vector: [0,1], english: true, provisional: true)
+        precondition(preview.snapshot.people.count == 2 && preview.snapshot.people[0].name == nil)
+        call.add(guest, side: -1, vector: [0,1], english: true)
+        precondition(call.snapshot.people.count == 3 && call.snapshot.people[2].name == "Sam")
+        precondition(call.snapshot.people[0].name == nil)
+        call.add(Phrase(start: 19, end: 22, text: "Back again."), side: -1, vector: [1,0], english: true)
+        precondition(call.snapshot.turns.last?.voice == 0)
+        print("LIVE CONTINUITY PASSED · pitch drift, ambiguous source, short reply and new guest")
+
         var live = LiveSpeakers()
         live.add(Phrase(start: 0, end: 2, text: "My name is Ada."), side: 1, vector: [1,0], english: true)
         var draft = live
@@ -402,6 +420,14 @@ import Foundation
             live.add(Phrase(start: Double(i), end: Double(i+1), text: "Again."), side: -1, vector: nil, english: true)
         }
         precondition(live.snapshot.turns.count == 100 && live.snapshot.people[2].seconds == 107)
+        let savedDraft = live.snapshot
+        for i in 115..<315 {
+            live.add(Phrase(start: Double(i), end: Double(i+1), text: "Line \(i)"), side: -1, vector: nil, english: true)
+        }
+        let lines = live.snapshot.transcript.components(separatedBy: "\n\n")
+        precondition(lines.count == 309 && lines.first == "[00:00] Speaker 1: My name is Ada.")
+        precondition(lines.last == "[05:14] Speaker 3: Line 314" && !lines.contains { $0.contains("Wrong words") })
+        precondition(savedDraft.transcript.components(separatedBy: "\n\n").count == 109)
         print("LIVE STATS PASSED · revisions, names, shared channel, recurring voices, confidence and totals")
     }
 

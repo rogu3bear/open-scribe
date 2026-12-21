@@ -39,7 +39,8 @@ enum LiveSpeech {
                     var timed = phrase
                     timed.start = history.clock(phrase.start)
                     timed.end = timed.start + phrase.end - phrase.start
-                    draft.add(timed, side: side, vector: vector, english: language.hasPrefix("en"))
+                    draft.add(timed, side: side, vector: vector, english: language.hasPrefix("en"),
+                              provisional: !result.isFinal)
                 }
                 if result.isFinal {
                     committed = draft
