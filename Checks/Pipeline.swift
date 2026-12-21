@@ -112,6 +112,7 @@ import Foundation
             precondition(abs(studio.playhead - item.turns[1].start) < 0.05)
             studio.stopPlayback()
             try await TitleChecks.retryRecording(root, audio: local.speech(item), models: studio.models)
+            try await TitleChecks.interrupted(root, samples: speechSamples(root), models: studio.models)
             studio.update { $0.title = "Meeting · my own name" }
             studio.update { $0.names[0] = "Morgan"; $0.personalNotes = "Review the budget." }
             studio.update { $0.correct(item.turns[0].id, text: "Updated.", voice: 1) }
@@ -363,13 +364,17 @@ import Foundation
         guard count >= 5, lost == 0, contribution > power else { throw Problem("Quiet voice lost during overlap.") }
     }
 
-    static func checkLive(_ root: URL) async throws {
+    static func speechSamples(_ root: URL) throws -> [Float] {
         let data = try Data(contentsOf: root.appending(path: "meeting.pcm"))
-        let samples = data.withUnsafeBytes { bytes in
+        return data.withUnsafeBytes { bytes in
             stride(from: 0, to: bytes.count, by: 4).map {
                 Float(bytes.loadUnaligned(fromByteOffset: $0, as: Int16.self)) / 32768
             }
         }
+    }
+
+    static func checkLive(_ root: URL) async throws {
+        let samples = try speechSamples(root)
         try checkSimultaneousSpeech(samples)
         let mixer = LiveMixer()
         let events = AsyncStream.makeStream(of: String.self)

@@ -20,6 +20,7 @@ struct Library: Sendable {
 
     func needsListeningMix(_ m: Meeting) -> Bool {
         let fm = FileManager.default
+        if m.recovered == true { return !hasListeningMix(m) }
         return m.source == "microphone.caf" && !hasListeningMix(m)
             && (m.automaticMix == true || hasMacTrack(m))
             && fm.fileExists(atPath: file(m, m.source).path)
@@ -39,10 +40,21 @@ struct Library: Sendable {
         let mix = file(m, "playback.caf")
         return FileManager.default.fileExists(atPath: mix.path) ? mix : file(m, m.source)
     }
-    func save(_ m: Meeting) throws {
-        try FileManager.default.createDirectory(at: folder(m), withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        try JSONEncoder().encode(m).write(to: file(m,"meeting.json"), options: .atomic)
+    func save(_ m: Meeting, new: Bool = false) throws {
+        let data = try JSONEncoder().encode(m)
+        let destination = file(m, "meeting.json")
+        if new {
+            // Publish a complete document only if another writer hasn't
+            // already saved one. A hard link cannot replace an existing file.
+            let temp = file(m, ".save-\(UUID().uuidString)")
+            try data.write(to: temp, options: .withoutOverwriting)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            try FileManager.default.linkItem(at: temp, to: destination)
+        } else {
+            try FileManager.default.createDirectory(at: folder(m), withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try data.write(to: destination, options: .atomic)
+        }
     }
     // A retry may change both turn boundaries and speaker numbers. Keep the
     // exact previous document instead of guessing how old edits map to new turns.
@@ -62,7 +74,20 @@ struct Library: Sendable {
                 guard try dir.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
                     throw Problem("Redirected folder")
                 }
-                let m = try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: dir.appending(path: "meeting.json")))
+                let document = dir.appending(path: "meeting.json")
+                if !fm.fileExists(atPath: document.path) {
+                    guard let lock = try RecordingLock(dir) else { continue }
+                    defer { withExtendedLifetime(lock) {} }
+                    if !fm.fileExists(atPath: document.path) {
+                        let restored = try recover(dir, id: id)
+                        try save(restored, new: true)
+                        list.append(restored)
+                        continue
+                    }
+                }
+                let attrs = try document.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                guard attrs.isRegularFile == true, attrs.isSymbolicLink == false else { throw Problem("Invalid meeting file.") }
+                let m = try JSONDecoder().decode(Meeting.self, from: Data(contentsOf: document))
                 guard m.id == id, m.source == "microphone.caf" || m.source == "mac.caf" ||
                         (m.source.hasPrefix("original.") && !m.source.contains("/")) else {
                     throw Problem("Invalid source")

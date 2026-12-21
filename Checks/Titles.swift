@@ -1,4 +1,4 @@
-import Foundation
+import AVFoundation
 
 // Exercise the same transcript commit used after recording, including the
 // archived state of a cancelled or previously interrupted transcription.
@@ -108,8 +108,36 @@ import Foundation
         try local.save(pending)
         let source = local.file(pending, pending.source)
         try FileManager.default.copyItem(at: audio, to: source)
+        try await checkRetry(local, pending, models: models)
+    }
+
+    static func interrupted(_ root: URL, samples: [Float], models: URL) async throws {
+        let local = Library(root: root.appending(path: "RecoveredTitle"))
+        let pending = Meeting.recording(title: "", language: "en-US", automaticMix: true)
+        let source = local.file(pending, pending.source)
+        do {
+            let writer = Studio(library: local, models: models)
+            try writer.prepareRecording(pending, requestedMac: false)
+            let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+            let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count))!
+            buffer.frameLength = buffer.frameCapacity
+            samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: $0.count) }
+            var settings = format.settings
+            settings[AVLinearPCMIsNonInterleaved] = false
+            let file = try AVAudioFile(forWriting: source, settings: settings)
+            try file.write(from: buffer)
+            file.close()
+            withExtendedLifetime(writer) {}
+        }
+        try await checkRetry(local, pending, models: models, duration: Double(samples.count)/48000)
+    }
+
+    private static func checkRetry(_ local: Library, _ pending: Meeting, models: URL, duration: Double? = nil) async throws {
+        let source = local.file(pending, pending.source)
         let bytes = try Data(contentsOf: source)
         let first = Studio(library: local, models: models)
+        guard (first.selected?.recovered == true) == (duration != nil), first.selected?.pendingTitle == true,
+              first.selected?.duration == (duration ?? 0) else { throw Problem("Interrupted title or duration lost.") }
         first.process()
         first.cancel()
         try await wait(first)
@@ -122,7 +150,8 @@ import Foundation
         guard let item = saved.selected, item.id == pending.id, !item.turns.isEmpty,
               item.title.localizedCaseInsensitiveContains("budget"), item.pendingTitle == nil,
               try Data(contentsOf: source) == bytes else { throw Problem("Recording retry failed to name the saved transcript.") }
-        print("RECORDING TITLE PASSED · cancel, reopen, retry, original retained ·", item.title)
+        print("RECORDING TITLE PASSED ·", duration == nil ? "saved" : "recovered",
+              "· cancel, reopen, retry, original retained ·", item.title)
     }
 
     static func wait(_ studio: Studio) async throws {

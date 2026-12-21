@@ -2,7 +2,12 @@ import AVFoundation
 import Foundation
 
 /// A bounded decoder for the first audio track in a sound or movie file.
-private final class Decoder {
+protocol AudioReading {
+    var channels: Int { get }
+    func read(_ count: Int) throws -> [Float]
+}
+
+private final class Decoder: AudioReading {
     private let reader: AVAssetReader
     private let output: AVAssetReaderTrackOutput
     private var pending = [Float]()
@@ -150,10 +155,15 @@ enum Audio {
         let macOnly = meeting.source == "mac.caf"
         let recorded = meeting.source == "microphone.caf" || macOnly
         let hasMac = recorded && library.hasMacTrack(meeting)
-        let primary = try await macOnly ? nil : Decoder(source, inspectStereo: !recorded, rate: recorded ? 48_000 : 16_000)
+        var primary, mac: (any AudioReading)?
+        if meeting.recovered == true {
+            if !macOnly { primary = try RecoveredAudio(source, mac: false) }
+            if hasMac { mac = try RecoveredAudio(macURL, mac: true) }
+        } else {
+            if !macOnly { primary = try await Decoder(source, inspectStereo: !recorded, rate: recorded ? 48_000 : 16_000) }
+            if hasMac { mac = try await Decoder(macURL, inspectStereo: true, rate: 48_000) }
+        }
         let primaryChannels = primary?.channels ?? 1
-        var mac: Decoder?
-        if hasMac { mac = try await Decoder(macURL, inspectStereo: true, rate: 48_000) }
         let speech = try listeningOnly ? nil : DerivedAudio(library.file(meeting, "playback.caf"), rate: 16_000, channels: 1)
         let listening = try listeningOnly && library.needsListeningMix(meeting)
             ? DerivedAudio(library.listeningMix(meeting), rate: 48_000, channels: hasMac ? 2 : 1) : nil

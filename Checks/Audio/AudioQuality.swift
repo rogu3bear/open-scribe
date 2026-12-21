@@ -38,7 +38,13 @@ import CoreAudio
 
     @MainActor static func main() async {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        do { try await check() }
+        do {
+            if CommandLine.arguments.last == "--abrupt-writer" {
+                try await Interrupted.writer(URL(filePath: CommandLine.arguments[1]))
+            } else {
+                try await check()
+            }
+        }
         catch { print("FAIL", error.localizedDescription); exit(1) }
     }
 
@@ -102,6 +108,7 @@ import CoreAudio
         try await fallback(library)
         try await RecoveryCheck.run(library.root)
         try await RoutingCheck.run(library.root)
+        try await Interrupted.run(library.root)
         try routes()
         print("AUDIO QUALITY PASSED")
     }

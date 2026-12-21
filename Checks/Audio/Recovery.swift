@@ -34,7 +34,7 @@ final class TestClock: Sendable {
     let time = Mutex(100.0)
 }
 
-@MainActor private final class Session {
+@MainActor final class Session {
     let device = TestMicrophone()
     let route = Microphones.Input(id: "pinned", name: "Selected mic", transport: 0)
     let studio: Studio
@@ -47,7 +47,7 @@ final class TestClock: Sendable {
     init(_ folder: URL, paired: Bool = true, blockedFile: String? = nil) async throws {
         let library = Library(root: folder.appending(path: meeting.id.uuidString))
         studio = Studio(library: library)
-        try studio.save(meeting)
+        try studio.prepareRecording(meeting, requestedMac: paired)
         studio.select(meeting.id)
         let capture = Capture(microphone: device, clock: { [clock] in clock.time.withLock { $0 } })
         self.capture = capture

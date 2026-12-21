@@ -235,6 +235,12 @@ import SwiftUI
         studio.meetings[0].gaps = [gap]
         studio.meetings[0].warning = gap.description
         try render("saved-gap", 920, 640)
+        studio.meetings[0].turns = []
+        studio.meetings[0].recovered = true
+        studio.meetings[0].levels = []
+        studio.meetings[0].warning = "Recovered after an interruption. Only Mac audio was readable."
+        studio.meetings[0].gaps = [AudioGap(mac: false, start: 0, end: nil, storage: false)]
+        try render("recovered", 920, 640)
         studio.meetings[0] = meeting
         for scheme in [ColorScheme.light, .dark] {
             appearance = scheme

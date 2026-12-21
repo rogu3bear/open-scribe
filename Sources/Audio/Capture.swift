@@ -196,6 +196,17 @@ struct RecordingResult {
         return status
     }
 
+    func progress(_ initial: RecordingProgress) -> RecordingProgress {
+        queue.sync {
+            var progress = initial
+            progress.microphoneFrames = mic?.frames ?? 0
+            progress.macFrames = track?.frames ?? 0
+            let gaps = (mic?.gaps.suffix(32) ?? []) + (track?.gaps.suffix(32) ?? [])
+            progress.meeting.gaps = gaps.isEmpty ? nil : gaps.sorted { $0.start < $1.start }
+            return progress
+        }
+    }
+
     // Revoke delegates synchronously when Stop/Quit is pressed. A blocking
     // device start may finish later. Drain it before allowing another meeting.
     func finish() -> RecordingResult {
