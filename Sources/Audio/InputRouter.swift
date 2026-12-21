@@ -17,10 +17,7 @@ struct SpeechQuality {
         // voiced syllables, without rewarding a higher input level.
         let curvature = vDSP.subtract(differences.dropFirst(), differences.dropLast())
         let noise = sqrt(vDSP.sumOfSquares(curvature) / max(1e-10, energy))
-        var reduced = [Float](repeating: 0, count: clean.count / 6)
-        let kernel = [Float](repeating: 1.0 / 6, count: 6)
-        vDSP_desamp(clean, 6, kernel, &reduced, vDSP_Length(reduced.count), 6)
-        band = vDSP.add(-vDSP.mean(reduced), reduced)
+        band = Self.speechBand(clean)
         // Periodic energy in the voice pitch range, normalized independently
         // of volume. Don't promote a silent, echo-only or unvoiced candidate.
         voiced = Self.correlation(Array(band.prefix(280)), Array(band.dropFirst(20)))
@@ -28,6 +25,23 @@ struct SpeechQuality {
     }
 
     var speech: Bool { power > 0.0015 && voiced > 0.38 && echo < 0.86 }
+
+    private static func speechBand(_ samples: [Float]) -> [Float] {
+        var reduced = [Float](repeating: 0, count: samples.count / 6)
+        let kernel = [Float](repeating: 1.0 / 6, count: 6)
+        vDSP_desamp(samples, 6, kernel, &reduced, vDSP_Length(reduced.count), 6)
+        return vDSP.add(-vDSP.mean(reduced), reduced)
+    }
+
+    // A fan can have a strong low fundamental. Look for periodic detail
+    // above that hum before learning room tone or applying speech gain.
+    static func hasVoicedDetail(_ samples: [Float]) -> Bool {
+        guard samples.count == MeetingMix.frames else { return false }
+        let band = speechBand(samples)
+        let detail = vDSP.subtract(band.dropFirst(), band.dropLast())
+        guard vDSP.sumOfSquares(detail) > 0.025 * vDSP.sumOfSquares(band) else { return false }
+        return correlation(Array(detail.prefix(280)), Array(detail.dropFirst(20))) > 0.4
+    }
 
     // A large relative loss matters only below the useful range of the
     // mixer's limited speech lift. Require a real, matching voice on both.
@@ -117,7 +131,8 @@ final class InputRouter: @unchecked Sendable {
     private var closedThrough = -1
     private var holdThrough = -1
     private var muted = Set<String>()
-    private var digitalSilence = false
+    private enum Silence { case none, headsetTail, protected }
+    private var silence = Silence.none
     private var lastPrimary = -1
     private var connected = Set<String>()
     private var tail: Float?
@@ -154,6 +169,13 @@ final class InputRouter: @unchecked Sendable {
     func stalled(_ id: String, at now: Double) -> Bool {
         guard let lane = lanes[id] else { return true }
         return now - lane.last >= 3
+    }
+
+    // Check the inventory once at the start of a headset stall, while the
+    // first missing block is still in the 150 ms reorder window.
+    func checkHeadset(at now: Double, since refresh: Double) -> Bool {
+        guard let lane = lanes[selected], lane.feed.bluetooth else { return false }
+        return refresh - lane.last < 0.075 && now - lane.last >= 0.075
     }
 
     func update(_ state: Set<String>, connected: Set<String>) {
@@ -304,10 +326,20 @@ final class InputRouter: @unchecked Sendable {
         var fill: Wave?
         if let original {
             lastPrimary = index
-            digitalSilence = vDSP.maximumMagnitude(original.samples) < 1e-7
+            if vDSP.maximumMagnitude(original.samples) < 1e-7 {
+                silence = silence == .none && original.bluetooth && original.count == Self.size
+                    ? .headsetTail : .protected
+            } else {
+                silence = .none
+            }
             for lane in lanes.values { lane.clear.removeAll() }
         }
-        if !isMuted && !digitalSilence {
+        // One last zero buffer can precede a Bluetooth disconnect. Keep that
+        // buffer silent. Only a mic matching the voice immediately beforehand
+        // may cover subsequent loss, never a connected or muted headset.
+        let lostHeadset = silence == .headsetTail && original == nil && !connected.contains(selected)
+            && !pending.values.contains { $0.lanes[selected] != nil }
+        if !isMuted && (silence == .none || lostHeadset) {
             if let rollback = review(quality, at: index) {
                 best = (rollback, .infinity)
                 reverting = true
@@ -343,6 +375,12 @@ final class InputRouter: @unchecked Sendable {
                     guard lane.wins >= 12, index > holdThrough else { continue }
                 } else {
                     let trusted = lane.matches >= 6 && index - lane.matchedAt <= 60
+                    if lostHeadset {
+                        // Removal may detach the comparison lane with three
+                        // final windows still waiting to drain.
+                        guard trusted, lastPrimary - lane.matchedAt <= 4, connected.contains(id),
+                              other.speech, other.score > 0, other.echo < 0.25 else { continue }
+                    }
                     if let original {
                         // Preserve a good partial block. A late packet is not
                         // a reason to change the device for subsequent words.
@@ -397,6 +435,7 @@ final class InputRouter: @unchecked Sendable {
                 }
             }
             selected = best.id
+            silence = .none
             holdThrough = index + 40
             lastPrimary = index
             for lane in lanes.values { lane.wins = 0; lane.restores = 0; lane.matches = 0; lane.clear.removeAll() }

@@ -37,15 +37,15 @@ struct MeetingMix {
         let x = Audio.power(clean[...]), y = Audio.power(mac[...])
         var micTarget: Float = 1, macTarget: Float = 1
         if automatic {
-            micTarget = Self.lift(x)
             macTarget = Self.lift(y)
-            // Hold speech gain through short gaps and word endings. Don't
-            // boost steady room tone, or duck a reply because the Mac is loud.
-            if x >= 0.003 {
-                hold = 4
+            // Level only speech. Leave unclassified audio at unity during
+            // warmup and let a short hold carry quiet syllable endings.
+            if room.voiced {
+                micTarget = Self.lift(x)
+                if x >= 0.003 { hold = 4 }
             } else if hold > 0 {
                 hold -= 1
-                micTarget = max(micTarget, microphone)
+                micTarget = microphone
             }
         }
         let dm = (micTarget - microphone) * (micTarget < microphone ? 0.65 : 0.55) / Float(count)

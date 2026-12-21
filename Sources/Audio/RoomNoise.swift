@@ -29,8 +29,10 @@ struct RoomNoise {
     private var lowest: Float = 0
     private var highest: Float = 0
     private var observations = 0
+    private var silentBlocks = 0
     private var history = [Float]()
     private var last: Float = 0
+    private(set) var voiced = false
 
     // Require a run of similar levels before learning a profile. A quiet
     // opening sentence or gaps between syllables aren't room tone.
@@ -38,9 +40,25 @@ struct RoomNoise {
 
     mutating func reduce(_ mic: [Float]) -> [Float] {
         let rms = Audio.power(mic[...])
-        let learn = rms >= 0.0001 && rms < 0.007 && mic.count == MeetingMix.frames
+        // A missing or muted block carries no information about the room.
+        // Keep a settled profile across brief holes, but never carry samples
+        // or the crossfade endpoint through silence.
+        if rms < 1e-7 {
+            silentBlocks += 1
+            if observations < Self.warmup || silentBlocks >= Self.warmup { observations = 0 }
+            history.removeAll(keepingCapacity: true)
+            last = 0
+            voiced = false
+            return mic
+        }
+        silentBlocks = 0
+        voiced = SpeechQuality.hasVoicedDetail(mic)
+        // Ease out above 0.02 RMS. Crossing the upper limit should already
+        // sound cleanly bypassed, even for a louder, fluctuating room.
+        let strength = min(1, max(0, (0.04 - rms) / 0.02))
+        let learn = !voiced && strength > 0 && mic.count == MeetingMix.frames
         if observations == 0 && !learn { return mic }
-        if observations < Self.warmup || (rms < lowest * 0.3 && mic.count == MeetingMix.frames) {
+        if observations < Self.warmup || (learn && rms < lowest * 0.3) {
             if observations == 0 || !learn || rms > 1.65 * lowest || rms * 1.65 < highest {
                 observations = 0
                 lowest = rms
@@ -78,7 +96,7 @@ struct RoomNoise {
                 floor[i] += rate * (observed - floor[i])
             }
             guard observations >= Self.warmup else { continue }
-            let target = max(0.1, 1 - 1.55 * floor[i] / max(1e-12, energy))
+            let target = 1 - strength * min(0.9, 1.55 * floor[i] / max(1e-12, energy))
             let old = gains[i]
             gains[i] = max(target, old * 0.25)
             for bin in band {
