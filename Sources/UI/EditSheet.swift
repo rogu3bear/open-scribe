@@ -70,6 +70,9 @@ struct EditSheet: View {
                     }
                 }
                 Divider()
+                Text("Startup and meetings").font(.headline)
+                StartupSettings()
+                Divider()
                 Text("Speech").font(.headline)
                 preferences
                 Divider()

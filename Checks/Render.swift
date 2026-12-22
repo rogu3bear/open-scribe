@@ -136,6 +136,85 @@ import SwiftUI
         print("MENU BAR MARK PASSED · \(marks.count) distinct states on one canvas")
     }
 
+    /// Checks which apps count as meetings and when the offer appears.
+    static func checkMeetingOffers() {
+        let names: [(String, String?, String?)] = [
+            ("us.zoom.xos", nil, "Zoom"), ("com.microsoft.teams2.helper", nil, "Microsoft Teams"),
+            ("com.google.Chrome.helper", nil, "Google Chrome"), ("com.apple.WebKit.GPU", "Safari Graphics and Media", "Safari"),
+            ("com.apple.WebKit.GPU", "Mail Graphics and Media", nil), ("com.apple.WebKit.GPU", nil, nil),
+            ("com.google.ChromeRemoteDesktop", nil, nil), ("com.apple.CoreSpeech", nil, nil), ("app.open-scribe.studio", nil, nil)
+        ]
+        for (bundle, process, name) in names {
+            precondition(MeetingApps.name(bundle, process: process) == name, "\(bundle) \(process ?? "")")
+        }
+        var offers = MeetingOffers()
+        func expect(_ offer: String?, _ apps: Set<String>, at now: Double, recording: Bool = false, ready: Bool = true) {
+            let made = offers.update(apps, at: now, recording: recording, ready: ready)
+            precondition(made == offer, "At \(now) offered \(made ?? "nothing")")
+        }
+        expect(nil, ["Zoom"], at: 0)
+        expect(nil, [], at: 2)
+        expect(nil, ["Zoom"], at: 40)
+        expect(nil, ["Zoom"], at: 42)
+        expect(nil, ["Zoom"], at: 44, ready: false)
+        expect("Zoom", ["Zoom"], at: 46)
+        expect(nil, ["Zoom", "Slack"], at: 48)
+        expect("Slack", ["Zoom", "Slack"], at: 52)
+        // A brief drop belongs to the same meeting. A longer one starts another.
+        expect(nil, [], at: 60)
+        expect(nil, ["Zoom"], at: 80)
+        expect(nil, ["Zoom"], at: 100)
+        expect(nil, [], at: 131)
+        expect(nil, ["Zoom"], at: 140)
+        expect("Zoom", ["Zoom"], at: 144)
+        // A meeting that is already being recorded is never offered.
+        expect(nil, ["Safari"], at: 200, recording: true)
+        expect(nil, ["Safari"], at: 210)
+        offers = MeetingOffers()
+        expect(nil, ["Safari", "Zoom"], at: 0)
+        expect("Safari", ["Safari", "Zoom"], at: 4)
+        expect(nil, ["Safari", "Zoom"], at: 8)
+        _ = MeetingApps.usingMicrophone()
+        print("MEETING OFFERS PASSED · app names, one offer per meeting, waits, drops and active recordings")
+    }
+
+    @MainActor static func renderPrompts(_ studio: Studio, output: URL) throws {
+        func draw(_ name: String, dark: Bool, _ view: some View) throws {
+            let look = NSAppearance(named: dark ? .darkAqua : .aqua)!
+            let host = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light)
+                .environment(\.palette, Palette(theme: .plum, dark: dark, highContrast: false)))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: true)
+            window.appearance = look
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+            window.setContentSize(host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw Problem("No bitmap") }
+            look.performAsCurrentDrawingAppearance { host.cacheDisplay(in: host.bounds, to: rep) }
+            precondition(!window.isVisible)
+            try rep.representation(using: .png, properties: [:])!.write(to: output.appending(path: name + ".png"))
+            window.contentView = nil
+        }
+        let saved = (studio.recording, studio.starting, studio.issue)
+        defer { (studio.recording, studio.starting, studio.issue) = saved }
+        (studio.recording, studio.starting, studio.issue) = (false, false, nil)
+        for dark in [false, true] {
+            let mode = dark ? "dark" : "light"
+            func prompt(_ asked: Bool = false) -> MeetingPrompt {
+                MeetingPrompt(studio: studio, app: "Google Chrome", start: {}, close: {}, asked: asked)
+            }
+            try draw("prompt-\(mode)", dark: dark, prompt())
+            studio.starting = true
+            try draw("prompt-starting-\(mode)", dark: dark, prompt(true))
+            studio.starting = false
+            studio.issue = "Allow microphone access in System Settings → Privacy & Security, then try again."
+            try draw("prompt-failed-\(mode)", dark: dark, prompt(true))
+            studio.issue = nil
+            try draw("settings-\(mode)", dark: dark, EditSheet(studio: studio, item: .settings))
+        }
+    }
+
     @MainActor static func main() throws {
         let initial = NSWorkspace.shared.frontmostApplication?.processIdentifier
         _ = NSApplication.shared
@@ -423,6 +502,8 @@ import SwiftUI
         studio.signal = RecordingStatus(mic: .waiting, mac: .unavailable)
         try render("recording-compact", 920, 640)
         try checkMenuBarMark(studio, output: output)
+        checkMeetingOffers()
+        try renderPrompts(studio, output: output)
         let board = NSImage(size: NSSize(width: 1000, height: 5 * 380 + 20))
         board.lockFocus()
         NSColor(white: 0.93, alpha: 1).setFill()

@@ -3,12 +3,14 @@ import AppKit
 
 @MainActor final class AppLife: NSObject, NSApplicationDelegate {
     let studio = Studio()
+    private lazy var meetings = MeetingWatch(studio: studio)
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         studio.requestQuit { sender.reply(toApplicationShouldTerminate: true) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { await meetings.run() }
         Task {
             while !Task.isCancelled {
                 studio.tick()
@@ -38,6 +40,12 @@ private struct TranscriptCommands: Commands {
 @main struct OpenScribe: App {
     @AppStorage("scribeTheme") private var theme: ScribeTheme = .plum
     @NSApplicationDelegateAdaptor(AppLife.self) private var life
+
+    init() {
+        // Restoring the last session would open the window at login, and leave it
+        // closed on the next ordinary launch. macOS gets both right without it.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+    }
 
     var body: some Scene {
         Window("Open Scribe", id: "studio") {
