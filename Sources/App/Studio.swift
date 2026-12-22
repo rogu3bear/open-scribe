@@ -349,8 +349,9 @@ import UniformTypeIdentifiers
         progress = nil
         notice = nil
         canCancel = true
-        // Give each stage a share of one bar. It never reaches the end here,
-        // because the job is only complete once the result is saved.
+        // Give each stage a share of one bar, close to its share of the time on
+        // a three-hour file. It never reaches the end here, because the job is
+        // only complete once the result is saved.
         func report(_ start: Double, _ end: Double) -> Report {
             { [weak self] message, done in
                 Task { @MainActor in
@@ -376,15 +377,15 @@ import UniformTypeIdentifiers
                     // Rebuild the source map from the original channels, even
                     // when the cached mono playback file is available.
                     if FileManager.default.fileExists(atPath: library.file(m, m.source).path) {
-                        (m, map) = try await Audio.render(m, library: library, progress: report(0, 0.1))
+                        (m, map) = try await Audio.render(m, library: library, progress: report(0, 0.05))
                         if original.turns.isEmpty { try save(m) }
                     }
                     let url = library.speech(m)
-                    let phrases = try await Intelligence.phrases(audio: url, language: locale, sources: map, progress: report(0.1, 0.6))
+                    let phrases = try await Intelligence.phrases(audio: url, language: locale, sources: map, progress: report(0.05, 0.7))
                     try Task.checkCancellation()
                     let models = self.models
                     do {
-                        m.turns = try await Self.assign(phrases, count, url, models, map, report(0.6, 0.98))
+                        m.turns = try await Self.assign(phrases, count, url, models, map, report(0.7, 0.98))
                         m.names = [:]
                     } catch {
                         try Task.checkCancellation()
