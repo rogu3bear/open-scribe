@@ -24,7 +24,7 @@ Record a meeting, see who said what, and keep all of it on your Mac.
 ## At a glance
 
 - **Both sides of the call.** Records your microphone and your Mac’s audio as separate tracks, or imports a recording you already have.
-- **Who said what.** Groups speech by voice, suggests names from introductions and lets you correct any of it.
+- **Who said what.** Groups speech by voice, suggests names from English introductions and lets you correct any of it.
 - **Back to the moment.** Every passage plays from its timecode.
 - **No account and no meeting bot.** Audio, transcripts and notes stay in a folder on your Mac.
 
@@ -117,10 +117,12 @@ Choose **View → Color Theme** or **Settings → Accent color**. Plum is the de
 
 ## What stays local
 
+<p>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/local-dark.svg">
   <img src="docs/images/local-light.svg" width="100%" alt="Diagram. A microphone, Mac audio or an existing recording goes into Open Scribe. It produces a transcript, notes and exports, all on your Mac.">
 </picture>
+</p>
 
 The library lives at `~/Library/Application Support/Open Scribe Studio/Meetings/`. Each meeting has a UUID folder with `meeting.json`, the original file or microphone track, optional Mac track, and a 16 kHz mono copy for speech analysis. For recordings made with Automatic or both sources, first playback prepares a separate 48 kHz listening copy from the original tracks. It keeps stereo Mac sound and uses about 690 MB per hour in stereo or 345 MB per hour in mono. This works for older Studio recordings and leaves saved edits intact. If the copy cannot be created, Open Scribe tries the existing audio. Imported recordings play from the original when supported. Source audio stays available if transcription or notes fail. A failed or interrupted session may need a manual retry. The app does not guarantee crash recovery. Moving a meeting to Trash includes the local copy of imported media. The external original is unchanged.
 
