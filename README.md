@@ -1,8 +1,54 @@
-# Open Scribe v0.0.2
+<div align="center">
 
-Local meeting transcription for Apple silicon Macs running macOS 26 or later.
+<img src="docs/images/icon.png" width="128" alt="">
+
+# Open Scribe
+
+Record a meeting, see who said what, and keep all of it on your Mac.
+
+[![Latest version](https://img.shields.io/github/v/release/rogu3bear/open-scribe?label=version&color=70547E)](https://github.com/rogu3bear/open-scribe/releases/latest)
+![macOS 26 or later](https://img.shields.io/badge/macOS-26_or_later-305F7B)
+![Apple silicon](https://img.shields.io/badge/Mac-Apple_silicon-37634F)
+
+**[Download for Mac](https://github.com/rogu3bear/open-scribe/releases/latest)** · [Get started](#start) · [What stays local](#what-stays-local) · [Build it yourself](#build-and-check)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/transcript-dark.webp">
+  <img src="docs/images/transcript-light.webp" width="100%" alt="A finished transcript in Open Scribe. Three named speakers, each passage with a timecode, and the recording’s waveform along the bottom.">
+</picture>
+
+<sub>The meetings and people in these pictures are invented.</sub>
+
+</div>
+
+## At a glance
+
+- **Both sides of the call.** Records your microphone and your Mac’s audio as separate tracks, or imports a recording you already have.
+- **Who said what.** Groups speech by voice, suggests names from introductions and lets you correct any of it.
+- **Back to the moment.** Every passage plays from its timecode.
+- **No account and no meeting bot.** Audio, transcripts and notes stay in a folder on your Mac.
+
+### While you record
+
+A draft transcript appears as people talk, with talk time and word counts for each speaker.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/live-dark.webp">
+  <img src="docs/images/live-light.webp" width="100%" alt="A recording in progress. The draft transcript is in the middle and a Speakers panel on the right shows talk time, word count and confidence for three people.">
+</picture>
+
+### Afterward
+
+Keep your own notes beside the transcript, or ask Apple Intelligence for a draft to check against the recording.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/notes-dark.webp">
+  <img src="docs/images/notes-light.webp" width="100%" alt="The Notes page. Personal notes are at the top, with an Apple Intelligence summary and next steps below.">
+</picture>
 
 ## Start
+
+Open Scribe needs an Apple silicon Mac running macOS 26 or later.
 
 Download the app from [Releases](https://github.com/rogu3bear/open-scribe/releases), unzip it, move **Open Scribe.app** to Applications and open it. Released apps are signed and notarized. A local build in `dist/Open Scribe.zip` uses ad hoc signing by default and is not notarized. This rebuild uses bundle ID `app.open-scribe.studio` and its own library. It does not migrate older Open Scribe data.
 
@@ -64,7 +110,17 @@ Use ⌘N to prepare a new meeting, ⌘O to import, ⇧⌘R or **Recording → St
 
 Choose **View → Color Theme** or **Settings → Accent color**. Plum is the default. Ocean, Grove, Clay and Slate are also available. Open Scribe remembers your choice on this Mac and follows the system light or dark appearance. Speaker numbers stay consistent when you change accents.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/themes-dark.webp">
+  <img src="docs/images/themes-light.webp" width="100%" alt="The Speakers panel in each accent color: Plum, Ocean, Grove, Clay and Slate.">
+</picture>
+
 ## What stays local
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/local-dark.svg">
+  <img src="docs/images/local-light.svg" width="100%" alt="Diagram. A microphone, Mac audio or an existing recording goes into Open Scribe. It produces a transcript, notes and exports, all on your Mac.">
+</picture>
 
 The library lives at `~/Library/Application Support/Open Scribe Studio/Meetings/`. Each meeting has a UUID folder with `meeting.json`, the original file or microphone track, optional Mac track, and a 16 kHz mono copy for speech analysis. For recordings made with Automatic or both sources, first playback prepares a separate 48 kHz listening copy from the original tracks. It keeps stereo Mac sound and uses about 690 MB per hour in stereo or 345 MB per hour in mono. This works for older Studio recordings and leaves saved edits intact. If the copy cannot be created, Open Scribe tries the existing audio. Imported recordings play from the original when supported. Source audio stays available if transcription or notes fail. A failed or interrupted session may need a manual retry. The app does not guarantee crash recovery. Moving a meeting to Trash includes the local copy of imported media. The external original is unchanged.
 
