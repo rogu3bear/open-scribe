@@ -7,6 +7,7 @@ minutes=${1:-180}
 make_scratch "$PWD/long-file"
 cd "$scratch"
 compile_swift LongFile check
+harden --sign - --timestamp=none check
 lines=(
     "The gallery is free after lunch, so we can bring the paper samples and the first set of labels."
     "I would like to leave time for changes before the print proofs arrive on Thursday."

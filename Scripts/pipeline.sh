@@ -12,4 +12,5 @@ for name in one two three four; do
 done
 ffmpeg -loglevel error -ar 48000 -ac 2 -f s16le -i meeting.pcm -c:a aac meeting.m4a
 compile_swift Pipeline pipeline
+harden --sign - --timestamp=none pipeline
 ./pipeline "$scratch" "$src/.build/Models" -language en-US

@@ -19,7 +19,11 @@ while read -r _ file; do
 done < "$src/Scripts/Models.sha256"
 (cd "$models" && shasum -a 256 --quiet -c "$src/Scripts/Models.sha256")
 # Local builds stay ad hoc unless the operator selects a signing identity.
-codesign --force --sign "${OPEN_SCRIBE_SIGN_ID:--}" --timestamp=none "$app"
+if [[ -n "${OPEN_SCRIBE_SIGN_ID:-}" ]]; then
+    harden --sign "$OPEN_SCRIBE_SIGN_ID" --timestamp "$app"
+else
+    harden --sign - --timestamp=none "$app"
+fi
 codesign --verify --strict --deep "$app"
 ditto -c -k --keepParent "$app" "$scratch/Open Scribe.zip"
 unzip -tq "$scratch/Open Scribe.zip"

@@ -1,10 +1,10 @@
-# Open Scribe v0.0.1
+# Open Scribe v0.0.2
 
 Local meeting transcription for Apple silicon Macs running macOS 26 or later.
 
 ## Start
 
-Unzip `dist/Open Scribe.zip` and open **Open Scribe.app**. Local builds use ad hoc signing by default. The local upgrade procedure below uses a selected Developer ID. Neither path submits an app for notarization. This rebuild uses bundle ID `app.open-scribe.studio` and its own library. It does not migrate older Open Scribe data.
+Download the app from [Releases](https://github.com/rogu3bear/open-scribe/releases), unzip it, move **Open Scribe.app** to Applications and open it. Released apps are signed and notarized. A local build in `dist/Open Scribe.zip` uses ad hoc signing by default and is not notarized. This rebuild uses bundle ID `app.open-scribe.studio` and its own library. It does not migrate older Open Scribe data.
 
 1. Open **Settings**. Choose the language spoken in the meeting. Install the speech language from Apple if needed. English (US) is the default. Choose automatic speaker grouping or specify a count from one to eight.
 2. Ask participants before recording. **Automatic (mic + Mac)** saves each source separately. It reduces steady room noise and echoes in the mic, gently raises quiet voices and limits peaks. If Mac capture cannot start, a warning tells you that only the microphone is recording. **Microphone only** excludes Mac audio. **Microphone + Mac audio** requires Mac capture at startup and skips automatic leveling, noise reduction and echo reduction. Mac sound can include other apps and notifications. The app requests audio only, through macOS Screen & System Audio Recording access.
@@ -109,6 +109,16 @@ build-scratch --gb 0.25 -- python3 -B "$PWD/Checks/Install.py" "$run" "$previous
 
 The installer checks the clean revision and tree, package digest, signing requirement, identity and build number. It upgrades an existing `/Applications/Open Scribe.app` only when the app is closed. It verifies a restore of the previous app before swapping bundles and prints the path to `Rollback.zip`. For recovery, quit the app, verify the rollback with `shasum -a 256 -c SHA256SUMS` in its directory, and restore that bundle to the same Applications path. The installer leaves the meeting library and privacy settings alone.
 
+### Prepare a public release
+
+Raise the version and build in `Info.plist`, merge, and run `Scripts/verify.sh` on `main` with `OPEN_SCRIBE_SIGN_ID` set. Then notarize that exact package:
+
+```sh
+NOTARY_PROFILE=<saved notarytool profile> Scripts/release.sh "$run"
+```
+
+This sends the app to Apple, staples the ticket and writes the download, its checksum and Apple's log to `release/` inside the passing directory. It publishes nothing. Tag the same commit and attach those files to the GitHub release.
+
 ### Individual checks
 
 On Macs without these host launchers, `Scripts/build.sh` writes `dist/Open Scribe.zip` and `Scripts/render.sh` writes the previews to `.impeccable/review/`. Both accept an optional output directory. The render check uses invisible windows and synthetic content.
@@ -133,7 +143,7 @@ The synthetic capture checks exercise concurrent inputs with different callback 
 
 The accelerated two-hour check sends every 50 ms block through the mic meter and live mixer, checks timed markers and drains the bounded speech stream. A separate sparse CAF tests duration and the last block with limited disk use. Run the audio check on a volume with sparse file support. This does not test two hours of device clocks, continuous disk writes or transcription. For a long transcription, run `Scripts/long-check.sh` as described above.
 
-Other fixtures exercise speaker grouping, editing and live text before stop. Apple Intelligence generated notes in early runs, then returned a model service error on repeat trials. Automated checks exclude live calls, hardware recording, permission prompts, foreground launch and notarized installation.
+Other fixtures exercise speaker grouping, editing and live text before stop. Apple Intelligence generated notes in early runs, then returned a model service error on repeat trials. Automated checks exclude live calls, hardware recording, permission prompts, foreground launch and installation from a download.
 
 ### Model credits
 
