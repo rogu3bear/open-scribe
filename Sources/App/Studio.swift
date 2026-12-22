@@ -58,7 +58,11 @@ import UniformTypeIdentifiers
     var playing = false
     var speed: Float = 1
     var issue: String?
+    // A neutral outcome, such as a job the person stopped.
+    var notice: String?
     var work = ""
+    // Overall share of the current job. Nil means the total is unknown.
+    var progress: Double?
     var busy: Bool { !work.isEmpty }
     var recording = false
     @ObservationIgnored private var quitReply: (() -> Void)?
@@ -136,6 +140,7 @@ import UniformTypeIdentifiers
         guard !locked else { return }
         stopPlayback()
         selectedID = id
+        notice = nil
         find = ""
         notesPage = false
         speakerFilter = nil
@@ -328,6 +333,7 @@ import UniformTypeIdentifiers
     func cancel() {
         job?.cancel()
         canCancel = false
+        progress = nil
         work = "Stopping…"
     }
 
@@ -340,35 +346,45 @@ import UniformTypeIdentifiers
         let token = UUID()
         jobID = token
         work = notesOnly ? "Writing notes…" : "Preparing audio…"
+        progress = nil
+        notice = nil
         canCancel = true
-        let report: @Sendable (String) -> Void = { [weak self] message in
-            Task { @MainActor in
-                if let self, self.jobID == token && self.canCancel { self.work = message }
+        // Give each stage a share of one bar. It never reaches the end here,
+        // because the job is only complete once the result is saved.
+        func report(_ start: Double, _ end: Double) -> Report {
+            { [weak self] message, done in
+                Task { @MainActor in
+                    guard let self, self.jobID == token, self.canCancel else { return }
+                    let overall = done.map { start + (end - start) * min(1, max(0, $0)) }
+                    // Updates can arrive out of order. Drop the older one.
+                    if let shown = self.progress, (overall ?? 0) < shown { return }
+                    self.work = message
+                    self.progress = overall
+                }
             }
         }
         let count = people
         let locale = language
         job = Task {
-            defer { work = ""; canCancel = false; job = nil }
+            defer { work = ""; progress = nil; canCancel = false; job = nil }
             do {
                 var m = original
                 if notesOnly {
-                    m.notes = try await Intelligence.notes(m, progress: report)
+                    m.notes = try await Intelligence.notes(m, progress: report(0, 0.98))
                 } else {
                     var map = SourceMap()
                     // Rebuild the source map from the original channels, even
                     // when the cached mono playback file is available.
                     if FileManager.default.fileExists(atPath: library.file(m, m.source).path) {
-                        (m, map) = try await Audio.render(m, library: library)
+                        (m, map) = try await Audio.render(m, library: library, progress: report(0, 0.1))
                         if original.turns.isEmpty { try save(m) }
                     }
                     let url = library.speech(m)
-                    report("Transcribing on this Mac…")
-                    let phrases = try await Intelligence.phrases(audio: url, language: locale, sources: map, progress: report)
+                    let phrases = try await Intelligence.phrases(audio: url, language: locale, sources: map, progress: report(0.1, 0.6))
                     try Task.checkCancellation()
                     let models = self.models
                     do {
-                        m.turns = try await Self.assign(phrases, count, url, models, map, report)
+                        m.turns = try await Self.assign(phrases, count, url, models, map, report(0.6, 0.98))
                         m.names = [:]
                     } catch {
                         try Task.checkCancellation()
@@ -381,6 +397,10 @@ import UniformTypeIdentifiers
                     m.language = locale
                 }
                 try Task.checkCancellation()
+                // Past this point the result is kept, so Cancel is no longer offered.
+                canCancel = false
+                progress = nil
+                work = notesOnly ? "Saving notes…" : "Saving transcript…"
                 if notesOnly {
                     try save(m)
                 } else {
@@ -388,7 +408,11 @@ import UniformTypeIdentifiers
                     try await saveTranscript(m)
                 }
             } catch {
-                if !Task.isCancelled {
+                if Task.isCancelled {
+                    notice = notesOnly ? "Notes cancelled. Nothing was changed."
+                        : original.turns.isEmpty ? "Transcription cancelled. The recording is saved, without a transcript."
+                        : "Transcription cancelled. The recording and earlier transcript are unchanged."
+                } else {
                     issue = notesOnly ? "Apple Intelligence could not write notes. The transcript is saved. Try again later. " + error.localizedDescription : error.localizedDescription
                 }
             }
@@ -408,7 +432,7 @@ import UniformTypeIdentifiers
     }
 
     @concurrent static func assign(_ phrases: [Phrase], _ count: Int, _ url: URL, _ models: URL, _ map: SourceMap,
-                                   _ progress: @escaping @Sendable (String) -> Void) async throws -> [Turn] {
+                                   _ progress: @escaping Report) async throws -> [Turn] {
         try Voices(models: models).label(phrases, audio: url, count: count, sources: map, progress: progress)
     }
 

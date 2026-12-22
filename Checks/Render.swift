@@ -276,7 +276,24 @@ import SwiftUI
             studio.notesPage = false
             studio.meetings[0].turns = []
             try render("audio-\(mode)", 920, 640)
+            studio.meetings[0].duration = 10800
+            studio.canCancel = true
+            studio.work = "Transcribing · 42:10 of 3:00:00"
+            studio.progress = 0.22
+            try render("progress-\(mode)", 920, 640)
+            studio.work = "Reading audio · 42:10"
+            studio.progress = nil
+            try render("progress-unknown-\(mode)", 920, 640)
+            studio.work = ""
+            studio.canCancel = false
             studio.meetings[0] = meeting
+            studio.notice = "Transcription cancelled. The recording and earlier transcript are unchanged."
+            try render("cancelled-\(mode)", 920, 640)
+            studio.meetings[0].turns = []
+            studio.notice = "Transcription cancelled. The recording is saved, without a transcript."
+            try render("cancelled-audio-\(mode)", 920, 640)
+            studio.meetings[0] = meeting
+            studio.notice = nil
         }
         for choice in ScribeTheme.allCases {
             theme = choice

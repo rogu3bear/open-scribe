@@ -4,6 +4,7 @@ import Foundation
 /// A bounded decoder for the first audio track in a sound or movie file.
 protocol AudioReading {
     var channels: Int { get }
+    var duration: Double? { get }
     func read(_ count: Int) throws -> [Float]
 }
 
@@ -14,12 +15,16 @@ private final class Decoder: AudioReading {
     private var cursor = 0
 
     let channels: Int
+    let duration: Double?
 
     init(_ url: URL, inspectStereo: Bool = false, rate: Int = 16_000) async throws {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
             throw Problem("This file has no readable audio track.")
         }
+        // Some containers report no length. Progress then has no total.
+        let length = try? await track.load(.timeRange).duration.seconds
+        duration = length.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         if inspectStereo, let format = try await track.load(.formatDescriptions).first,
            format.audioStreamBasicDescription?.mChannelsPerFrame == 2 {
             channels = 2
@@ -149,7 +154,7 @@ enum Audio {
 
     // Only derived files are published. A playback upgrade never touches
     // the speech file, saved turns, names, personal notes or originals.
-    static func render(_ meeting: Meeting, library: Library, listeningOnly: Bool = false) async throws -> (Meeting, SourceMap) {
+    static func render(_ meeting: Meeting, library: Library, listeningOnly: Bool = false, progress: Report = { _, _ in }) async throws -> (Meeting, SourceMap) {
         let source = library.file(meeting, meeting.source)
         let macURL = library.file(meeting, "mac.caf")
         let macOnly = meeting.source == "mac.caf"
@@ -170,8 +175,17 @@ enum Audio {
         var mixer = MeetingMix(automatic: meeting.automaticMix == true)
         var map = SourceMap()
         var duration = 0
+        var total = primary?.duration
+        if let mac { total = primary == nil ? mac.duration : total.flatMap { a in mac.duration.map { max(a, $0) } } }
+        var blocks = 0
         while true {
             try Task.checkCancellation()
+            if blocks.isMultiple(of: 600) { // Every 30 seconds of audio.
+                let read = Double(duration) / 48_000
+                progress("Reading audio · " + clockText(read) + (total.map { " of " + clockText($0.rounded()) } ?? ""),
+                         total.map { read / $0 })
+            }
+            blocks += 1
             let frames = recorded ? MeetingMix.frames : 800
             let raw = try autoreleasepool { try primary?.read(frames * primaryChannels) ?? [] }
             let mono: [Float]

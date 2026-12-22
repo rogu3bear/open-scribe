@@ -12,6 +12,9 @@ func clockText(_ time: Double) -> String {
                      : String(format: "%02d:%02d", s / 60, s % 60)
 }
 
+/// A stage's label and its finished share, or nil when the total is unknown.
+typealias Report = @Sendable (String, Double?) -> Void
+
 struct Turn: Codable, Identifiable, Equatable, Sendable {
     var id = UUID()
     var start: Double

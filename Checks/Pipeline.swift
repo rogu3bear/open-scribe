@@ -38,7 +38,7 @@ import Foundation
         let audio = library.speech(m)
         print("Decoded", m.duration, m.levels.count)
         print("Languages:", await SpeechTranscriber.installedLocales, Intelligence.availability ?? "AI ready")
-        let parts = try await Intelligence.phrases(audio: audio, language: m.language) { print($0) }
+        let parts = try await Intelligence.phrases(audio: audio, language: m.language) { text, _ in print(text) }
         // Simulate timing that assigns the existing inter-utterance silence
         // to the next word. The control has no source switch or punctuation.
         if ProcessInfo.processInfo.environment["SECOND_VOICE"] == nil {
@@ -67,17 +67,17 @@ import Foundation
             throw Problem("Live voice matching lost a recurring speaker on one channel.")
         }
         print("LIVE VOICES PASSED · same-channel assignments", sameChannel.snapshot.turns.map(\.voice))
-        m.turns = try voices.label(parts, audio: audio, count: 0) { _ in }
+        m.turns = try voices.label(parts, audio: audio, count: 0) { _, _ in }
         print(m.transcript)
         print("Notes availability", Intelligence.availability ?? "available")
         if Intelligence.availability == nil {
             do {
-                m.notes = try await Intelligence.notes(m) { print($0) }
+                m.notes = try await Intelligence.notes(m) { text, _ in print(text) }
                 print(m.notes)
             } catch { print("Notes failed:", error.localizedDescription) }
         }
         let longSample = Array(repeating: parts, count: 8).flatMap { $0 }
-        let repeated = try voices.identify(longSample, audio: audio, count: 0) { _ in }
+        let repeated = try voices.identify(longSample, audio: audio, count: 0) { _, _ in }
         if ProcessInfo.processInfo.environment["SECOND_VOICE"] == "Samantha" {
             guard m.voices.count == 1 else { throw Problem("A single voice was split.") }
             precondition(Set(repeated).count == 1)
@@ -88,7 +88,7 @@ import Foundation
             for (index, part) in parts.enumerated() {
                 for frame in Int(part.start * 20)..<Int(part.end * 20) { map.votes[frame] = index % 2 == 0 ? 1 : -1 }
             }
-            let split = try voices.label(parts, audio: audio, count: 0, sources: map) { _ in }
+            let split = try voices.label(parts, audio: audio, count: 0, sources: map) { _, _ in }
             guard split.map(\.voice) == [0, 1, 0, 1] else { throw Problem("Source separation failed.") }
             print("MATCHING TIMBRE ON ALTERNATING TRACKS PASSED")
             return
@@ -135,6 +135,7 @@ import Foundation
             reopened.cancel()
             try await TitleChecks.wait(reopened)
             precondition(reopened.selected?.turns == saved.turns)
+            precondition(reopened.notice?.hasPrefix("Transcription cancelled.") == true && reopened.issue == nil)
             let folder = local.folder(saved)
             func backups() throws -> [URL] {
                 try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
@@ -147,7 +148,7 @@ import Foundation
             try await TitleChecks.wait(reopened)
             let copies = try backups()
             guard copies.count == 1, try Data(contentsOf: copies[0]) == prior,
-                  reopened.issue == nil, reopened.selected?.personalNotes == saved.personalNotes,
+                  reopened.issue == nil, reopened.notice == nil, reopened.selected?.personalNotes == saved.personalNotes,
                   reopened.selected?.title == saved.title,
                   try Data(contentsOf: source) == input else { throw Problem("Retry preservation failed.") }
             print("RETRY PASSED · prior corrected transcript archived, personal notes and original retained")

@@ -235,14 +235,14 @@ final class Voices {
         return result
     }
 
-    func identify(_ phrases: [Phrase], audio: URL, count: Int, sources: SourceMap = SourceMap(), progress: @Sendable (String) -> Void) throws -> [Int] {
+    func identify(_ phrases: [Phrase], audio: URL, count: Int, sources: SourceMap = SourceMap(), progress: Report) throws -> [Int] {
         let file = try AVAudioFile(forReading: audio)
         var embeddings = [[Float]]()
         var timbre = [[Float]]()
         var origins = [Int]()
         for (i, phrase) in phrases.enumerated() {
             try Task.checkCancellation()
-            progress("Comparing voices · \(i + 1) of \(phrases.count)")
+            progress("Comparing voices · \(i + 1) of \(phrases.count)", Double(i) / Double(phrases.count))
             var vector = try autoreleasepool { try embedding(phrase, file: file) }
             let origin = sources.dominant(start: phrase.start, end: phrase.end)
             if count == 0 {
@@ -283,7 +283,7 @@ final class Voices {
         return inSpeakingOrder(resolved)
     }
 
-    func label(_ phrases: [Phrase], audio: URL, count: Int, sources: SourceMap = SourceMap(), progress: @Sendable (String) -> Void) throws -> [Turn] {
+    func label(_ phrases: [Phrase], audio: URL, count: Int, sources: SourceMap = SourceMap(), progress: Report) throws -> [Turn] {
         let labels = try identify(phrases, audio: audio, count: count, sources: sources, progress: progress)
         var turns = [Turn]()
         for (part, label) in zip(phrases, labels) {
