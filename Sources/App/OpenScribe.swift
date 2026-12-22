@@ -3,12 +3,14 @@ import AppKit
 
 @MainActor final class AppLife: NSObject, NSApplicationDelegate {
     let studio = Studio()
+    private lazy var meetings = MeetingWatch(studio: studio)
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         studio.requestQuit { sender.reply(toApplicationShouldTerminate: true) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { await meetings.run() }
         Task {
             while !Task.isCancelled {
                 studio.tick()
