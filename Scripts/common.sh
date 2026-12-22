@@ -7,6 +7,11 @@ make_scratch() {
     trap 'cd / && rm -rf "$scratch"' EXIT
 }
 
+# Checks run under the same hardened runtime as the app.
+harden() {
+    codesign --force --options runtime --entitlements "$src/OpenScribe.entitlements" "$@"
+}
+
 compile_swift() {
     local target=$1 output=$2 file LC_ALL=C
     local -a flags=(-swift-version 6 -target arm64-apple-macos26.0 -parse-as-library)
