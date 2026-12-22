@@ -36,16 +36,10 @@ struct Workspace: View {
         } detail: {
             VStack(spacing: 0) {
                 if let problem = studio.issue {
-                    HStack(alignment: .top) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(palette.status(.systemOrange))
-                        Text(problem).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                        Spacer()
-                        Button { studio.issue = nil } label: { Image(systemName: "xmark") }
-                            .accessibilityLabel("Dismiss message").help("Dismiss message")
-                    }
-                    .padding(14).foregroundStyle(palette.ink)
-                    .background(palette.panel).overlay(alignment: .bottom) { Divider() }
+                    banner(problem, symbol: "exclamationmark.triangle.fill", tint: palette.status(.systemOrange)) { studio.issue = nil }
+                }
+                if let notice = studio.notice {
+                    banner(notice, symbol: "info.circle", tint: palette.quiet) { studio.notice = nil }
                 }
                 if studio.recording || studio.starting {
                     Recording(studio: studio)
@@ -56,16 +50,25 @@ struct Workspace: View {
                 }
                 if studio.busy {
                     HStack(spacing: 12) {
-                        ProgressView().controlSize(.small)
-                        Text(studio.work).fontWeight(.medium)
+                        ProgressView(value: studio.progress).progressViewStyle(.linear)
+                            .frame(width: 160).accessibilityLabel("Progress")
+                        Text(studio.work).fontWeight(.medium).monospacedDigit().lineLimit(1)
                         Spacer()
-                        if studio.canCancel { Button("Cancel", action: studio.cancel) }
-                    }.padding(18).background(palette.panel)
+                        if studio.canCancel {
+                            Button("Cancel", action: studio.cancel)
+                                .keyboardShortcut(".", modifiers: .command).help("Cancel (⌘.)")
+                        }
+                    }
+                    // Same size and edges as the player bar it replaces.
+                    .frame(minHeight: 36).padding(.horizontal, 32).padding(.vertical, 12)
+                    .background(palette.panel).overlay(alignment: .top) { Divider() }
                 }
             }
             .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
             .foregroundStyle(palette.ink)
             .background(palette.paper)
+            .onChange(of: studio.issue) { announce(studio.issue) }
+            .onChange(of: studio.notice) { announce(studio.notice) }
             .navigationTitle("Open Scribe")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -97,6 +100,25 @@ struct Workspace: View {
                 .onAppear { studio.editing = true }
                 .onDisappear { studio.editing = false }
         }
+    }
+
+    private func banner(_ text: String, symbol: String, tint: Color, dismiss: @escaping () -> Void) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            Image(systemName: symbol).foregroundStyle(tint).accessibilityHidden(true)
+            Text(text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 12)
+            Button(action: dismiss) {
+                Image(systemName: "xmark").foregroundStyle(palette.quiet)
+                    .frame(width: 24, height: 24).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel("Dismiss message").help("Dismiss message")
+        }
+        .padding(.horizontal, 28).padding(.vertical, 9).foregroundStyle(palette.ink)
+        .background(palette.panel).overlay(alignment: .bottom) { Divider() }
+    }
+
+    // Banners appear away from the focused control, so read them out.
+    private func announce(_ text: String?) {
+        if let text { AccessibilityNotification.Announcement(text).post() }
     }
 }
 

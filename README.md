@@ -8,7 +8,7 @@ Unzip `dist/Open Scribe.zip` and open **Open Scribe.app**. Local builds use ad h
 
 1. Open **Settings**. Choose the language spoken in the meeting. Install the speech language from Apple if needed. English (US) is the default. Choose automatic speaker grouping or specify a count from one to eight.
 2. Ask participants before recording. **Automatic (mic + Mac)** saves each source separately. It reduces steady room noise and echoes in the mic, gently raises quiet voices and limits peaks. If Mac capture cannot start, a warning tells you that only the microphone is recording. **Microphone only** excludes Mac audio. **Microphone + Mac audio** requires Mac capture at startup and skips automatic leveling, noise reduction and echo reduction. Mac sound can include other apps and notifications. The app requests audio only, through macOS Screen & System Audio Recording access.
-3. Choose **Stop and transcribe**. For an existing recording, choose **Import recording** or drop one local file onto the window. Open Scribe copies the original and uses the first decodable audio track. The live transcript is a draft. Open Scribe transcribes the complete audio and checks speaker assignments again after you stop or import.
+3. Choose **Stop and transcribe**. For an existing recording, choose **Import recording** or drop one local file onto the window. Open Scribe copies the original and uses the first decodable audio track. The live transcript is a draft. Open Scribe transcribes the complete audio and checks speaker assignments again after you stop or import. The bar below the meeting shows how much audio has been read and transcribed, then how many passages have been compared. It never looks full while work remains. **Cancel** stops the job, says so above the meeting, and leaves the recording and any earlier transcript as they were.
 4. Play a timecode or drag across the waveform. Select a speaker name to rename all their turns. A question mark marks a possible name from an English introduction. Check the spelling and choose **Save** to use it in the transcript and exports. Select a pencil to edit words or assign a turn to another speaker. Change the speaker count and choose **Transcribe again** to replace a transcript. Before replacing a transcript, Open Scribe saves the previous version with its corrections and generated notes as a `previous-*.json` file in the meeting folder. Personal notes remain in the new version.
 5. Use **Notes** to add personal notes or generate a draft with Apple Intelligence. Verify generated claims, assignments and timestamps against the recording. Export plain text, Markdown with notes, or SRT subtitles. **Export → Show audio in Finder** reveals the saved source folder.
 
@@ -60,7 +60,7 @@ New recordings start with a local `recording.json` draft. Every five seconds the
 
 The waveform in the Mac menu bar lets you choose the source, start or stop a recording and reopen the window. Closing the window leaves the menu available. Choose **Quit Open Scribe** to exit. The recording view shows recent signal on each source. Quiet sources are still captured.
 
-Use ⌘N to prepare a new meeting, ⌘O to import, ⇧⌘R or **Recording → Start Recording** to start, ⇧⌘. to stop, ⇧⌘P to toggle playback, and ⌘F to find words in a transcript. Escape clears the word filter.
+Use ⌘N to prepare a new meeting, ⌘O to import, ⇧⌘R or **Recording → Start Recording** to start, ⇧⌘. to stop, ⌘. to cancel a transcription or notes, ⇧⌘P to toggle playback, and ⌘F to find words in a transcript. Escape clears the word filter.
 
 Choose **View → Color Theme** or **Settings → Accent color**. Plum is the default. Ocean, Grove, Clay and Slate are also available. Open Scribe remembers your choice on this Mac and follows the system light or dark appearance. Speaker numbers stay consistent when you change accents.
 
@@ -83,7 +83,7 @@ Apple Speech provides time-indexed text. Open Scribe compares Core ML voice embe
 | `Sources/UI` | Workspace, reader, edit sheets, theme and waveform |
 | `Checks` | Synthetic test programs, including capture and routing checks under `Audio`, and the isolated installer rehearsal |
 
-Keep app sources one folder below `Sources`. The five Swift targets share compiler settings and source selection in `Scripts/common.sh`. Only the app includes its entry point. Each check has its own entry point, and the audio and pipeline checks skip the UI.
+Keep app sources one folder below `Sources`. The six Swift targets share compiler settings and source selection in `Scripts/common.sh`. Only the app includes its entry point. Each check has its own entry point, and the audio, pipeline and long recording checks skip the UI.
 
 ## Build and check
 
@@ -115,13 +115,23 @@ On Macs without these host launchers, `Scripts/build.sh` writes `dist/Open Scrib
 
 Run `Scripts/audio-check.sh`, `Scripts/pipeline.sh` and `Scripts/reader-check.sh` by absolute path from a scratch directory. Each cleans up its temporary files on exit. The pipeline uses FFmpeg, the Samantha and Daniel system voices, installed US English speech and the models prepared by the build. Set `SECOND_VOICE=Karen` for a second pair or `SECOND_VOICE=Samantha` for a single-speaker control. The optional model result is reported separately from the transcription checks. No check needs live capture.
 
+### Long recordings
+
+`Scripts/long-check.sh` transcribes a synthetic three-hour M4A and is separate from `Scripts/verify.sh`. Install US English speech first. Run it after changing import, transcription, speaker grouping or cancellation:
+
+```sh
+build-scratch --gb 0.95 -- /bin/bash "$PWD/Scripts/long-check.sh"
+```
+
+A numbered checkpoint is spoken at the start of every minute, so the transcript itself shows whether the timestamps hold. The check follows the progress shown in the window, reopens and exports the result, cancels a second run partway through and compares the saved files. It prints memory for the check and the whole Mac, because the macOS speech service runs in its own process. The check cannot open network connections. That limit does not reach the speech service. Pass a number of minutes for a shorter run.
+
 ### Verification limits
 
 The reader check uses a fresh synthetic library and invisible windows. It measures loading, offscreen scroll and layout steps, and repeated filtering versus cached reads. These timings exclude live audio and onscreen frame presentation. The render check also verifies both editor accessibility labels on the native text areas.
 
 The synthetic capture checks exercise concurrent inputs with different callback sizes and offsets, matching speech, faint replies, clipping, noise, echo, mute, hot-plug, failed starts, dropped buffers, reconnection, continuous Mac audio, gaps beyond 30 seconds and stopping during retries. A child process writes synthetic tracks and exits by SIGKILL before finalization. Checks cover active writers, partial files, independent track loss, failed publication, seeking, cancellation, reopening and transcription.
 
-The accelerated two-hour check sends every 50 ms block through the mic meter and live mixer, checks timed markers and drains the bounded speech stream. A separate sparse CAF tests duration and the last block with limited disk use. Run the audio check on a volume with sparse file support. This does not test two hours of device clocks, continuous disk writes or transcription.
+The accelerated two-hour check sends every 50 ms block through the mic meter and live mixer, checks timed markers and drains the bounded speech stream. A separate sparse CAF tests duration and the last block with limited disk use. Run the audio check on a volume with sparse file support. This does not test two hours of device clocks, continuous disk writes or transcription. For a long transcription, run `Scripts/long-check.sh` as described above.
 
 Other fixtures exercise speaker grouping, editing and live text before stop. Apple Intelligence generated notes in early runs, then returned a model service error on repeat trials. Automated checks exclude live calls, hardware recording, permission prompts, foreground launch and notarized installation.
 

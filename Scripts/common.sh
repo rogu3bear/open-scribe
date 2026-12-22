@@ -16,7 +16,7 @@ compile_swift() {
     for file in "$src"/Sources/*/*.swift; do
         case "$file" in
             "$src"/Sources/App/OpenScribe.swift) [[ $target == App ]] || continue ;;
-            "$src"/Sources/UI/*) if [[ $target == Audio || $target == Pipeline ]]; then continue; fi ;;
+            "$src"/Sources/UI/*) if [[ $target == Audio || $target == Pipeline || $target == LongFile ]]; then continue; fi ;;
         esac
         files+=("$file")
     done
@@ -26,6 +26,7 @@ compile_swift() {
         # Exercise the two-hour timeline with the same optimization as the app.
         Audio) flags+=(-O); files+=("$src"/Checks/Audio/*.swift) ;;
         Pipeline|Render) files+=("$src/Checks/$target.swift" "$src/Checks/Titles.swift") ;;
+        LongFile) flags+=(-O); files+=("$src/Checks/LongFile.swift") ;;
         Reader) flags+=(-O); files+=("$src/Checks/ReaderPerformance.swift") ;;
         *) echo "Unknown Swift target: $target" >&2; return 1 ;;
     esac

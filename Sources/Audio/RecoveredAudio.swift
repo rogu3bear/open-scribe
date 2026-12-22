@@ -5,6 +5,7 @@ import AVFoundation
 final class RecoveredAudio: AudioReading {
     let channels: Int
     let length: Int64
+    var duration: Double? { Double(length) / 48_000 }
     private let file: AVAudioFile
     private let buffer: AVAudioPCMBuffer
 
