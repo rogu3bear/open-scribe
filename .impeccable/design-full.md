@@ -71,6 +71,8 @@ Use system control shapes and a 10 point corner radius on the active turn.
 ## Components
 The waveform uses one accent and places a contrasting playhead over the current time. Timecodes seek directly to the turn. Follow mode scrolls the active passage into view over 220 ms and respects Reduce Motion. Recording uses elapsed time, a microphone meter and explicit source status.
 
+The menu bar mark is three strokes of a voice followed by three lines of type, always on a 22 × 16 pt monochrome canvas so neighboring items never move. Recording inverts it into a filled tile: the strokes follow the sound in five steps and a line turns solid for each of the first three passages. Working writes the lines in from top to bottom with the measured progress and leaves them faint when the total is unknown. An interrupted source shows the warning triangle. Nothing loops, and with Reduce Motion the strokes stay still.
+
 ## Do's and Don'ts
 - Keep personal notes separate from generated content.
 - Show a name and number with the speaker color.
