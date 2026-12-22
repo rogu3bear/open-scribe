@@ -64,6 +64,78 @@ import SwiftUI
         return report.joined(separator: "\n") + "\n"
     }
 
+    /// Checks which mark each state shows, then draws all of them at real size and enlarged.
+    @MainActor static func checkMenuBarMark(_ studio: Studio, output: URL) throws {
+        func expect(_ mark: MenuBarMark, _ state: String, still: Bool = false) {
+            let shown = MenuBarMark(studio, still: still)
+            precondition(shown == mark, "\(state) shows \(shown)")
+        }
+        let saved = (studio.recording, studio.signal, studio.meter, studio.live, studio.work, studio.progress)
+        defer { (studio.recording, studio.signal, studio.meter, studio.live, studio.work, studio.progress) = saved }
+        (studio.recording, studio.work, studio.progress) = (false, "", nil)
+        expect(.idle, "ready")
+        studio.work = "Reading audio"
+        expect(.working(written: 0), "unknown total")
+        studio.progress = 0.5
+        expect(.working(written: 1.5), "half done")
+        studio.progress = 1
+        expect(.working(written: 3), "all done")
+        (studio.work, studio.progress, studio.recording) = ("", nil, true)
+        studio.signal = RecordingStatus(mic: .active, mac: .quiet)
+        (studio.meter, studio.live) = ([], LiveTranscript())
+        expect(.recording(loudness: 0, passages: 0), "silence")
+        studio.meter = [1, 0, 0, 0]
+        expect(.recording(loudness: 0, passages: 0), "sound that ended")
+        studio.meter = [0, 0.03, 0]
+        studio.live.turns = [Turn(start: 0, end: 1, voice: 0, text: "One")]
+        expect(.recording(loudness: 2, passages: 1), "quiet speech")
+        studio.meter = [1]
+        studio.live.turns = Array(repeating: studio.live.turns[0], count: 9)
+        expect(.recording(loudness: 4, passages: 3), "loud speech")
+        expect(.recording(loudness: 3, passages: 3), "Reduce Motion, loud", still: true)
+        studio.meter = [0]
+        expect(.recording(loudness: 3, passages: 3), "Reduce Motion, silent", still: true)
+        studio.signal = RecordingStatus(mic: .active, mac: .missing)
+        expect(.interrupted, "Mac audio lost")
+        studio.signal = RecordingStatus(mic: .missing, mac: .off)
+        expect(.interrupted, "microphone lost")
+
+        let marks: [(String, MenuBarMark)] = [
+            ("Ready", .idle), ("Working, unknown", .working(written: 0)), ("Working, 42%", .working(written: 1.25)),
+            ("Working, 83%", .working(written: 2.5)), ("Recording, silent", .recording(loudness: 0, passages: 0)),
+            ("Recording, quiet", .recording(loudness: 1, passages: 1)), ("Recording, speech", .recording(loudness: 3, passages: 2)),
+            ("Recording, loud", .recording(loudness: 4, passages: 3)), ("Interrupted", .interrupted)
+        ]
+        let pixels = marks.map { $0.1.image.tiffRepresentation! }
+        precondition(Set(pixels).count == marks.count, "Two menu bar states look the same")
+        precondition(marks.allSatisfy { $0.1.image.isTemplate && $0.1.image.size == MenuBarMark.size })
+        precondition(MenuBarMark.idle.image === MenuBarMark.idle.image)
+
+        let sheet = NSImage(size: NSSize(width: 1000, height: CGFloat(marks.count) * 100))
+        sheet.lockFocus()
+        for (column, ink) in [NSColor.black, .white].enumerated() {
+            (column == 0 ? NSColor(white: 0.93, alpha: 1) : NSColor(white: 0.16, alpha: 1)).setFill()
+            NSRect(x: column * 500, y: 0, width: 500, height: Int(sheet.size.height)).fill()
+            for (row, (name, mark)) in marks.enumerated() {
+                let x = CGFloat(column * 500), y = sheet.size.height - CGFloat(row + 1) * 100
+                let tinted = NSImage(size: MenuBarMark.size, flipped: false) { rect in
+                    mark.image.draw(in: rect)
+                    ink.set()
+                    rect.fill(using: .sourceAtop)
+                    return true
+                }
+                tinted.draw(in: NSRect(x: x + 24, y: y + 42, width: 22, height: 16))
+                tinted.draw(in: NSRect(x: x + 80, y: y + 10, width: 110, height: 80))
+                (name as NSString).draw(at: CGPoint(x: x + 220, y: y + 40),
+                    withAttributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: ink])
+            }
+        }
+        sheet.unlockFocus()
+        try NSBitmapImageRep(data: sheet.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+            .write(to: output.appending(path: "menu-bar.png"))
+        print("MENU BAR MARK PASSED · \(marks.count) distinct states on one canvas")
+    }
+
     @MainActor static func main() throws {
         let initial = NSWorkspace.shared.frontmostApplication?.processIdentifier
         _ = NSApplication.shared
@@ -350,6 +422,7 @@ import SwiftUI
         try render("resumed", 920, 640)
         studio.signal = RecordingStatus(mic: .waiting, mac: .unavailable)
         try render("recording-compact", 920, 640)
+        try checkMenuBarMark(studio, output: output)
         let board = NSImage(size: NSSize(width: 1000, height: 5 * 380 + 20))
         board.lockFocus()
         NSColor(white: 0.93, alpha: 1).setFill()

@@ -79,10 +79,7 @@ private struct TranscriptCommands: Commands {
         MenuBarExtra {
             RecordingMenu(studio: life.studio)
         } label: {
-            let signal = life.studio.signal
-            let alert = life.studio.recording && (signal.mic.lost || (signal.mac != .off && signal.mac.lost))
-            Image(systemName: alert ? "exclamationmark.triangle.fill" : life.studio.recording ? "record.circle.fill" : "waveform")
-                .accessibilityLabel(alert ? "Open Scribe audio interrupted" : life.studio.recording ? "Open Scribe recording" : "Open Scribe")
+            MenuBarIcon(studio: life.studio)
         }
     }
 }
