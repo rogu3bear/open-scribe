@@ -10,7 +10,7 @@ Record a meeting, see who said what, and keep all of it on your Mac.
 ![macOS 26 or later](https://img.shields.io/badge/macOS-26_or_later-305F7B)
 ![Apple silicon](https://img.shields.io/badge/Mac-Apple_silicon-37634F)
 
-**[Download for Mac](https://github.com/rogu3bear/open-scribe/releases/latest)** · [Get started](#start) · [What stays local](#what-stays-local) · [Build it yourself](#build-and-check)
+**[Download for Mac](https://github.com/rogu3bear/open-scribe/releases/latest)** · [Get started](#start) · [What stays local](#what-stays-local) · [Build it yourself](#build-and-check) · [License](#license)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/transcript-dark.webp">
@@ -27,6 +27,7 @@ Record a meeting, see who said what, and keep all of it on your Mac.
 - **Who said what.** Groups speech by voice, suggests names from English introductions and lets you correct any of it.
 - **Back to the moment.** Every passage plays from its timecode.
 - **No account and no meeting bot.** Audio, transcripts and notes stay in a folder on your Mac.
+- **Open source.** Read it, build it and change it under the [Apache License 2.0](LICENSE).
 
 ### While you record
 
@@ -51,6 +52,8 @@ Keep your own notes beside the transcript, or ask Apple Intelligence for a draft
 Open Scribe needs an Apple silicon Mac running macOS 26 or later.
 
 Download the app from [Releases](https://github.com/rogu3bear/open-scribe/releases), unzip it, move **Open Scribe.app** to Applications and open it. Released apps are signed and notarized. A local build in `dist/Open Scribe.zip` uses ad hoc signing by default and is not notarized. This rebuild uses bundle ID `app.open-scribe.studio` and its own library. It does not migrate older Open Scribe data.
+
+This page describes the current source. Meeting offers, **Open at login** and the current menu bar icon came after v0.0.2, so that download does not have them.
 
 1. Open **Settings**. Choose the language spoken in the meeting. Install the speech language from Apple if needed. English (US) is the default. Choose automatic speaker grouping or specify a count from one to eight.
 2. Ask participants before recording. **Automatic (mic + Mac)** saves each source separately. It reduces steady room noise and echoes in the mic, gently raises quiet voices and limits peaks. If Mac capture cannot start, a warning tells you that only the microphone is recording. **Microphone only** excludes Mac audio. **Microphone + Mac audio** requires Mac capture at startup and skips automatic leveling, noise reduction and echo reduction. Mac sound can include other apps and notifications. The app requests audio only, through macOS Screen & System Audio Recording access.
@@ -130,7 +133,11 @@ Choose **View → Color Theme** or **Settings → Accent color**. Plum is the de
 
 The library lives at `~/Library/Application Support/Open Scribe Studio/Meetings/`. Each meeting has a UUID folder with `meeting.json`, the original file or microphone track, optional Mac track, and a 16 kHz mono copy for speech analysis. For recordings made with Automatic or both sources, first playback prepares a separate 48 kHz listening copy from the original tracks. It keeps stereo Mac sound and uses about 690 MB per hour in stereo or 345 MB per hour in mono. This works for older Studio recordings and leaves saved edits intact. If the copy cannot be created, Open Scribe tries the existing audio. Imported recordings play from the original when supported. Source audio stays available if transcription or notes fail. A failed or interrupted session may need a manual retry. The app does not guarantee crash recovery. Moving a meeting to Trash includes the local copy of imported media. The external original is unchanged.
 
-The app has no account, upload service or meeting bot. Apple language downloads are explicit. The speaker models ship with the app. The build script downloads them only when the local cache is missing or fails a checksum. Apple Intelligence requires the on-device system model to be enabled and available. A model error leaves the transcript and personal notes intact.
+The app has no account, upload service, analytics or meeting bot, and its code sends no audio, transcripts or notes over the network. The one download it starts is a speech language from Apple, when you choose it in Settings. Transcription uses Apple’s on-device speech models. macOS can contact Apple for its own reasons, such as checking a newly downloaded app. Open Scribe does not run in the App Sandbox, so these statements describe its source rather than a limit macOS enforces.
+
+Meeting files are not encrypted by the app. Backups of your Mac can include them, and exports go wherever you save them.
+
+The speaker models ship with the app. The build script downloads them only when the local cache is missing or fails a checksum. Apple Intelligence requires the on-device system model to be enabled and available. A model error leaves the transcript and personal notes intact.
 
 Apple Speech provides time-indexed text. Open Scribe compares Core ML voice embeddings and pitch within each meeting. It favors longer samples and checks microphone and Mac activity for speaker changes when both tracks are available. In longer meetings, automatic detection checks for recurring voices, merges similar groups and assigns short replies to the closest supported speaker. This can miss a person who speaks only briefly. Short pauses and changes in the dominant audio source can mark an interruption mid-sentence. Open Scribe also checks the audio for pauses included in word timestamps. For a brief, uncertain switch on the same channel, it keeps the surrounding speaker only when both neighbors agree and the audio matches a nearby passage more closely. For stereo imports, the app checks for sustained separation before using channel activity to identify brief replies. Simultaneous speech in a single channel can still be hard to separate. The automatic limit is eight speakers. Setting a count manually skips this consolidation. The app stores labels and corrections, not a cross-meeting voice database. Grouping is approximate. Short phrases, noisy rooms, similar voices, multiple voices in one phrase and overlapping speech may need manual correction. A requested speaker count cannot create more speakers than usable phrases. Other languages have not been assessed.
 
@@ -185,7 +192,7 @@ This sends the app to Apple, staples the ticket and writes the download, its che
 
 On Macs without these host launchers, `Scripts/build.sh` writes `dist/Open Scribe.zip` and `Scripts/render.sh` writes the previews to `.impeccable/review/`. Both accept an optional output directory. The render check uses invisible windows and synthetic content.
 
-Run `Scripts/audio-check.sh`, `Scripts/pipeline.sh` and `Scripts/reader-check.sh` by absolute path from a scratch directory. Each cleans up its temporary files on exit. The pipeline uses FFmpeg, the Samantha and Daniel system voices, installed US English speech and the models prepared by the build. Set `SECOND_VOICE=Karen` for a second pair or `SECOND_VOICE=Samantha` for a single-speaker control. The optional model result is reported separately from the transcription checks. No check needs live capture.
+Run `Scripts/audio-check.sh`, `Scripts/pipeline.sh` and `Scripts/reader-check.sh` by absolute path from a scratch directory. Each cleans up its temporary files on exit. The audio check uses FFmpeg and the Samantha system voice. The pipeline uses FFmpeg, the Samantha and Daniel system voices, installed US English speech and the models prepared by the build. Set `SECOND_VOICE=Karen` for a second pair or `SECOND_VOICE=Samantha` for a single-speaker control. The optional model result is reported separately from the transcription checks. No check needs live capture.
 
 ### Long recordings
 
@@ -210,3 +217,9 @@ Other fixtures exercise speaker grouping, editing and live text before stop. App
 ### Model credits
 
 Open Scribe bundles the unmodified FBank and Embedding Core ML conversions of pyannote Community-1 by Fluid Inference. [Pinned release and provenance](https://huggingface.co/FluidInference/speaker-diarization-coreml/tree/7eab74f3463c736418d0eb10296261ae581146c9). The [attribution notice](https://huggingface.co/FluidInference/speaker-diarization-coreml/blob/7eab74f3463c736418d0eb10296261ae581146c9/NOTICE.md) and [license](https://huggingface.co/FluidInference/speaker-diarization-coreml/blob/7eab74f3463c736418d0eb10296261ae581146c9/LICENSE) are included under Contents/Resources/Models. [Apple Speech](https://developer.apple.com/documentation/speech/speechtranscriber) and [SystemLanguageModel](https://developer.apple.com/documentation/foundationmodels/systemlanguagemodel) are supplied by macOS.
+
+## License
+
+Open Scribe is open source under the [Apache License 2.0](LICENSE). The speaker models keep their own license, CC BY 4.0, described in the [third-party notices](THIRD_PARTY_NOTICES.md). Builds from this source include all of these notices in the app.
+
+To help, start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security and privacy problems through [SECURITY.md](SECURITY.md).
