@@ -11,6 +11,7 @@ xcrun swift "$src/Scripts/Icon.swift" "$scratch/AppIcon.iconset"
 iconutil -c icns "$scratch/AppIcon.iconset" -o "$app/Contents/Resources/OpenScribe.icns"
 cp "$src/Info.plist" "$app/Contents/"
 plutil -lint "$app/Contents/Info.plist"
+cp "$src/LICENSE" "$src/NOTICE" "$src/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
 # Copy only declared model assets. A shared cache can contain older versions.
 models="$app/Contents/Resources/Models"
 while read -r _ file; do
