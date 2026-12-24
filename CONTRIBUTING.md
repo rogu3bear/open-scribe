@@ -43,4 +43,4 @@ The audio and pipeline checks need FFmpeg and the Samantha voice. The pipeline c
 - Update the README when behavior changes.
 - Say where any new code, model, font or image came from and which license it uses. Add anything that ships to [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-Contributions are accepted under the [Apache License 2.0](LICENSE), as its section 5 describes. You keep the copyright to your work.
+Contributions are accepted under the [MIT License](LICENSE). You keep the copyright to your work.

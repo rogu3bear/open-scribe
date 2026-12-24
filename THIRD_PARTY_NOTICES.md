@@ -1,6 +1,6 @@
 # Third-party notices
 
-The [Apache License 2.0](LICENSE) covers Open Scribe’s own source, text and images. It does not cover the material below, which keeps its own terms.
+The [MIT License](LICENSE) covers Open Scribe’s own source, text and images. It does not cover the material below, which keeps its own terms.
 
 ## Speaker models
 

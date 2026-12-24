@@ -27,7 +27,7 @@ Record a meeting, see who said what, and keep all of it on your Mac.
 - **Who said what.** Groups speech by voice, suggests names from English introductions and lets you correct any of it.
 - **Back to the moment.** Every passage plays from its timecode.
 - **No account and no meeting bot.** Audio, transcripts and notes stay in a folder on your Mac.
-- **Open source.** Read it, build it and change it under the [Apache License 2.0](LICENSE).
+- **Open source.** Read it, build it and change it under the [MIT License](LICENSE).
 
 ### While you record
 
@@ -220,6 +220,6 @@ Open Scribe bundles the unmodified FBank and Embedding Core ML conversions of py
 
 ## License
 
-Open Scribe is open source under the [Apache License 2.0](LICENSE). The speaker models keep their own license, CC BY 4.0, described in the [third-party notices](THIRD_PARTY_NOTICES.md). Builds from this source include all of these notices in the app.
+Open Scribe is open source under the [MIT License](LICENSE). The speaker models keep their own license, CC BY 4.0, described in the [third-party notices](THIRD_PARTY_NOTICES.md). Builds from this source include all of these notices in the app.
 
 To help, start with [CONTRIBUTING.md](CONTRIBUTING.md). Report security and privacy problems through [SECURITY.md](SECURITY.md).
