@@ -138,6 +138,25 @@ import AppKit
         for query in ["a", "ab", "abc", "abcd", "aabcd", "abcdef", "0123", "😀", "AB CD", "ab{cd", "abkcd"] {
             check(query)
         }
+
+        // Compare each kind of field against Foundation in the current locale.
+        // The meeting language must not determine the search locale.
+        let samplesByField = ["Straße", "İstanbul", "東京", "oﬃce", "Cafe\u{301}", "👩🏾‍💻",
+                              "Σίσυφος", "naïve", "Zoë", "נועם", "ＡＢＣＤ", "ab\u{200D}cd",
+                              "각", "x\0end", "🇨🇦", "a\u{301}b", "Ångström", "résumé", "ab[cd"]
+        studio.meetings = samplesByField.enumerated().map { i, text in
+            var m = Meeting(title: text, source: "microphone.caf", language: "tr-TR")
+            m.names[0] = samplesByField[(i + 1) % samplesByField.count]
+            let line = samplesByField[(i + 2) % samplesByField.count]
+            m.turns = [Turn(start: 0, end: 1, voice: 0, text: line)]
+            return m
+        }
+        for query in ["STRASSE", "istanbul", "東京", "office", "Café", "cafe", "👩🏾‍💻", "👩",
+                      "σίσυφος", "NAÏVE", "ZOË", "נועם", "abcd", "각", "end", "🇨🇦",
+                      "áb", "A\u{30A}NGSTRÖM", "resume", "re\u{301}sume\u{301}", "\u{301}",
+                      "🇨", "x\0e", "ab{cd", "AB[CD"] {
+            check(query)
+        }
     }
 
     @MainActor static func scrollCheck(_ studio: Studio, scheme: ColorScheme) throws {
