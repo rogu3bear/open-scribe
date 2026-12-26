@@ -18,25 +18,42 @@ import UniformTypeIdentifiers
     var searchResults: [Meeting] {
         let term = search.trimmingCharacters(in: .whitespaces)
         guard !term.isEmpty else { return meetings }
-        let suffix = Self.searchSuffix(term)
+        let matches = Self.searchMatcher(term)
         return meetings.filter { m in
-            if m.title.localizedCaseInsensitiveContains(term) { return true }
+            if matches(m.title) { return true }
             var checked = Set<Int>()
             for turn in m.turns {
-                if Self.mayContain(turn.text, suffix),
-                   turn.text.localizedCaseInsensitiveContains(term) { return true }
-                if checked.insert(turn.voice).inserted,
-                   m.name(turn.voice).localizedCaseInsensitiveContains(term) { return true }
+                if matches(turn.text) { return true }
+                if checked.insert(turn.voice).inserted, matches(m.name(turn.voice)) { return true }
             }
             return false
         }
     }
 
-    // For printable ASCII in US English, a match must contain the last 1–4
-    // bytes of the query ignoring ASCII case. Always confirm with Foundation.
+    // Reuse the locale and bridged query across fields in one sidebar search.
+    // Keep variants and custom collations on the original Foundation path.
+    private static func searchMatcher(_ term: String) -> (String) -> Bool {
+        let locale: CFLocale?
+        switch Locale.current.identifier {
+        case "en_US", "en_GB", "en_CA", "en_AU", "en_NZ", "en_IN": locale = CFLocaleCopyCurrent()
+        default: locale = nil
+        }
+        guard let locale else { return { $0.localizedCaseInsensitiveContains(term) } }
+        let needle = term as CFString
+        let suffix = searchSuffix(term)
+        return { text in
+            guard mayContain(text, suffix) else { return false }
+            let field = text as CFString
+            let range = CFRange(location: 0, length: CFStringGetLength(field))
+            // Nonliteral comparison preserves canonically equivalent spellings.
+            return CFStringFindWithOptionsAndLocale(field, needle, range,
+                [.compareCaseInsensitive, .compareNonliteral], locale, nil)
+        }
+    }
+
+    // A printable ASCII match must contain the last 1–4 query bytes ignoring case.
     private static func searchSuffix(_ term: String) -> (key: UInt32, mask: UInt32)? {
-        guard Locale.current.identifier == "en_US",
-              term.utf8.allSatisfy({ (32...126).contains($0) }) else { return nil }
+        guard term.utf8.allSatisfy({ (32...126).contains($0) }) else { return nil }
         let bytes = term.utf8.suffix(4)
         let key = bytes.reduce(UInt32(0)) { ($0 << 8) | UInt32($1 | 0x20) }
         return (key, UInt32.max >> (8 * (4 - bytes.count)))
