@@ -27,6 +27,15 @@ import AppKit
         let studio = Studio(library: library)
         print("Loaded", studio.meetings.count, "meetings / 30,000 turns:", start.duration(to: .now))
         precondition(studio.speakerIDs == Array(0..<8) && studio.visibleTurns.count == 10_000)
+        precondition(studio.suggestions.isEmpty)
+        var introductions = meeting
+        introductions.turns[0].text = "Welcome! My name is Élodie."
+        introductions.turns[9_999].text = "I’m Ana."
+        let suggestionStart = ContinuousClock.now
+        precondition(introductions.suggestedNames == [0: "Élodie", 7: "Ana"])
+        print("Speaker suggestions / 10,000 turns:", suggestionStart.duration(to: .now))
+        introductions.turns[8].text = "This is Sam."
+        precondition(introductions.suggestedNames == [7: "Ana"])
         for scheme in [ColorScheme.light, .dark] {
             try scrollCheck(studio, scheme: scheme)
         }

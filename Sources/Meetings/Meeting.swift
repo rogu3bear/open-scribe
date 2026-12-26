@@ -87,9 +87,11 @@ struct Meeting: Codable, Identifiable, Sendable {
     // or exported until a person confirms the spelling and attribution.
     var suggestedNames: [Int: String] {
         guard language.hasPrefix("en"), names.count < voices.count else { return [:] }
+        // Compile once per transcript. Swift Regex cannot be shared across tasks.
+        let intro = Self.introductionPattern
         var found = [Int: Set<String>]()
         for turn in turns where names[turn.voice] == nil {
-            for value in Self.introductions(turn.text) {
+            for value in Self.introductions(turn.text, matching: intro) {
                 found[turn.voice, default: []].insert(value)
             }
         }
@@ -99,8 +101,11 @@ struct Meeting: Codable, Identifiable, Sendable {
         }
     }
 
-    static func introductions(_ text: String) -> [String] {
-        let intro = #/(?:^|[.!?]\s+)(?i:(?:(?:hi|hello|hey)(?: everyone| there)?[,!.]?\s+)?(?:my name(?: is|['’]s)|i['’]m|i am|this is|you can call me))\s+(\p{Lu}[\p{L}’'-]+(?:\s+\p{Lu}[\p{L}’'-]+){0,2})(?=$|[,.!?]|\s+(?i:from|with|and|here|speaking|on)\b)/#
+    private static var introductionPattern: Regex<(Substring, Substring)> {
+        #/(?:^|[.!?]\s+)(?i:(?:(?:hi|hello|hey)(?: everyone| there)?[,!.]?\s+)?(?:my name(?: is|['’]s)|i['’]m|i am|this is|you can call me))\s+(\p{Lu}[\p{L}’'-]+(?:\s+\p{Lu}[\p{L}’'-]+){0,2})(?=$|[,.!?]|\s+(?i:from|with|and|here|speaking|on)\b)/#
+    }
+
+    static func introductions(_ text: String, matching intro: Regex<(Substring, Substring)> = introductionPattern) -> [String] {
         return text.matches(of: intro).map { String($0.1) }.filter {
             !["I", "OK", "Here", "Ready", "Sorry", "Good", "Fine", "Great", "Back", "Going", "Not", "The"].contains($0)
         }
