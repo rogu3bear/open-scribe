@@ -5,8 +5,8 @@
     <key>CFBundleExecutable</key><string>OpenScribe</string>
     <key>CFBundleName</key><string>Open Scribe</string>
     <key>CFBundleDisplayName</key><string>Open Scribe</string>
-    <key>CFBundleShortVersionString</key><string>0.0.2</string>
-    <key>CFBundleVersion</key><string>17</string>
+    <key>CFBundleShortVersionString</key><string>0.0.3</string>
+    <key>CFBundleVersion</key><string>18</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIconFile</key><string>OpenScribe</string>
     <key>LSMinimumSystemVersion</key><string>26.0</string>
