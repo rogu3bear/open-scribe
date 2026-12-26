@@ -156,7 +156,7 @@ Keep app sources one folder below `Sources`. The six Swift targets share compile
 
 ## Build and check
 
-Use Xcode 26 or newer with a Swift 6.2 or newer compiler. The build tested here used Xcode 27.3 and Swift 6.4.4. On the development Mac, run `Scripts/verify.sh` on a clean commit. This uses Disk Guard and build-scratch to package the app, render the interface, check audio and run the three synthetic speech configurations and the reader performance check. Each run creates its own package, renders, checksum, revision and logs under `.build/landing/`. Verification leaves the standalone outputs in `dist/` and `.impeccable/review/` untouched.
+Use Xcode 26 or newer with a Swift 6.2 or newer compiler. The build tested here used Xcode 27.3 and Swift 6.4.4. On the development Mac, run `Scripts/verify.sh` on a clean commit. This uses Disk Guard and build-scratch to package the app, render the interface, check audio and run the three synthetic speech configurations and the reader performance check. The verifier builds and signs one fresh pipeline executable and runs it in a separate process with its own temporary library and log for each voice. Each run creates its own package, renders, checksum, revision and logs under `.build/landing/`. Verification leaves the standalone outputs in `dist/` and `.impeccable/review/` untouched.
 
 ### Upgrade the local app
 
