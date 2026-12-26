@@ -27,6 +27,11 @@ import AppKit
         let studio = Studio(library: library)
         print("Loaded", studio.meetings.count, "meetings / 30,000 turns:", start.duration(to: .now))
         precondition(studio.speakerIDs == Array(0..<8) && studio.visibleTurns.count == 10_000)
+        studio.search = "xylophone"
+        let searchStart = ContinuousClock.now
+        precondition(studio.searchResults.isEmpty)
+        print("Absent library search / 30,000 turns:", searchStart.duration(to: .now))
+        studio.search = ""
         precondition(studio.suggestions.isEmpty)
         var introductions = meeting
         introductions.turns[0].text = "Welcome! My name is Élodie."
@@ -80,6 +85,59 @@ import AppKit
         try studio.save(changed)
         precondition(studio.speakerIDs.isEmpty && studio.visibleTurns.isEmpty)
         print("Passed initial load, filtering, correction, selection and replacement checks.")
+        searchCheck(studio)
+    }
+
+    // Compare ordered sidebar results with the original per-field search.
+    @MainActor static func searchCheck(_ studio: Studio) {
+        studio.select(nil)
+        func check(_ query: String) {
+            studio.search = query
+            let term = query.trimmingCharacters(in: .whitespaces)
+            let expected = studio.meetings.filter { m in
+                term.isEmpty || m.title.localizedCaseInsensitiveContains(term) ||
+                m.turns.contains {
+                    $0.text.localizedCaseInsensitiveContains(term) ||
+                    m.name($0.voice).localizedCaseInsensitiveContains(term)
+                }
+            }
+            precondition(studio.searchResults.map(\.id) == expected.map(\.id), "Search mismatch for \(query.debugDescription)")
+        }
+
+        var item = Meeting(title: "Planning", source: "microphone.caf", language: "en-US")
+        item.names = [0: "Élodie", 7: "Unused"]
+        item.notes = "Private"
+        item.turns = ["See the budget", "next week", "İstanbul Straße Café", "I’m Ana."].enumerated().map { i, text in
+            Turn(start: Double(i), end: Double(i+1), voice: i % 2, text: text)
+        }
+        var empty = Meeting(title: "Budget", source: "microphone.caf", language: "fr")
+        empty.names = [0: "Unused"]
+        studio.meetings = [item, empty]
+        for query in ["", "  ", "  BUDGET\t", "budget\n", "budget next", "éLODIE", "Speaker 2",
+                      "Unused", "Private", "Ana", "istanbul", "STRASSE", "Cafe\u{301}"] {
+            check(query)
+        }
+        studio.search = "Élodie"
+        studio.meetings[0].names[0] = "Jordan"
+        precondition(studio.searchResults.isEmpty)
+        studio.meetings[0].turns[1].text = "Call Élodie"
+        precondition(studio.searchResults.map(\.id) == [item.id])
+        studio.meetings[0].turns[1].voice = 7
+        check("Unused")
+        check("Speaker 2")
+
+        // Punctuation, repeated letters, field boundaries and Unicode fallbacks.
+        let samples = (32...126).map { "ab\(UnicodeScalar($0)!)cd" } +
+            ["", "abc", "aABcD", "ABCDEF", "00123", "ab\u{ad}cd", "ab\0cd", "ab😀cd", "ab[cd", "abKcd"]
+        studio.meetings = samples.map { text in
+            var m = Meeting(title: "", source: "microphone.caf", language: "en-US")
+            m.names[0] = "Z"
+            m.turns = [Turn(start: 0, end: 1, voice: 0, text: text)]
+            return m
+        }
+        for query in ["a", "ab", "abc", "abcd", "aabcd", "abcdef", "0123", "😀", "AB CD", "ab{cd", "abkcd"] {
+            check(query)
+        }
     }
 
     @MainActor static func scrollCheck(_ studio: Studio, scheme: ColorScheme) throws {

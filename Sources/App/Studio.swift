@@ -17,11 +17,44 @@ import UniformTypeIdentifiers
     var search = ""
     var searchResults: [Meeting] {
         let term = search.trimmingCharacters(in: .whitespaces)
+        guard !term.isEmpty else { return meetings }
+        let suffix = Self.searchSuffix(term)
         return meetings.filter { m in
-            term.isEmpty || m.title.localizedCaseInsensitiveContains(term) ||
-            m.turns.contains { $0.text.localizedCaseInsensitiveContains(term) || m.name($0.voice).localizedCaseInsensitiveContains(term) }
+            if m.title.localizedCaseInsensitiveContains(term) { return true }
+            var checked = Set<Int>()
+            for turn in m.turns {
+                if Self.mayContain(turn.text, suffix),
+                   turn.text.localizedCaseInsensitiveContains(term) { return true }
+                if checked.insert(turn.voice).inserted,
+                   m.name(turn.voice).localizedCaseInsensitiveContains(term) { return true }
+            }
+            return false
         }
     }
+
+    // For printable ASCII in US English, a match must contain the last 1–4
+    // bytes of the query ignoring ASCII case. Always confirm with Foundation.
+    private static func searchSuffix(_ term: String) -> (key: UInt32, mask: UInt32)? {
+        guard Locale.current.identifier == "en_US",
+              term.utf8.allSatisfy({ (32...126).contains($0) }) else { return nil }
+        let bytes = term.utf8.suffix(4)
+        let key = bytes.reduce(UInt32(0)) { ($0 << 8) | UInt32($1 | 0x20) }
+        return (key, UInt32.max >> (8 * (4 - bytes.count)))
+    }
+
+    private static func mayContain(_ text: String, _ suffix: (key: UInt32, mask: UInt32)?) -> Bool {
+        guard let suffix else { return true }
+        var window: UInt32 = 0
+        for byte in text.utf8 {
+            guard (32...126).contains(byte) else { return true }
+            // Setting the case bit may conflate punctuation, which only
+            // triggers an extra localized comparison.
+            window = (window << 8) | UInt32(byte | 0x20)
+            if window & suffix.mask == suffix.key { return true }
+        }
+        return false
+    }
+
     var find = "" {
         didSet { if find != oldValue { refreshMatches() } }
     }
